@@ -85,7 +85,7 @@ class _Page(unittest.TestCase):
     def lanes(self, page):
         """The status groups of a list and how many rows each says it has."""
         return [(th.select_one(".lane-name").get_text(), th.select_one(".lane-count").get_text())
-                for th in page.select("tr.lane-head th")]
+                for th in page.select("tbody:not([hidden]) tr.lane-head th")]
 
 
 class Lists(_Page):
@@ -306,7 +306,7 @@ class ProductLists(_Page):
                 with mock.patch.object(misp_store, lister, return_value=records):
                     page = self.page(path + "?tlp=AMBER&audience=SOC")
                     both = self.page(path + "?audience=SOC")
-                table = str(page.select_one("tbody"))
+                table = str(page.select_one("tbody:not([hidden])"))
                 self.assertIn("000000000001", table)
                 self.assertNotIn("000000000002", table)
                 self.assertNotIn("000000000003", table)
@@ -345,8 +345,8 @@ class ProductLists(_Page):
                         priority=priority) for n, priority in ((1, "Critical"), (2, "Low"))]
         with mock.patch.object(misp_store, "list_ders", return_value=ders):
             page = self.page("/products/detection-eng/?priority=Low")
-        self.assertNotIn("DER-00001", str(page.select_one("tbody")))
-        self.assertIn("DER-00002", str(page.select_one("tbody")))
+        self.assertNotIn("DER-00001", str(page.select_one("tbody:not([hidden])")))
+        self.assertIn("DER-00002", str(page.select_one("tbody:not([hidden])")))
         self.assertEqual(page.select_one('select[name="priority"] option[selected]')["value"], "Low")
         self.assertIn("Priority Critical 1 Low 1", self.stats(page))
 

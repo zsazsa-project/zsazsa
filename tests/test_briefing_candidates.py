@@ -160,5 +160,53 @@ class Stories(unittest.TestCase):
         self.assertEqual(self.created[0]["tlp"], "red")
 
 
+
+class SameArticle(unittest.TestCase):
+    """Two feeds can lead the scraper to one article, which makes two events
+    on one day. The second, or one whose article a story of today's draft has,
+    is dropped by its address, as the alerts and the earlier briefings are
+    (tests.test_similarity), whatever the model makes of the overlap."""
+
+    ARTICLE = "https://therecord.media/russia-europe-sanctions-doppelganger"
+
+    def event(self, uuid, links):
+        return SimpleNamespace(uuid=uuid * 36, info=f"Event {uuid}", tags=[], date="2026-11-28",
+                               attributes=[SimpleNamespace(type="link", value=v) for v in links])
+
+    def without_overlaps(self, events, existing=(), kinds=None, pushed=()):
+        kinds = kinds or {}
+        sources = {e.uuid: Source(kinds.get(e.uuid, "scraper"), kinds.get(e.uuid, "scraper"), "A source", None, True)
+                   for e in events}
+        found = SimpleNamespace(sources=sources, summaries={}, reports={}, stats={"event_decisions": []})
+        with mock.patch.object(analyser_pipeline.llm, "detect_story_overlaps", return_value={"overlaps": []}), \
+             mock.patch.object(analyser_pipeline.event_state, "save_outcome") as saved, \
+             mock.patch.object(analyser_pipeline, "_log"), \
+             mock.patch.object(analyser_pipeline.relevance, "pushed", side_effect=lambda e, _p: e.uuid in pushed):
+            kept, dropped, _updates = analyser_pipeline._without_overlaps(
+                found, [(e, {}, "") for e in events], list(existing))
+        return [e.uuid[0] for e, _v, _w in kept], dropped, saved
+
+    def test_the_second_event_of_one_article_is_dropped_without_the_model(self):
+        events = [self.event("a", ["https://therecord.media/feed/", self.ARTICLE]),
+                  self.event("b", ["https://feeds.feedburner.com/TheRecord", self.ARTICLE + "?utm_source=rss"]),
+                  self.event("c", ["https://therecord.media/feed/", self.ARTICLE + "-2"])]
+        kept, dropped, saved = self.without_overlaps(events)
+        self.assertEqual((kept, dropped), (["a", "c"], 1))
+        self.assertEqual(saved.call_args.args[1], "b" * 36)
+
+    def test_an_article_a_story_of_today_s_draft_has_is_dropped(self):
+        existing = [{"title": "In the draft", "content": "", "source_url": self.ARTICLE, "source_id": "scraper"}]
+        kept, dropped, _saved = self.without_overlaps([self.event("a", [self.ARTICLE])], existing)
+        self.assertEqual((kept, dropped), ([], 1))
+
+    def test_references_of_other_sources_and_a_pushed_event_are_left_to_the_model(self):
+        advisory = "https://vendor.example/advisory/123"
+        existing = [{"title": "From a partner", "content": "", "source_url": advisory, "source_id": "misp-intern"}]
+        events = [self.event("a", [advisory]), self.event("b", [advisory]), self.event("c", [advisory])]
+        kept, dropped, _saved = self.without_overlaps(events, existing, kinds={"a" * 36: "misp", "b" * 36: "manual"},
+                                                      pushed={"c" * 36})
+        self.assertEqual((kept, dropped), (["a", "b", "c"], 0))
+
+
 if __name__ == "__main__":
     unittest.main()

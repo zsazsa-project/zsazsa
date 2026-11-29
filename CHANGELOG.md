@@ -1,16 +1,17 @@
 # Changelog
 
-## 1.0.11 - development
+## 1.0.11
 
 ### Added
 
 - The threat landscape queue has a "Remove from queue" action.
 - A detection engineering request has a CVE field.
 - A detection engineering request made from events on Data collection starts with their ATT&CK techniques and CVEs filled in.
+- A detection engineering request and a vulnerability advisory can search Rulezet for rules by the CVE IDs in their CVE field.
+- Data collection can be filtered on the organisation that created an event, to show only its events.
 - A manual entry on Data collection can record the source reliability and the information credibility on the Admiralty scale.
 - The scope statistics mark the values that are a focus point and say how many focus points are in scope.
 - A stakeholder's page lists the scope items of the PIRs and GIRs it owns or is listed in.
-- Major rework of the UI for more consistency in styling, colours, font and layout.
 - A story in the daily briefing form has a "Jump to story in data collection" button.
 - Vulnerability advisories and daily briefings show their source events on their page, and can queue their source articles for the threat landscape.
 - Each feed under "Events per feed" on the Pipeline page opens Data collection filtered on that feed.
@@ -19,24 +20,28 @@
 - A threat landscape report opens with an executive summary, has a threat ranking, lists the vulnerabilities (CVEs) of its period and ends with an annex of detection coverage. Its methodology can be drafted, and its PDF has charts.
 - The threat types of a threat landscape report can be changed under Settings, Products, and "Vulnerability exploitation" is one besides ENISA's prime threats.
 - A manual collection source can be marked as the organisation's own, for its incidents and SOC/CSIRT detections. A threat landscape report lists the events from it under "What hit us", and its threat ranking counts them per threat.
-- Improve Markdown editor in products
+- A Markdown field in a product form, and in a manual entry on Data collection, has a bar to switch between Write, Preview and Side by side.
 - An indicator in a report or a product can be looked up on the data collection's MISP servers, and a CVE at Vulnerability-Lookup. The answer can be added to the event as a report, or put into a product's text from its Markdown preview (#81).
 
 ### Changed
 
-- New consistent layout throughout the entire app.
+- The interface is reworked throughout, with the same styling, colours, fonts and layout on every page.
 - An event that cannot be queued for the threat landscape is named with the reason, in the message and the audit log.
 - The threat landscape queue keeps an event older than the collection window of its source.
 - The "As it will appear" card of a form stays in place when the page scrolls.
 - The dataset page of a threat landscape report opens with a banner that counts the events outside the scope, the events without a threat type and the PIR gaps, and shows how far the triage is. Its events can be filtered.
-- Update style field labels #80.
+- The field labels of a product are shown in bold at the size of their text (#80).
 - Sending the response to an RFI needs the MISP publish permission.
+- Approve & publish and Reject in the preview no longer reload the list.
+- The rejected products on the alert, advisory and daily briefing lists are folded.
+- Adding, removing or setting the scope items of a PIR or GIR, and "Purge orphaned" on the Pipeline page, are recorded in the audit log.
+- The analyser leaves out an event whose article has already been used for an alert or a briefing story, without asking the AI. When the scraper picked up one article through two feeds, it became two alerts.
 
 ### Security
 
 - soupsieve is updated to 4.1 for CVE-2026-126190, which affects 3.0.3. Installations on Python older than 3.11.5 keep soupsieve 2.10, the last release that supports them.
 - A product PDF that cannot be made no longer shows the error from the PDF library, which could name server paths. The error is in the log.
-- Fix mismatch in threat landscape tlp.
+- The detection coverage annex of a threat landscape report marked "Clear" or "TLP:CLEAR" could list detection engineering requests classified AMBER.
 
 ### Upgrading
 

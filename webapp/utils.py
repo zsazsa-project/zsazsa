@@ -8,7 +8,7 @@ from datetime import date, datetime
 
 import config
 from webapp.models import TLP_LEVELS
-from flask import jsonify, request
+from flask import flash, jsonify, redirect, request
 from markdown_it import MarkdownIt
 from werkzeug.routing import BuildError
 
@@ -226,6 +226,25 @@ def json_body():
     if not isinstance(body, dict):
         return None, (jsonify({"ok": False, "error": "Invalid JSON payload."}), 400)
     return body, None
+
+
+def review_answer(return_url: str, messages: list, state: str = "", published: str = ""):
+    """The answer to an approve or a reject of a product.
+
+    A product list sends them from a script with X-Requested-With set, and
+    shows the answer in the row instead of reloading, so the analyst keeps
+    their place in the list. It gets JSON. A plain form post gets ``messages``
+    flashed and a redirect to ``return_url``. ``state`` is the product's state
+    once the action went through, empty when it was refused or failed.
+    ``published`` is the date the list now shows in the row's Published
+    column, YYYY-MM-DD, empty when it shows none.
+    """
+    if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+        return jsonify({"ok": bool(state), "state": state, "published": published,
+                        "messages": [{"category": c, "text": t} for c, t in messages]})
+    for category, text in messages:
+        flash(text, category)
+    return redirect(return_url)
 
 
 def parse_bool(value, default: bool) -> bool:

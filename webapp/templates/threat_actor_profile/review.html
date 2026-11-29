@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_product_actions.html" import preview_button, approval_form with context %}
+{% from "_product_actions.html" import preview_button, approval_form, row_resend with context %}
 {% from "_sort_header.html" import sort_th with context %}
 
 {% block title %}Threat actor profiles | zsazsa CTI{% endblock %}
@@ -18,9 +18,9 @@
     <span class="hero-icon" aria-hidden="true"><i class="fas fa-user-secret"></i></span>
     <div class="record-kpis">
       <div class="record-kpi"><b>{{ taps | length }}</b><span>profile{{ 's' if taps | length != 1 }}{{ ' shown' if filtered }}</span></div>
-      <a href="{{ charts.filtered_url('state', 'Draft', state_filter) }}" class="record-kpi{{ ' warn' if drafts }}"
-         title="{{ 'Show all again' if state_filter == 'Draft' else 'Show only the drafts' }}"><b>{{ drafts | length }}</b><span>draft{{ 's' if drafts | length != 1 }}</span></a>
-      <div class="record-kpi"><b>{{ published | length }}</b><span>published</span></div>
+      <a href="{{ charts.filtered_url('state', 'Draft', state_filter) }}" class="record-kpi{{ ' warn' if drafts }}" data-kpi-warn
+         title="{{ 'Show all again' if state_filter == 'Draft' else 'Show only the drafts' }}"><b data-kpi="Draft">{{ drafts | length }}</b><span data-one="draft" data-many="drafts">draft{{ 's' if drafts | length != 1 }}</span></a>
+      <div class="record-kpi"><b data-kpi="Published">{{ published | length }}</b><span>published</span></div>
       <div class="record-kpi"><b>{{ actors | length }}</b><span>threat actor{{ 's' if actors | length != 1 }} profiled</span></div>
       {% if published_dates %}<div class="record-kpi"><b>{{ (published_dates | max).strftime('%d-%m') }}</b><span>last published</span></div>{% endif %}
     </div>
@@ -77,18 +77,19 @@
       {# Anything but Published shows as a draft, as the badge in the row does. #}
       {% set rows = (taps | selectattr('status', 'equalto', 'Published') | list) if state == 'Published'
                      else (taps | rejectattr('status', 'equalto', 'Published') | list) %}
-      {% if rows %}
-      <tbody>
+      {# Every lane is in the page, an empty one hidden, so a row approved or rejected
+         in place has a lane to move to (_inline_review_js.html). #}
+      <tbody data-lane="{{ state }}"{% if not rows %} hidden{% endif %}>
         <tr class="lane-head">
           <th colspan="7">
             <span class="lane-mark" style="background:{{ color }};"></span>
             <span class="lane-name">{{ lane }}</span>
-            <span class="lane-count">{{ rows | length }} profile{{ 's' if rows | length != 1 }}</span>
+            <span class="lane-count" data-one="profile" data-many="profiles">{{ rows | length }} profile{{ 's' if rows | length != 1 }}</span>
             <span class="lane-hint">{{ hint }}</span>
           </th>
         </tr>
         {% for t in rows %}
-        <tr class="{{ 'draft-row' if state == 'Draft' }}">
+        <tr id="tap-row-{{ t.uuid }}" class="{{ 'draft-row' if state == 'Draft' }}">
           <td style="white-space:nowrap;">
             <a href="{{ url_for('threat_actor_profile.detail', id=t.uuid) }}" class="text-decoration-none">
               <span class="req-id-badge">{{ t.tap_id }}</span>
@@ -112,7 +113,7 @@
             {% if t.status == 'Published' %}<span class="badge bg-success">Published</span>
             {% else %}<span class="badge bg-secondary">Draft</span>{% endif %}
           </td>
-          <td style="white-space:nowrap;">{{ t.published_at.strftime('%Y-%m-%d') if t.published_at else '-' }}</td>
+          <td data-published style="white-space:nowrap;">{{ t.published_at.strftime('%Y-%m-%d') if t.published_at else '-' }}</td>
           <td>{{ t.author or '-' }}</td>
           <td class="text-end">
             <div class="d-inline-flex flex-nowrap align-items-center justify-content-end gap-2">
@@ -127,16 +128,14 @@
                 <a href="{{ url_for('threat_actor_profile.pdf', id=t.uuid) }}" class="btn btn-xs btn-outline-secondary" title="Download PDF">
                   <i class="fas fa-file-pdf"></i>
                 </a>
-                <form method="post" action="{{ url_for('threat_actor_profile.notify', id=t.uuid) }}"
-                      class="d-inline" data-submit-confirm="Resend {{ t.tap_id }} to subscribed stakeholders?">
-                  <button type="submit" class="btn btn-xs btn-outline-primary" title="Resend to recipients">
-                    <i class="fas fa-paper-plane"></i>
-                  </button>
-                </form>
                 {% else %}
-                <span class="btn btn-xs btn-outline-secondary btn-ghost" aria-hidden="true"><i class="fas fa-file-pdf"></i></span>
-                <span class="btn btn-xs btn-outline-primary btn-ghost" aria-hidden="true"><i class="fas fa-paper-plane"></i></span>
+                <span class="btn btn-xs btn-outline-secondary btn-ghost" aria-hidden="true" data-until-published><i class="fas fa-file-pdf"></i></span>
+                <template class="when-published"><a href="{{ url_for('threat_actor_profile.pdf', id=t.uuid) }}" class="btn btn-xs btn-outline-secondary" title="Download PDF">
+                  <i class="fas fa-file-pdf"></i>
+                </a></template>
                 {% endif %}
+                {{ row_resend(url_for('threat_actor_profile.notify', id=t.uuid), can_publish, t.status == 'Published',
+                               "Resend " ~ t.tap_id ~ " to subscribed stakeholders?") }}
               </span>
               <span class="vr"></span>
               <span class="d-inline-flex flex-nowrap gap-1">
@@ -180,6 +179,9 @@
                 </button>
                 </div>
               </div>
+              {% if t.status == 'Draft' %}
+              <div class="review-answer mb-2" role="status" aria-live="polite" hidden></div>
+              {% endif %}
               {% if t.summary %}
               <div class="mb-3">
                 <div class="fw-semibold small text-uppercase text-muted mb-1" style="letter-spacing:.05em;">Summary</div>
@@ -205,7 +207,6 @@
         </tr>
         {% endfor %}
       </tbody>
-      {% endif %}
       {% endfor %}
     </table>
     </div>
@@ -266,6 +267,7 @@
 {% block scripts %}
 {% include "_indicator_lookup.html" %}
 {% include "_preview_toggle_js.html" %}
+{% include "_inline_review_js.html" %}
 <script>
 (function() {
   var feedbackModal = document.getElementById('feedback-modal');

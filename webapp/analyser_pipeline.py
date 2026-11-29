@@ -782,6 +782,24 @@ def todays_draft():
     return next((b for b in todays_briefings() if b.review_state == misp_store.BRIEFING_REVIEW_DRAFT), None)
 
 
+def _same_articles(found, ranked: list[tuple], existing: list[dict], first_new: int, pushed: set) -> set:
+    """The indexes, as _overlapping numbers them, of the candidates made from
+    an article a story of the draft, or a candidate before them, was made from
+    too: two feeds can lead the scraper to one article. The model is not needed
+    for those (analyser.similarity), and one an analyst pushed stays."""
+    seen = {similarity.address(similarity.story_url(s.get("source_url", ""), s.get("source_id", "")))
+            for s in existing} - {""}
+    same = set()
+    for index, (event, _verdict, _why) in enumerate(ranked, start=first_new):
+        scraped = found.sources[event.uuid].kind == "scraper"
+        url = similarity.address(misp_store.article_link(event)) if scraped else ""
+        if url and url in seen and index not in pushed:
+            same.add(index)
+        elif url:
+            seen.add(url)
+    return same
+
+
 def _without_overlaps(found, ranked: list[tuple], existing: list[dict], progress=None) -> tuple[list, int, dict]:
     """The ranked events that do not tell the story of another or of one in the
     draft (``existing``), how many were dropped, and {event uuid: the overlap}
@@ -800,6 +818,7 @@ def _without_overlaps(found, ranked: list[tuple], existing: list[dict], progress
     except Exception as exc:
         logger.warning("Daily briefing overlap check failed: %s", exc)
         to_drop, marked = set(), set()
+    to_drop |= _same_articles(found, ranked, existing, first_new, pushed)
     for index in sorted(to_drop):
         event = ranked[index - first_new][0]
         # Kept, so that the next runs do not propose it again, and the
@@ -907,7 +926,8 @@ def _new_to_the_briefing(found, ranked: list[tuple], existing: list[dict], draft
               f"Comparing with earlier briefings: {(event.info or event.uuid)[:80]}")
         try:
             same = similarity.same_story(
-                similarity.event_story(event, found.summaries.get(event.uuid, ""), _article(found, event)), earlier)
+                similarity.event_story(event, found.summaries.get(event.uuid, ""), _article(found, event),
+                                       scraped=found.sources[event.uuid].kind == "scraper"), earlier)
         except Exception as exc:
             logger.warning("Comparing %s with the earlier briefings failed: %s", event.uuid, exc)
             same = None
@@ -1031,7 +1051,8 @@ def run_flash_intel_action(reading: Reading, progress=None) -> dict:
         article, summary = _article(found, event), found.summaries.get(event.uuid, "")
         update_of = ""
         try:
-            same = similarity.same_story(similarity.event_story(event, summary, article), earlier)
+            same = similarity.same_story(similarity.event_story(event, summary, article,
+                                                                scraped=source.kind == "scraper"), earlier)
         except Exception as exc:
             # Drafted rather than lost, with a word for the analyst.
             logger.warning("Comparing %s with the earlier alerts failed: %s", event.uuid, exc)
@@ -1069,7 +1090,8 @@ def run_flash_intel_action(reading: Reading, progress=None) -> dict:
         reading.wrote(event.uuid)
         if problem:
             _log(event, source, "error", f"{fia_id} was made, but {problem}")
-        earlier.append(similarity.event_story(event, summary, article) | {"id": fia_id})
+        earlier.append(similarity.event_story(event, summary, article, scraped=source.kind == "scraper")
+                       | {"id": fia_id})
         created.append(event.uuid)
         _decide(found, event, "included", why)
         _log(event, source, "product_created", f"flash-intel {fia_id}; grounds: {_grounds_text(verdict['alert']['grounds'])}")

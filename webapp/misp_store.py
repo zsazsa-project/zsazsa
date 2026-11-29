@@ -1041,6 +1041,12 @@ def _parse_dt(s):
         return None
 
 
+def published_today() -> str:
+    """The date a list shows for an event MISP publishes now: _published_at
+    reads the publish timestamp in UTC."""
+    return datetime.now(timezone.utc).date().isoformat()
+
+
 def _published_at(event):
     """When the MISP event was last published, or None if it never was.
 
@@ -7264,21 +7270,52 @@ def delete_der(uuid):
 # ── Daily Threat Briefing ────────────────────────────────────────────────────
 
 
+_FEED_ENDINGS = (".xml", ".rss", ".atom", ".json", "/feed", "/rss")
+
+
+def _is_feed(url: str) -> bool:
+    """Whether a link is a feed rather than an article."""
+    return url.lower().split("?")[0].rstrip("/").endswith(_FEED_ENDINGS)
+
+
+def _article_link(links) -> str:
+    """The last of these links that is not a feed: the scraper links the feed
+    first, then the article."""
+    articles = [v for v in links if v and not _is_feed(v)]
+    return articles[-1] if articles else ""
+
+
 def extract_source_url(event) -> str:
     """Return the article URL from a MISP scraper event's link attributes.
 
-    Scraper events carry the RSS feed URL first, then the article URL.
-    Feed-like URLs (ending .xml / .rss / .atom / .json) are skipped;
-    the last remaining link is returned.
+    Scraper events have the RSS feed URL first, then the article URL, so the
+    last link that is not a feed is the article.
     """
-    feed_suffixes = (".xml", ".rss", ".atom", ".json")
-    links = [
-        a.value
-        for a in (getattr(event, "attributes", []) or [])
-        if a.type in ("url", "link")
-        and not any((a.value or "").lower().endswith(s) for s in feed_suffixes)
-    ]
-    return links[-1] if links else ""
+    return _article_link([a.value for a in (getattr(event, "attributes", []) or []) if a.type in ("url", "link")])
+
+
+def article_link(event) -> str:
+    """The article of a scraper event, as extract_source_url finds it but from
+    its link attributes only: a url attribute can be an indicator."""
+    return _article_link([a.value for a in (getattr(event, "attributes", []) or []) if a.type == "link"])
+
+
+def source_article_urls(uuids, hints=None) -> list:
+    """The article URL of each of these source events, as article_link reads
+    it from an event, without duplicates.
+
+    Fetches the events from MISP; one that cannot be read is left out, and
+    when none can, the answer is empty rather than an error.
+    """
+    if not uuids:
+        return []
+    try:
+        events = fetch_source_events(list(uuids), dict(hints or {}), strict_source=bool(hints))
+    except Exception as exc:
+        logger.warning("Could not fetch source events for their article URLs: %s", exc)
+        return []
+    urls = [_article_link(event_link_attributes(ev)) for ev in events]
+    return [url for url in dict.fromkeys(urls) if url]
 
 
 BRIEFING_REVIEW_DRAFT = "draft"

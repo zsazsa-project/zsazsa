@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_product_actions.html" import approval_form with context %}
+{% from "_product_actions.html" import preview_button, row_resend, approval_form with context %}
 {% from "_macros.html" import audience_badges %}
 {% from "_sort_header.html" import sort_th with context %}
 
@@ -37,10 +37,10 @@
     <span class="hero-icon" aria-hidden="true"><i class="fas fa-crosshairs"></i></span>
     <div class="record-kpis">
       <div class="record-kpi"><b>{{ ders | length }}</b><span>request{{ 's' if ders | length != 1 }}{{ ' shown' if filtered }}</span></div>
-      <a href="{{ charts.filtered_url('state', 'pending-review', state_filter) }}" class="record-kpi{{ ' warn' if count.waiting }}"
-         title="{{ 'Show all again' if state_filter == 'pending-review' else 'Show only those waiting for review' }}"><b>{{ count.waiting }}</b><span>waiting for review</span></a>
-      {% if count.draft %}<div class="record-kpi"><b>{{ count.draft }}</b><span>draft{{ 's' if count.draft != 1 }}</span></div>{% endif %}
-      <div class="record-kpi"><b>{{ count.approved }}</b><span>approved</span></div>
+      <a href="{{ charts.filtered_url('state', 'pending-review', state_filter) }}" class="record-kpi{{ ' warn' if count.waiting }}" data-kpi-warn
+         title="{{ 'Show all again' if state_filter == 'pending-review' else 'Show only those waiting for review' }}"><b data-kpi="pending-review">{{ count.waiting }}</b><span>waiting for review</span></a>
+      {% if count.draft %}<div class="record-kpi"><b data-kpi="draft">{{ count.draft }}</b><span data-one="draft" data-many="drafts">draft{{ 's' if count.draft != 1 }}</span></div>{% endif %}
+      <div class="record-kpi"><b data-kpi="approved">{{ count.approved }}</b><span>approved</span></div>
       <div class="record-kpi"><b>{{ count.testing }}</b><span>in test</span></div>
       <div class="record-kpi"><b>{{ count.active }}</b><span>active</span></div>
     </div>
@@ -174,13 +174,14 @@
       {% set others = lanes | map(attribute=0) | reject('equalto', 'draft') | list %}
       {% set rows = (ders | selectattr('review_state', 'equalto', state) | list) if state != 'draft'
                      else (ders | rejectattr('review_state', 'in', others) | list) %}
-      {% if rows %}
-      <tbody>
+      {# Every lane is in the page, an empty one hidden, so a row approved or rejected
+         in place has a lane to move to (_inline_review_js.html). #}
+      <tbody data-lane="{{ state }}"{% if not rows %} hidden{% endif %}>
         <tr class="lane-head">
           <th colspan="8">
             <span class="lane-mark" style="background:{{ color }};"></span>
             <span class="lane-name">{{ lane }}</span>
-            <span class="lane-count">{{ rows | length }} request{{ 's' if rows | length != 1 }}</span>
+            <span class="lane-count" data-one="request" data-many="requests">{{ rows | length }} request{{ 's' if rows | length != 1 }}</span>
             <span class="lane-hint">{{ hint }}</span>
           </th>
         </tr>
@@ -218,17 +219,13 @@
             {% elif d.review_state == 'pending-review' %}<span class="badge bg-info text-dark">pending review</span>
             {% else %}<span class="badge bg-secondary">{{ d.review_state }}</span>{% endif %}
           </td>
-          <td style="white-space:nowrap;">{{ d.published_at.strftime('%Y-%m-%d') if d.published_at else '-' }}</td>
+          <td data-published style="white-space:nowrap;">{{ d.published_at.strftime('%Y-%m-%d') if d.published_at else '-' }}</td>
           <td class="text-end">
             <div class="d-inline-flex flex-nowrap align-items-center justify-content-end gap-2">
               <span class="d-inline-flex flex-nowrap gap-1">
-                {% if d.review_state == 'approved' %}
-                <button type="button" class="btn btn-xs btn-outline-secondary preview-toggle-btn"
-                        data-target="der-preview-{{ d.uuid }}" aria-controls="der-preview-{{ d.uuid }}"
-                        aria-expanded="false" title="Preview">
-                  <i class="fas fa-fw fa-eye" aria-hidden="true"></i>
-                </button>
-                {% endif %}
+                {# Until it is approved, "Approve first" on the board opens the preview. #}
+                {% if d.review_state == 'approved' %}{{ preview_button('der-preview-' ~ d.uuid) }}
+                {% else %}<template class="when-published">{{ preview_button('der-preview-' ~ d.uuid) }}</template>{% endif %}
                 <button type="button" class="btn btn-xs btn-outline-secondary feedback-btn"
                         data-action="{{ url_for('detection_eng.add_feedback', id=d.uuid) }}" data-der-id="{{ d.der_id }}"
                         data-bs-toggle="modal" data-bs-target="#feedback-modal" title="Give feedback">
@@ -237,16 +234,7 @@
                 <a href="{{ url_for('detection_eng.pdf', id=d.uuid) }}" class="btn btn-xs btn-outline-secondary" title="Download PDF">
                   <i class="fas fa-file-pdf"></i>
                 </a>
-                {% if d.review_state == 'approved' %}
-                <form method="post" action="{{ url_for('detection_eng.resend', id=d.uuid) }}" class="d-inline">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                  <button type="submit" class="btn btn-xs btn-outline-primary" title="Resend to stakeholders">
-                    <i class="fas fa-paper-plane"></i>
-                  </button>
-                </form>
-                {% else %}
-                <span class="btn btn-xs btn-outline-primary btn-ghost" aria-hidden="true"><i class="fas fa-paper-plane"></i></span>
-                {% endif %}
+                {{ row_resend(url_for('detection_eng.resend', id=d.uuid), can_publish, d.review_state == 'approved') }}
               </span>
               <span class="vr"></span>
               <span class="d-inline-flex flex-nowrap gap-1">
@@ -291,6 +279,9 @@
                 </button>
                 </div>
               </div>
+              {% if d.review_state in ('draft', 'pending-review') %}
+              <div class="review-answer mb-2" role="status" aria-live="polite" hidden></div>
+              {% endif %}
 
               <div class="row g-3">
                 <div class="col-lg-8">
@@ -346,7 +337,6 @@
         </tr>
         {% endfor %}
       </tbody>
-      {% endif %}
       {% endfor %}
     </table>
     </div>
@@ -406,6 +396,7 @@
 {% block scripts %}
 {% include "_indicator_lookup.html" %}
 {% include "_preview_toggle_js.html" %}
+{% include "_inline_review_js.html" %}
 <script>
 (function() {
   document.querySelectorAll('.approval-open').forEach(function(btn) {
@@ -460,8 +451,7 @@
     card.style.pointerEvents = busy ? 'none' : '';
   }
 
-  document.querySelectorAll('.kanban-card').forEach(function(card) {
-    if (card.getAttribute('draggable') !== 'true') return;
+  function bindCard(card) {
     card.addEventListener('dragstart', function(e) {
       dragging = card;
       card.style.opacity = '0.5';
@@ -471,6 +461,31 @@
       if (dragging) dragging.style.opacity = '';
       dragging = null;
     });
+  }
+
+  document.querySelectorAll('.kanban-card').forEach(function(card) {
+    if (card.getAttribute('draggable') === 'true') bindCard(card);
+  });
+
+  // A request approved from its preview on the list (_inline_review_js.html)
+  // can be dragged from then on, as the board shows it after a reload.
+  document.addEventListener('zsazsa:reviewed', function(e) {
+    if (e.detail.state !== 'approved') return;
+    var card = document.querySelector('.kanban-card[data-id="' + e.detail.uuid + '"]');
+    if (!card || card.getAttribute('draggable') === 'true') return;
+    card.classList.remove('locked');
+    card.setAttribute('draggable', 'true');
+    var opener = card.querySelector('.approval-open');
+    if (opener) opener.remove();
+    var icon = card.querySelector('.kanban-card-icon');
+    if (icon) {
+      var check = document.createElement('i');
+      check.className = 'fas fa-check-circle fa-xs';
+      check.style.color = 'var(--status-active-fg)';
+      check.title = 'Review: approved';
+      icon.replaceChildren(check);
+    }
+    bindCard(card);
   });
 
   document.querySelectorAll('.kanban-col[data-status]').forEach(function(col) {

@@ -1,0 +1,215 @@
+{# Approve & publish and Reject in the preview of a product list, without
+   reloading the list. The routes answer JSON to a request with
+   X-Requested-With (webapp.utils.review_answer). Once the action went through,
+   the preview closes, the row moves to the lane of its new state, the counts
+   follow and the answer floats at the top of the page; when it did not, the
+   answer is shown in the preview. A preview without a .review-answer posts as
+   before. A page with more to update, such as the engineering board, listens
+   for zsazsa:reviewed with the product's uuid and new state. #}
+<script>
+(function() {
+  var BADGE = {approved: 'bg-success', published: 'bg-success', Published: 'bg-success', rejected: 'bg-danger'};
+  var ALERT = {success: 'alert-success', info: 'alert-info', warning: 'alert-warning'};
+
+  function say(out, messages) {
+    out.replaceChildren();
+    messages.forEach(function(m) {
+      var line = document.createElement('div');
+      line.className = 'alert ' + (ALERT[m.category] || 'alert-info') + ' py-1 px-2 mb-1 small';
+      line.textContent = m.text;
+      out.appendChild(line);
+    });
+    out.hidden = !messages.length;
+  }
+
+  // As base.html shows a flashed message, and closes it after a while.
+  function floatMessages(messages) {
+    var box = document.getElementById('flash-container');
+    if (!box) return;
+    messages.forEach(function(m) {
+      var alert = document.createElement('div');
+      alert.className = 'alert ' + (ALERT[m.category] || 'alert-info') + ' alert-dismissible fade show alert-flash';
+      alert.setAttribute('role', 'alert');
+      var icon = document.createElement('i');
+      icon.className = 'fas fa-' + (m.category === 'success' ? 'check-circle' : 'circle-info') + ' me-2';
+      var close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'btn-close';
+      close.setAttribute('data-bs-dismiss', 'alert');
+      close.setAttribute('aria-label', 'Close');
+      alert.append(icon, document.createTextNode(m.text), close);
+      box.appendChild(alert);
+      setTimeout(function() {
+        if (alert.isConnected) bootstrap.Alert.getOrCreateInstance(alert).close();
+      }, 4000);
+    });
+  }
+
+  function setLabel(el, n) {
+    if (el && el.dataset.one) el.textContent = n === 1 ? el.dataset.one : el.dataset.many;
+  }
+
+  // A lane's count, hidden when nothing is left in it. Its own rows only: a
+  // preview's text can have a table.
+  function countLane(lane) {
+    var n = lane.querySelectorAll(':scope > tr:not(.lane-head):not([id*="-preview-"])').length;
+    var label = lane.querySelector('.lane-count');
+    if (label) label.textContent = n + ' ' + (n === 1 ? label.dataset.one : label.dataset.many);
+    lane.hidden = !n;
+  }
+
+  // A figure above the list, and the word after it.
+  function bump(state, by) {
+    var figure = document.querySelector('[data-kpi="' + state + '"]');
+    if (!figure) return;
+    var n = Math.max(0, (parseInt(figure.textContent, 10) || 0) + by);
+    figure.textContent = n;
+    var kpi = figure.closest('.record-kpi');
+    setLabel(kpi.querySelector('span[data-one]'), n);
+    if (kpi.hasAttribute('data-kpi-warn')) kpi.classList.toggle('warn', n > 0);
+  }
+
+  function countRejected() {
+    var button = document.querySelector('.delete-rejected-btn');
+    if (!button) return;
+    var figure = button.querySelector('.rejected-count');
+    var n = (parseInt(figure.textContent, 10) || 0) + 1;
+    figure.textContent = n;
+    button.disabled = false;
+    button.title = 'Delete all rejected products';
+    var form = button.closest('form');
+    if (form.dataset.submitConfirm) form.dataset.submitConfirm = form.dataset.submitConfirm.replace(/\d+/, n);
+  }
+
+  // The row and its preview, to the top of the lane of their new state.
+  function moveRow(row, preview, state) {
+    var from = row.closest('tbody');
+    var to = row.closest('table').querySelector('tbody[data-lane="' + state + '"]');
+    if (!from || !to || from === to) return;
+    to.querySelector('.lane-head').after(row, preview);
+    countLane(from);
+    countLane(to);
+    bump(from.dataset.lane, -1);
+    bump(state, 1);
+  }
+
+  // A button that no longer applies, greyed out as the list shows it for a
+  // published product.
+  function ghost(el) {
+    var button = el.matches('a') ? el : el.querySelector('button');
+    var span = document.createElement('span');
+    span.className = button.className + ' btn-ghost';
+    span.setAttribute('aria-hidden', 'true');
+    var icon = button.querySelector('i');
+    if (icon) span.appendChild(icon.cloneNode());
+    el.replaceWith(span);
+  }
+
+  // The row above the preview, as the list shows it after a reload: its steps
+  // and state badge, its tick box, its preview button, and once published,
+  // Edit and Delete greyed out, the date, and what a template.when-published
+  // holds in place of what has data-until-published.
+  function markRow(row, state, published) {
+    var steps = row.querySelector('.status-steps');
+    if (steps) {
+      var marks = steps.querySelectorAll('i');
+      marks.forEach(function(mark, i) {
+        mark.className = i < marks.length - 1 ? 'done' : (state === 'rejected' ? '' : 'now');
+      });
+      var badge = steps.parentElement.querySelector('.badge');
+      if (badge) {
+        badge.className = 'badge ' + (BADGE[state] || 'bg-secondary');
+        badge.textContent = state;
+      }
+    }
+    var tick = row.querySelector('.row-select-cb');
+    if (tick) {
+      // Removed first, so the selection toolbar counts without it.
+      tick.checked = false;
+      tick.remove();
+      tick.dispatchEvent(new Event('change'));
+    }
+    row.classList.remove('draft-row');
+    var toggle = row.querySelector('.preview-toggle-btn');
+    if (toggle) {
+      // A plain preview now: there is nothing left to approve in it.
+      toggle.classList.replace('btn-outline-success', 'btn-outline-secondary');
+      toggle.dataset.previewIcon = 'fa-eye';
+      toggle.title = 'Preview';
+      toggle.querySelector('i').className = 'fas fa-fw fa-eye';
+    }
+    if (state === 'rejected') {
+      // The analyser no longer drafts a rejected product again, so its Delete
+      // asks only "Delete …?" (read_again_note).
+      var del = row.querySelector('form[action$="/delete"]');
+      var ask = del && del.dataset.submitConfirm;
+      if (ask) del.dataset.submitConfirm = ask.slice(0, ask.indexOf('?') + 1) || ask;
+      return;
+    }
+    row.querySelectorAll('a[href$="/edit"], form[action$="/delete"]').forEach(ghost);
+    row.querySelectorAll('[data-until-published]').forEach(function(el) { el.remove(); });
+    row.querySelectorAll('template.when-published').forEach(function(t) { t.replaceWith(t.content); });
+    var date = row.querySelector('[data-published]');
+    if (date && published) date.textContent = published;
+  }
+
+  document.addEventListener('submit', function(e) {
+    var form = e.target;
+    // The confirmation in base.html captures, so a cancel is already known here.
+    if (e.defaultPrevented || !form.matches('.inline-approval-form, .inline-rejection-form')) return;
+    var preview = form.closest('tr');
+    var out = preview && preview.querySelector('.review-answer');
+    if (!out) return;
+    e.preventDefault();
+
+    var approving = form.matches('.inline-approval-form');
+    var body = new FormData(form);
+    var button = form.querySelector('button[type="submit"]');
+    var label = Array.from(button.childNodes);
+    var spinner = document.createElement('i');
+    spinner.className = 'fas fa-spinner fa-spin me-1';
+    spinner.setAttribute('aria-hidden', 'true');
+    button.replaceChildren(spinner, document.createTextNode(approving ? 'Publishing…' : 'Rejecting…'));
+    form.querySelectorAll('button').forEach(function(b) { b.disabled = true; });
+    var toggle = form.closest('.dropdown') && form.closest('.dropdown').querySelector('[data-bs-toggle="dropdown"]');
+    if (toggle) bootstrap.Dropdown.getOrCreateInstance(toggle).hide();
+
+    fetch(form.action, {method: 'POST', body: body, headers: {'X-Requested-With': 'XMLHttpRequest'}})
+      .then(function(response) {
+        // Deleted in the meantime, from another tab or by someone else.
+        if (response.status === 404) throw new Error('it is no longer there. Reload the list.');
+        return zsazsaReadJson(response);
+      })
+      .then(function(data) {
+        if (!data.ok) {
+          say(out, data.messages || []);
+          return;
+        }
+        say(out, []);
+        floatMessages(data.messages || []);
+        // Approve, Reject and the QA check no longer apply.
+        preview.querySelectorAll('.inline-approval-form, .qa-review-btn').forEach(function(el) { el.remove(); });
+        preview.querySelectorAll('.inline-rejection-form').forEach(function(el) {
+          (el.closest('.dropdown') || el).remove();
+        });
+        var row = preview.previousElementSibling;
+        zsazsaSetPreview(preview, false);
+        markRow(row, data.state, data.published);
+        moveRow(row, preview, data.state);
+        if (data.state === 'rejected') countRejected();
+        document.dispatchEvent(new CustomEvent('zsazsa:reviewed', {
+          detail: {uuid: preview.id.replace(/^.*-preview-/, ''), state: data.state},
+        }));
+      })
+      .catch(function(err) {
+        say(out, [{category: 'warning', text: (approving ? 'Could not publish: ' : 'Could not reject: ')
+                                              + zsazsaErrorText(err)}]);
+      })
+      .finally(function() {
+        if (!form.isConnected) return;
+        button.replaceChildren.apply(button, label);
+        form.querySelectorAll('button').forEach(function(b) { b.disabled = false; });
+      });
+  });
+})();
+</script>

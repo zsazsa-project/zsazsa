@@ -175,7 +175,7 @@ class FlashIntelPages(Pages):
         hero = page.select_one("section.record-hero")
         self.assertIn("record-hero-compact", hero["class"])
         self.assertIn("1 waiting for review", hero.select_one(".record-kpis").get_text(" ", strip=True))
-        self.assertEqual([th.select_one(".lane-name").get_text() for th in page.select("tr.lane-head th")],
+        self.assertEqual([th.select_one(".lane-name").get_text() for th in page.select("tbody:not([hidden]) tr.lane-head th")],
                          ["Waiting for review", "Draft", "Approved"])
         self.assertIsNotNone(page.select_one("form.record-filters"))
 
@@ -184,7 +184,7 @@ class FlashIntelPages(Pages):
         alert = _fia("on-hold")
         with mock.patch.object(misp_store, "list_fias", return_value=[alert]):
             page = self.page("/products/flash-intel/")
-        self.assertEqual([th.select_one(".lane-name").get_text() for th in page.select("tr.lane-head th")], ["Draft"])
+        self.assertEqual([th.select_one(".lane-name").get_text() for th in page.select("tbody:not([hidden]) tr.lane-head th")], ["Draft"])
         self.assertIsNotNone(page.select_one(f"tr#fia-row-{alert.uuid}"))
 
     def test_an_approved_alert_page(self):
@@ -386,7 +386,7 @@ class AdvisoryPages(Pages):
         figures = page.select_one("section.record-hero .record-kpis").get_text(" ", strip=True)
         self.assertIn("3 advisories", figures)
         self.assertIn("1 KEV listed", figures)
-        self.assertEqual([th.select_one(".lane-name").get_text() for th in page.select("tr.lane-head th")],
+        self.assertEqual([th.select_one(".lane-name").get_text() for th in page.select("tbody:not([hidden]) tr.lane-head th")],
                          ["Draft", "Approved", "Rejected"])
         self.assertEqual(page.select_one("section.record-hero .btn-hero")["href"], "/products/vea/new")
         self.assertIsNotNone(page.select_one('form.record-filters select[name="exploitation"]'))
@@ -514,7 +514,7 @@ class ProfilePages(Pages):
             page = self.page("/products/threat-actor-profile/")
         figures = page.select_one("section.record-hero .record-kpis").get_text(" ", strip=True)
         self.assertIn("1 threat actor profiled", figures)
-        self.assertEqual([th.select_one(".lane-name").get_text() for th in page.select("tr.lane-head th")],
+        self.assertEqual([th.select_one(".lane-name").get_text() for th in page.select("tbody:not([hidden]) tr.lane-head th")],
                          ["Draft", "Published"])
         self.assertIn("No threat actor picked yet", page.select_one("tr.draft-row").get_text())
         self.assertIsNotNone(page.select_one('section.record-hero a[href="/export/threat-actor-profiles"]'))
@@ -522,7 +522,7 @@ class ProfilePages(Pages):
     def test_a_profile_with_another_status_is_listed_as_a_draft(self):
         with mock.patch.object(misp_store, "list_threat_actor_profiles", return_value=[_tap("published")]):
             page = self.page("/products/threat-actor-profile/")
-        self.assertEqual([th.select_one(".lane-name").get_text() for th in page.select("tr.lane-head th")], ["Draft"])
+        self.assertEqual([th.select_one(".lane-name").get_text() for th in page.select("tbody:not([hidden]) tr.lane-head th")], ["Draft"])
 
     def test_a_reference_that_is_not_a_web_address_is_not_a_link(self):
         tap = _tap("Published", external_references=["javascript:alert(1)", "https://ref.example/report"])
@@ -596,7 +596,7 @@ class DetectionRequestPages(Pages):
         self.assertEqual(card["draggable"], "true")
         self.assertEqual(card["data-update-url"], "/products/detection-eng/der-0/status-update")
         self.assertIsNotNone(columns["Pending 1"].select_one(".approval-open"))
-        self.assertEqual([th.select_one(".lane-name").get_text() for th in page.select("tr.lane-head th")],
+        self.assertEqual([th.select_one(".lane-name").get_text() for th in page.select("tbody:not([hidden]) tr.lane-head th")],
                          ["Draft", "Approved", "Rejected"])
 
     def test_a_draft_request_page(self):
@@ -648,7 +648,7 @@ class ThreatLandscapePages(Pages):
         with mock.patch.object(misp_store, "list_tlrs", return_value=reports):
             page = self.page("/products/threat-landscape/")
         self.assertIn("record-hero-compact", page.select_one("section.record-hero")["class"])
-        self.assertEqual([th.select_one(".lane-name").get_text() for th in page.select("tr.lane-head th")],
+        self.assertEqual([th.select_one(".lane-name").get_text() for th in page.select("tbody:not([hidden]) tr.lane-head th")],
                          ["Draft", "Published"])
         self.assertIsNone(page.select_one("#queue"))
         self.assertIsNone(page.select_one('section.record-hero a[href="#queue"]'),

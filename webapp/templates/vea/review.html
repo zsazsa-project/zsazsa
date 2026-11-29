@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_product_actions.html" import preview_button, approval_form, review_checks, delete_rejected_form, read_again_note,
+{% from "_product_actions.html" import row_resend, lane_toggle, preview_button, approval_form, review_checks, delete_rejected_form, read_again_note,
     select_all_th, select_cell, selection_toolbar with context %}
 {% from "_macros.html" import audience_badges %}
 {% from "_sort_header.html" import sort_th with context %}
@@ -36,11 +36,11 @@
     <span class="hero-icon" aria-hidden="true"><i class="fas fa-bug"></i></span>
     <div class="record-kpis">
       <div class="record-kpi"><b>{{ veas | length }}</b><span>advisor{{ 'ies' if veas | length != 1 else 'y' }}{{ ' shown' if filtered }}</span></div>
-      <a href="{{ charts.filtered_url('state', 'pending-review', state_filter) }}" class="record-kpi{{ ' warn' if count.waiting }}"
-         title="{{ 'Show all again' if state_filter == 'pending-review' else 'Show only those waiting for review' }}"><b>{{ count.waiting }}</b><span>waiting for review</span></a>
-      {% if count.draft %}<div class="record-kpi"><b>{{ count.draft }}</b><span>draft{{ 's' if count.draft != 1 }}</span></div>{% endif %}
-      <div class="record-kpi"><b>{{ count.approved }}</b><span>approved</span></div>
-      <div class="record-kpi"><b>{{ count.rejected }}</b><span>rejected</span></div>
+      <a href="{{ charts.filtered_url('state', 'pending-review', state_filter) }}" class="record-kpi{{ ' warn' if count.waiting }}" data-kpi-warn
+         title="{{ 'Show all again' if state_filter == 'pending-review' else 'Show only those waiting for review' }}"><b data-kpi="pending-review">{{ count.waiting }}</b><span>waiting for review</span></a>
+      {% if count.draft %}<div class="record-kpi"><b data-kpi="draft">{{ count.draft }}</b><span data-one="draft" data-many="drafts">draft{{ 's' if count.draft != 1 }}</span></div>{% endif %}
+      <div class="record-kpi"><b data-kpi="approved">{{ count.approved }}</b><span>approved</span></div>
+      <div class="record-kpi"><b data-kpi="rejected">{{ count.rejected }}</b><span>rejected</span></div>
       <a href="{{ charts.filtered_url('exploitation', 'KEV listed', exploitation_filter) }}" class="record-kpi{{ ' warn' if count.kev }}"
          title="{{ 'Show all again' if exploitation_filter == 'KEV listed' else 'Show only those on the CISA KEV list' }}"><b>{{ count.kev }}</b><span>KEV listed</span></a>
       {% if published_dates %}<div class="record-kpi"><b>{{ (published_dates | max).strftime('%d-%m') }}</b><span>last published</span></div>{% endif %}
@@ -106,13 +106,16 @@
       {% set others = lanes | map(attribute=0) | reject('equalto', 'draft') | list %}
       {% set rows = (veas | selectattr('review_state', 'equalto', state) | list) if state != 'draft'
                      else (veas | rejectattr('review_state', 'in', others) | list) %}
-      {% if rows %}
-      <tbody>
+      {# Every lane is in the page, an empty one hidden, so a row approved or rejected
+         in place has a lane to move to (_inline_review_js.html). #}
+      {% set closed = state == 'rejected' and state_filter != 'rejected' %}
+      <tbody data-lane="{{ state }}"{% if closed %} class="lane-closed"{% endif %}{% if not rows %} hidden{% endif %}>
         <tr class="lane-head">
           <th colspan="9">
             <span class="lane-mark" style="background:{{ color }};"></span>
             <span class="lane-name">{{ lane }}</span>
-            <span class="lane-count">{{ rows | length }} advisor{{ 'ies' if rows | length != 1 else 'y' }}</span>
+            <span class="lane-count" data-one="advisory" data-many="advisories">{{ rows | length }} advisor{{ 'ies' if rows | length != 1 else 'y' }}</span>
+            {% if state == 'rejected' %}{{ lane_toggle(closed) }}{% endif %}
             <span class="lane-hint">{{ hint }}</span>
           </th>
         </tr>
@@ -151,7 +154,7 @@
             {% elif v.review_state == 'pending-review' %}<span class="badge bg-info text-dark">pending review</span>
             {% else %}<span class="badge bg-secondary">{{ v.review_state }}</span>{% endif %}
           </td>
-          <td style="white-space:nowrap;">{{ v.published_at.strftime('%Y-%m-%d') if v.published_at else '-' }}</td>
+          <td data-published style="white-space:nowrap;">{{ v.published_at.strftime('%Y-%m-%d') if v.published_at else '-' }}</td>
           <td class="text-end">
             <div class="d-inline-flex flex-nowrap align-items-center justify-content-end gap-2">
               <span class="d-inline-flex flex-nowrap gap-1">
@@ -164,16 +167,7 @@
                 <a href="{{ url_for('vea.pdf', id=v.uuid) }}" class="btn btn-xs btn-outline-secondary" title="Download PDF">
                   <i class="fas fa-file-pdf"></i>
                 </a>
-                {% if v.review_state == 'approved' %}
-                <form method="post" action="{{ url_for('vea.resend', id=v.uuid) }}" class="d-inline">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                  <button type="submit" class="btn btn-xs btn-outline-primary" title="Resend to stakeholders">
-                    <i class="fas fa-paper-plane"></i>
-                  </button>
-                </form>
-                {% else %}
-                <span class="btn btn-xs btn-outline-primary btn-ghost" aria-hidden="true"><i class="fas fa-paper-plane"></i></span>
-                {% endif %}
+                {{ row_resend(url_for('vea.resend', id=v.uuid), can_publish, v.review_state == 'approved') }}
               </span>
               <span class="vr"></span>
               <span class="d-inline-flex flex-nowrap gap-1">
@@ -224,6 +218,7 @@
               </div>
 
               {% if v.review_state in ('draft', 'pending-review') %}
+              <div class="review-answer mb-2" role="status" aria-live="polite" hidden></div>
               <div class="qa-review-output mb-2" role="status" aria-live="polite"></div>
               {% endif %}
 
@@ -290,7 +285,6 @@
         </tr>
         {% endfor %}
       </tbody>
-      {% endif %}
       {% endfor %}
     </table>
     </div>
@@ -351,6 +345,7 @@
 {% include "_indicator_lookup.html" %}
 {% include "_preview_toggle_js.html" %}
 {% include "_qa_review_js.html" %}
+{% include "_inline_review_js.html" %}
 {% include "_selection_js.html" %}
 <script>
 (function() {

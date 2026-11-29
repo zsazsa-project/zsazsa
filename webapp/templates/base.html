@@ -851,6 +851,18 @@
     }
   }, {capture: true, passive: false});
 
+  // A lane with a .lane-toggle in its head (_product_actions.html) opens and
+  // closes on a click anywhere in the head.
+  document.addEventListener('click', (e) => {
+    const head = e.target.closest('tr.lane-head');
+    const toggle = head?.querySelector('.lane-toggle');
+    if (!toggle) return;
+    const open = toggle.getAttribute('aria-expanded') !== 'true';
+    toggle.setAttribute('aria-expanded', String(open));
+    toggle.querySelector('span').textContent = open ? 'Hide' : 'Show';
+    head.closest('tbody').classList.toggle('lane-closed', !open);
+  });
+
   // A form with data-submit-confirm asks before it submits, and so does a
   // button with it, for one action in a form that has several. Unlike an inline
   // onsubmit, the message stays attribute text, so a name in it cannot become

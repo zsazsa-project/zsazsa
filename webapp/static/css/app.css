@@ -2877,11 +2877,20 @@ tr:hover .run-decisions-link, .run-decisions-link:focus-visible { text-decoratio
    stand as the status board did. */
 .req-table .lane-head th { padding: .95rem 1rem .4rem; background: var(--card-bg); border-bottom: 0;
   text-transform: none; letter-spacing: 0; font-size: inherit; }
-.req-table tbody + tbody .lane-head th { border-top: 2px solid var(--border-light); }
+/* Between lanes shown: an empty lane is in the page, hidden, for a row to move to. */
+.req-table tbody:not([hidden]) ~ tbody:not([hidden]) .lane-head th { border-top: 2px solid var(--border-light); }
 .lane-mark { display: inline-block; width: .65rem; height: .65rem; border-radius: 3px; margin-right: .5rem; }
 .lane-name { font-size: .95rem; font-weight: 700; color: var(--text-primary); }
 .lane-count { margin-left: .4rem; font-size: .75rem; font-weight: 500; color: var(--text-muted); }
 .lane-hint { float: right; font-size: .75rem; font-weight: 400; color: var(--text-muted); }
+/* A lane that opens and closes, as the rejected products do. Important, as a
+   preview row is shown and hidden with an inline display. */
+.lane-head:has(.lane-toggle) { cursor: pointer; }
+.lane-closed > tr:not(.lane-head) { display: none !important; }
+.lane-toggle { margin-left: .5rem; padding: 0; border: 0; background: none; font-size: .75rem; font-weight: 600;
+  color: var(--accent-blue); }
+.lane-toggle i { margin-right: .3rem; font-size: .65rem; transition: transform .15s; }
+.lane-toggle[aria-expanded="true"] i { transform: rotate(90deg); }
 /* The products overview marks each type's lane with its menu icon. */
 .lane-head .product-mark { width: 1.6rem; height: 1.6rem; border-radius: 7px; font-size: .8rem; vertical-align: middle; }
 

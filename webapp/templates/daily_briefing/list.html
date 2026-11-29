@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_product_actions.html" import read_again_note, preview_button, approval_form, rejection_button, delete_rejected_form,
+{% from "_product_actions.html" import row_resend, lane_toggle, read_again_note, preview_button, approval_form, rejection_button, delete_rejected_form,
     select_all_th, select_cell, selection_toolbar with context %}
 {% from "_sort_header.html" import sort_th with context %}
 {% from "_macros.html" import ai_job_badge, date_leaf, story_scope %}
@@ -27,10 +27,10 @@
     <span class="hero-icon" aria-hidden="true"><i class="fas fa-newspaper"></i></span>
     <div class="record-kpis">
       <div class="record-kpi"><b>{{ briefings | length }}</b><span>briefing{{ 's' if briefings | length != 1 }}{{ ' shown' if state_filter or tlp_filter }}</span></div>
-      <a href="{{ charts.filtered_url('state', 'draft', state_filter) }}" class="record-kpi{{ ' warn' if count.draft }}"
-         title="{{ 'Show all again' if state_filter == 'draft' else 'Show only the drafts' }}"><b>{{ count.draft }}</b><span>draft{{ 's' if count.draft != 1 }} waiting for approval</span></a>
-      <div class="record-kpi"><b>{{ count.published }}</b><span>published</span></div>
-      <div class="record-kpi"><b>{{ count.rejected }}</b><span>rejected</span></div>
+      <a href="{{ charts.filtered_url('state', 'draft', state_filter) }}" class="record-kpi{{ ' warn' if count.draft }}" data-kpi-warn
+         title="{{ 'Show all again' if state_filter == 'draft' else 'Show only the drafts' }}"><b data-kpi="draft">{{ count.draft }}</b><span data-one="draft waiting for approval" data-many="drafts waiting for approval">draft{{ 's' if count.draft != 1 }} waiting for approval</span></a>
+      <div class="record-kpi"><b data-kpi="published">{{ count.published }}</b><span>published</span></div>
+      <div class="record-kpi"><b data-kpi="rejected">{{ count.rejected }}</b><span>rejected</span></div>
       {% if latest %}<div class="record-kpi"><b>{{ latest.strftime('%d-%m') }}</b><span>last published</span></div>{% endif %}
     </div>
     <div class="hero-actions">
@@ -88,13 +88,16 @@
       {% set others = lanes | map(attribute=0) | reject('equalto', 'draft') | list %}
       {% set rows = (briefings | selectattr('review_state', 'equalto', state) | list) if state != 'draft'
                      else (briefings | rejectattr('review_state', 'in', others) | list) %}
-      {% if rows %}
-      <tbody>
+      {# Every lane is in the page, an empty one hidden, so a row approved or rejected
+         in place has a lane to move to (_inline_review_js.html). #}
+      {% set closed = state == 'rejected' and state_filter != 'rejected' %}
+      <tbody data-lane="{{ state }}"{% if closed %} class="lane-closed"{% endif %}{% if not rows %} hidden{% endif %}>
         <tr class="lane-head">
           <th colspan="9">
             <span class="lane-mark" style="background:{{ lane_colors[state] }};"></span>
             <span class="lane-name">{{ lane }}</span>
-            <span class="lane-count">{{ rows | length }} briefing{{ 's' if rows | length != 1 }}</span>
+            <span class="lane-count" data-one="briefing" data-many="briefings">{{ rows | length }} briefing{{ 's' if rows | length != 1 }}</span>
+            {% if state == 'rejected' %}{{ lane_toggle(closed) }}{% endif %}
             <span class="lane-hint">{{ hint }}</span>
           </th>
         </tr>
@@ -127,7 +130,7 @@
             {% else %}<span class="badge bg-secondary">draft</span>{% endif %}
             {{ ai_job_badge(ai_jobs.get(b.uuid)) }}
           </td>
-          <td style="white-space:nowrap;">{{ b.published_at.strftime('%Y-%m-%d') if b.published_at else '-' }}</td>
+          <td data-published style="white-space:nowrap;">{{ b.published_at.strftime('%Y-%m-%d') if b.published_at else '-' }}</td>
           <td class="text-end">
             <div class="d-inline-flex flex-nowrap align-items-center justify-content-end gap-2">
               <span class="d-inline-flex flex-nowrap gap-1">
@@ -140,16 +143,7 @@
                 <a href="{{ url_for('daily_briefing.pdf', id=b.uuid) }}" class="btn btn-xs btn-outline-secondary" title="Download PDF">
                   <i class="fas fa-file-pdf"></i>
                 </a>
-                {% if b.review_state == 'published' %}
-                <form method="post" action="{{ url_for('daily_briefing.resend', id=b.uuid) }}" class="d-inline">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                  <button type="submit" class="btn btn-xs btn-outline-primary" title="Resend to stakeholders">
-                    <i class="fas fa-paper-plane"></i>
-                  </button>
-                </form>
-                {% else %}
-                <span class="btn btn-xs btn-outline-primary btn-ghost" aria-hidden="true"><i class="fas fa-paper-plane"></i></span>
-                {% endif %}
+                {{ row_resend(url_for('daily_briefing.resend', id=b.uuid), can_publish, b.review_state == 'published') }}
               </span>
               <span class="vr"></span>
               <span class="d-inline-flex flex-nowrap gap-1">
@@ -189,6 +183,9 @@
                   <i class="fas fa-users me-1"></i>Recipients
                 </button>
               </div>
+              {% if b.review_state == 'draft' %}
+              <div class="review-answer mb-2" role="status" aria-live="polite" hidden></div>
+              {% endif %}
               <div class="row g-3">
                 <div class="col-md-9">
                   {% if b.summary %}
@@ -251,7 +248,6 @@
         </tr>
         {% endfor %}
       </tbody>
-      {% endif %}
       {% endfor %}
     </table>
     </div>
@@ -313,6 +309,7 @@
 {% block scripts %}
 {% include "_indicator_lookup.html" %}
 {% include "_preview_toggle_js.html" %}
+{% include "_inline_review_js.html" %}
 {% include "_selection_js.html" %}
 <script>
 /* Same story-label marking as the briefing detail page. */

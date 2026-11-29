@@ -352,7 +352,7 @@ Your own `cti-evaluation` scores replace the model's, and your relevance score o
 
 ### Earlier products
 
-Before an alert or story is made, the event is compared with the alerts and briefing stories of the last `ANALYSER_SIMILARITY_DAYS` (30). Only those sharing a CVE, a threat actor or much of the title go to the AI for the comparison. The same story is left out and not proposed again. One that adds facts becomes an update naming the earlier product, unless that one was rejected. When the comparison fails, the product is made and says so.
+Before an alert or story is made, the event is compared with the alerts and briefing stories of the last `ANALYSER_SIMILARITY_DAYS` (30). Only those sharing a CVE, a threat actor or much of the title go to the AI for the comparison. When the event is an article the scraper fetched and one of them was made from that article, at the same address, the event is the same story and the AI is not asked. The same story is left out and not proposed again. One that adds facts becomes an update naming the earlier product, unless that one was rejected. When the comparison fails, the product is made and says so.
 
 ### Making the daily briefing
 

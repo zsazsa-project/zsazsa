@@ -23,11 +23,11 @@
     });
   };
 
-  document.querySelectorAll('.preview-toggle-btn').forEach(function (button) {
-    button.addEventListener('click', function () {
-      var row = document.getElementById(button.dataset.target);
-      if (row) zsazsaSetPreview(row, row.style.display === 'none');
-    });
+  // On the document, for a button put in a row later too (_inline_review_js.html).
+  document.addEventListener('click', function (e) {
+    var button = e.target.closest('.preview-toggle-btn');
+    var row = button && document.getElementById(button.dataset.target);
+    if (row) zsazsaSetPreview(row, row.style.display === 'none');
   });
 })();
 </script>

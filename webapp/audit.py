@@ -1,9 +1,12 @@
+import logging
 import os
 from datetime import datetime, timezone
 
 import config
 from core.db import row_connection as _conn
 from webapp import misp_session
+
+logger = logging.getLogger(__name__)
 
 
 def init():
@@ -47,6 +50,16 @@ def record(action, entity_type, entity_id=None, entity_label=None, details=None,
                 details,
             ),
         )
+
+
+def record_review(action, entity_type, entity_id, entity_label) -> None:
+    """The audit entry of a publish or a reject that went through in MISP. A
+    failed write is logged and does not fail the action: the product is
+    published or rejected all the same."""
+    try:
+        record(action, entity_type, entity_id=entity_id, entity_label=entity_label)
+    except Exception:
+        logger.exception("Could not audit the %s of %s", action, entity_label)
 
 
 def _where(action=None, entity_type=None, user=None, day=None) -> tuple[str, list]:

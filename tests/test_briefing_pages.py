@@ -80,7 +80,7 @@ class BriefingPages(unittest.TestCase):
         for n, briefing in enumerate(briefings):
             briefing.uuid = f"briefing-{n}"
         page = self.page("/briefing/", list_briefings=mock.Mock(return_value=briefings))
-        self.assertEqual([th.select_one(".lane-name").get_text() for th in page.select("tr.lane-head th")],
+        self.assertEqual([th.select_one(".lane-name").get_text() for th in page.select("tbody:not([hidden]) tr.lane-head th")],
                          ["Draft", "Published", "Rejected"])
         leaf = page.select_one("#briefing-row-briefing-1 .date-leaf")
         self.assertEqual((leaf.b.get_text(), leaf.span.get_text(), leaf["class"]), ("Oct", "27", ["date-leaf", "draft"]))

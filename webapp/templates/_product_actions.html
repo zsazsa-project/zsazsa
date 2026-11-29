@@ -59,10 +59,10 @@
 <form method="post" action="{{ action }}" class="d-inline ms-2" data-busy="Deleting…"
       data-submit-confirm="Delete all {{ count }} rejected products, regardless of the current filters? This cannot be undone.">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-  <button type="submit" class="btn btn-xs btn-outline-danger text-nowrap" style="margin:-.3rem 0;"
+  <button type="submit" class="btn btn-xs btn-outline-danger text-nowrap delete-rejected-btn" style="margin:-.3rem 0;"
           title="{{ 'Delete all rejected products' if count else 'There are no rejected products' }}"
           {% if not count %}disabled{% endif %}>
-    <i class="fas fa-trash me-1" aria-hidden="true"></i>Delete rejected ({{ count }})
+    <i class="fas fa-trash me-1" aria-hidden="true"></i>Delete rejected (<span class="rejected-count">{{ count }}</span>)
   </button>
 </form>
 {% endmacro %}
@@ -115,6 +115,44 @@
 <th style="width:2rem;">
   <input type="checkbox" class="form-check-input" id="select-all-cb" title="{{ title }}" aria-label="{{ title }}">
 </th>
+{% endmacro %}
+
+{# Resend in a row of a product list, greyed out until the product is
+   published. A row that is not has the form ready in a template, which
+   _inline_review_js.html puts in place once the product is approved in its
+   preview. The form has its own token: base.html adds one only to the forms in
+   the page when it loads. The route refuses a resend without publish rights,
+   and so does this. #}
+{% macro row_resend(action, can_publish, published, confirmation=None) %}
+{% if published %}{{ _resend_form(action, can_publish, confirmation) }}
+{% else %}
+<span class="btn btn-xs btn-outline-primary btn-ghost" aria-hidden="true" data-until-published><i class="fas fa-paper-plane"></i></span>
+<template class="when-published">{{ _resend_form(action, can_publish, confirmation) }}</template>
+{% endif %}
+{% endmacro %}
+
+{% macro _resend_form(action, can_publish, confirmation) %}
+{% if can_publish %}
+<form method="post" action="{{ action }}" class="d-inline"{% if confirmation %} data-submit-confirm="{{ confirmation }}"{% endif %}>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <button type="submit" class="btn btn-xs btn-outline-primary" title="Resend to stakeholders">
+    <i class="fas fa-paper-plane"></i>
+  </button>
+</form>
+{% else %}
+<span class="d-inline-block" style="cursor:not-allowed;" title="Only users with MISP publish rights can resend.">
+  <button type="button" class="btn btn-xs btn-outline-primary" disabled style="pointer-events:none;"><i class="fas fa-paper-plane"></i></button>
+</span>
+{% endif %}
+{% endmacro %}
+
+{# Opens and closes a lane of a product list, from its head (base.html). The
+   rejected lane starts closed, as it only grows until the products in it are
+   deleted, and open when the list is filtered to it. #}
+{% macro lane_toggle(closed) %}
+<button type="button" class="lane-toggle" aria-expanded="{{ 'false' if closed else 'true' }}">
+  <i class="fas fa-chevron-right" aria-hidden="true"></i><span>{{ 'Show' if closed else 'Hide' }}</span>
+</button>
 {% endmacro %}
 
 {% macro select_cell(record_id, label, selectable) %}
