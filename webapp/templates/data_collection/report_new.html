@@ -27,6 +27,12 @@
 
 <form method="post" enctype="multipart/form-data" class="row g-4" id="report-form" data-unsaved-warning>
   <div class="col-lg-8">
+    {# The form is closed while its import runs, and opens again when it fails. #}
+    <div class="alert alert-info small" id="report-busy" role="status"{{ " hidden" if not importing }}>
+      <i class="fas fa-circle-info me-1"></i>The threat report is being imported, step by step under Importing.
+      Another one can be imported when it is done.
+    </div>
+    <fieldset class="form-busy" id="report-fields" {{ 'disabled' if importing }}>
     <div class="card content-card form-step mb-4" id="step-document" data-step='input[name="document"], input[name="url"]'>
       <div class="card-header d-flex align-items-center"><span class="step-num">1</span>Document</div>
       <div class="card-body">
@@ -108,6 +114,7 @@
           and a vendor are not always rated alike.</div>
       </div>
     </div>
+    </fieldset>
   </div>
 
   <div class="col-lg-4">
@@ -151,7 +158,7 @@
           <div class="form-text mt-0">About one model call per story. Left off, or stopped, it is continued from the threat report's page.</div>
         </div>
         <div class="d-flex gap-2">
-          <button type="submit" class="btn btn-primary flex-grow-1" id="import-btn"><i class="fas fa-file-import me-1"></i> Import and draft stories</button>
+          <button type="submit" class="btn btn-primary flex-grow-1" id="import-btn"{{ " disabled" if importing }}><i class="fas fa-file-import me-1"></i> Import and draft stories</button>
           <a href="{{ url_for('data_collection.index') }}" class="btn btn-outline-secondary">Cancel</a>
         </div>
         <div class="form-text mt-0">The PDF is kept with the import in MISP. The same file imported again opens the import it already has.</div>
@@ -251,7 +258,7 @@
   });
   drop.addEventListener('drop', function(ev) {
     ev.preventDefault();
-    if (!ev.dataTransfer.files.length) return;
+    if (!ev.dataTransfer.files.length || input.disabled) return;
     input.files = ev.dataTransfer.files;
     input.dispatchEvent(new Event('change', {bubbles: true}));
   });
@@ -361,7 +368,12 @@
     });
     // The step running is the message while it runs; only a failure has more to say.
     message.textContent = job.error || '';
-    if (job.status === 'failed') leave.hidden = true;
+    if (job.status === 'failed') {
+      leave.hidden = true;
+      document.getElementById('report-busy').hidden = true;
+      document.getElementById('report-fields').disabled = false;
+      document.getElementById('import-btn').disabled = false;
+    }
     if (job.status === 'completed' && job.result && job.result.uuid) {
       clearInterval(timer);
       window.location = panel.dataset.recordUrl.replace('UUID', encodeURIComponent(job.result.uuid))

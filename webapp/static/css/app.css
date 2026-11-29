@@ -2961,6 +2961,11 @@ tr:hover .run-decisions-link, .run-decisions-link:focus-visible { text-decoratio
   background-attachment: local; }
 .paste-zone .paste-hint { position: absolute; top: .55rem; right: .8rem; left: .8rem; display: flex; justify-content: space-between;
   color: var(--text-muted); font-size: .72rem; pointer-events: none; }
+
+/* The Document and Source cards of a threat report import, while it runs. */
+.form-busy:disabled .card { opacity: .55; }
+.form-busy:disabled .report-drop { cursor: not-allowed; }
+
 /* The report to import, dropped on a stack of pages that takes it in. */
 .report-drop { position: relative; display: grid; grid-template-columns: 3.4rem minmax(0, 1fr); gap: 1rem; align-items: center;
   margin: 0 .5rem .5rem 0; padding: 1.1rem 1.2rem; border: 1.5px dashed var(--form-border); border-radius: 12px; cursor: pointer;

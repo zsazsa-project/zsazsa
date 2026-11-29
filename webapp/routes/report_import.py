@@ -122,12 +122,14 @@ def new():
             return started
     job_id = request.args.get("job", "")
     job = job_store.get_job(job_id) if job_id else None
+    if job and job.get("action") != JOB_ACTION:
+        job = None
     reports = _reports()
     return render_template(
         "data_collection/report_new.html",
         sources=sources, reports=reports[:6], report_count=len(reports), known=_known(reports),
         providers=misp_store.report_providers(reports),
-        job=job if job and job.get("action") == JOB_ACTION else None,
+        job=job, importing=bool(job) and _in_flight(job),
         form=request.form if request.method == "POST" else {},
         tlp_levels=TLP_LEVELS, reliabilities=misp_store.FIA_RELIABILITIES,
         max_mb=report_document.max_mb(),

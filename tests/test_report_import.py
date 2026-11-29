@@ -230,6 +230,23 @@ class Start(App):
         self.assertIn("10,100 characters", panel.select_one("li small").text)
         self.assertTrue(panel["data-record-url"].endswith("/collection/reports/UUID"))
 
+    def test_the_form_is_closed_while_its_import_runs(self):
+        job = job_store.create_job("report-import")
+        job_store.update_job(job["id"], status="running")
+        page = self.page(f"/collection/reports/new?job={job['id']}")
+        self.assertTrue(page.select_one("#report-fields").has_attr("disabled"))
+        self.assertTrue(page.select_one("#import-btn").has_attr("disabled"))
+        self.assertFalse(page.select_one("#report-busy").has_attr("hidden"))
+
+    def test_the_form_is_open_once_its_import_failed(self):
+        job = job_store.create_job("report-import")
+        job_store.update_job(job["id"], status="failed", error="The file is not a PDF.")
+        for path in (f"/collection/reports/new?job={job['id']}", "/collection/reports/new"):
+            page = self.page(path)
+            self.assertFalse(page.select_one("#report-fields").has_attr("disabled"), path)
+            self.assertFalse(page.select_one("#import-btn").has_attr("disabled"), path)
+            self.assertTrue(page.select_one("#report-busy").has_attr("hidden"), path)
+
     def test_a_job_of_another_kind_is_not_shown_as_an_import(self):
         job = job_store.create_job("summarise")
         self.assertIsNone(self.page(f"/collection/reports/new?job={job['id']}").select_one("#import-progress"))
