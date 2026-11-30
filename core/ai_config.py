@@ -84,6 +84,11 @@ FEATURES = {
         "description": "Summarises one story of an imported threat report and proposes its threat landscape context, each value with the block of the threat report that states it. One call per story.",
         "default_prompt": "analyse_report_story.md",
     },
+    "extract_article_event": {
+        "label": "Extract an article to a MISP event",
+        "description": "Reads an article on Data collection along the Diamond Model, its adversary, capability, infrastructure and victim, each value with the block of the article that states it, for the analyst to review before it becomes a MISP event. One call per extraction.",
+        "default_prompt": "extract_article_event.md",
+    },
     "review_product_draft": {
         "label": "QA review a product draft",
         "description": "Audits a product draft against its source material before publication and reports unsupported claims, invented identifiers and overstated confidence.",

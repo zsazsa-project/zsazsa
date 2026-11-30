@@ -756,6 +756,17 @@ def analyse_report_story(report: dict, story: dict, blocks: str, kinds: list, se
     return _json_object(text, "analyse_report_story")
 
 
+def extract_article_event(text: str) -> dict | None:
+    """The parts of a MISP event the model reads in an article, along the
+    Diamond Model, each value with its block. None when its answer could not
+    be read. ``text`` is core.article_extract.model_text(); the caller checks
+    every value against the article and the galaxies."""
+    fc = _feature_cfg("extract_article_event")
+    system = _build_system_prompt(_resolve_prompt(fc.get("prompt") or "extract_article_event.md"))
+    answer = _call(system, _untrusted_block(text), 8000, feature="extract_article_event", cfg=fc)
+    return _json_object(answer, "extract_article_event")
+
+
 def review_product_draft(product_type: str, draft: str, source_material: str) -> dict:
     """Audit a product draft against its source material before publication."""
     fc = _feature_cfg("review_product_draft")

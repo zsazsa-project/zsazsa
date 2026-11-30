@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.12 - development
+
+### Added
+
+- An article on Data collection can be extracted into a MISP event.
+
+### Upgrading
+
+- The new prompt `extract_article_event.md` is copied into a Docker installation's `docker/volumes/prompts` when it starts.
+
 ## 1.0.11
 
 ### Added

@@ -180,6 +180,15 @@ def init_db():
                 PRIMARY KEY (source_id, uuid)
             );
             CREATE INDEX IF NOT EXISTS indicators_event ON indicators(source_id, event_uuid);
+            -- The articles extracted into a MISP event: the draft on zsazsa's
+            -- MISP, and where it was pushed last, for the icon on Data collection.
+            CREATE TABLE IF NOT EXISTS extractions (
+                source_uuid TEXT PRIMARY KEY,
+                draft_uuid TEXT NOT NULL,
+                pushed_to TEXT DEFAULT '',
+                pushed_url TEXT DEFAULT '',
+                updated_at REAL
+            );
             -- Where ip.circl.lu puts an address. country is '' for one it does
             -- not know, so it is not asked again on every sweep.
             CREATE TABLE IF NOT EXISTS ip_geo (
@@ -974,6 +983,10 @@ def _sweep():
         refresh_indicator_stats()
     except Exception:
         logger.exception("collection cache: indicator statistics failed")
+    try:
+        refresh_extractions()
+    except Exception:
+        logger.exception("collection cache: the extracted events could not be read")
 
     message = f"{events} event(s) from {len(sources) - failures} source(s), {new} new"
     if failures:
@@ -1198,6 +1211,46 @@ def is_flagged(uuid: str) -> bool:
     except Exception as exc:
         logger.warning("is_flagged failed for %s: %s", uuid, exc)
         return False
+
+
+def set_extraction(source_uuid: str, draft_uuid: str, pushed_to: str = "", pushed_url: str = "") -> None:
+    """Record that an article was extracted into a draft, and where it was pushed last."""
+    try:
+        with _db() as conn:
+            conn.execute("INSERT OR REPLACE INTO extractions (source_uuid, draft_uuid, pushed_to, pushed_url, updated_at) "
+                         "VALUES (?, ?, ?, ?, ?)", (source_uuid, draft_uuid, pushed_to, pushed_url, time.time()))
+    except Exception as exc:
+        logger.warning("set_extraction failed for %s: %s", source_uuid, exc)
+
+
+def replace_extractions(rows: list) -> None:
+    """Make the extracted articles exactly ``rows``, as read from zsazsa's MISP:
+    each {"source_uuid", "draft_uuid", "pushed_to", "pushed_url"}."""
+    with _db() as conn:
+        conn.execute("DELETE FROM extractions")
+        conn.executemany("INSERT OR REPLACE INTO extractions (source_uuid, draft_uuid, pushed_to, pushed_url, updated_at) "
+                         "VALUES (?, ?, ?, ?, ?)",
+                         [(r["source_uuid"], r["draft_uuid"], r["pushed_to"], r["pushed_url"], time.time()) for r in rows])
+
+
+def get_extractions() -> dict:
+    """The extracted articles by the uuid of their event."""
+    try:
+        with _db() as conn:
+            rows = conn.execute("SELECT source_uuid, draft_uuid, pushed_to, pushed_url FROM extractions").fetchall()
+        return {r["source_uuid"]: {"draft": r["draft_uuid"], "pushed_to": r["pushed_to"] or "",
+                                   "pushed_url": r["pushed_url"] or ""} for r in rows}
+    except Exception as exc:
+        logger.warning("get_extractions failed: %s", exc)
+        return {}
+
+
+def refresh_extractions() -> None:
+    """Re-read which articles were extracted into a MISP event. The drafts are
+    on zsazsa's own MISP, which article_events reads."""
+    from webapp import article_events
+
+    article_events.sync_extraction_index()
 
 
 def get_flagged_uuids() -> set:

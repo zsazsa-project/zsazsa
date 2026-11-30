@@ -81,6 +81,14 @@
     </div>
   </div>
   <div class="offcanvas-body p-0">
+    <div id="event-preview-xr" class="px-3 pt-3" hidden>
+      <button type="button" class="btn btn-sm btn-outline-primary mb-3" id="event-preview-xr-start"
+              data-url="{{ url_for('article_events.start') }}" hidden>
+        <i class="fas fa-diagram-project me-1"></i> Extract to MISP event</button>
+      <a href="#" class="btn btn-sm btn-outline-primary mb-3" id="event-preview-xr-draft" hidden>
+        <i class="fas fa-diagram-project me-1"></i> <span></span></a>
+      {% include "data_collection/_extract_progress.html" %}
+    </div>
     <div id="event-preview-loading" class="text-center py-5 d-none">
       <i class="fas fa-spinner fa-spin fa-2x text-muted"></i>
     </div>
@@ -303,8 +311,18 @@
                 <button class="scope-btn" data-scope-type="threat_actors" data-uuid="{{ e.uuid }}" data-source-id="{{ e.source_id }}" title="Add threat actor scope"><i class="fas fa-user-secret"></i></button>
                 <button class="scope-btn" data-scope-type="mitre" data-uuid="{{ e.uuid }}" data-source-id="{{ e.source_id }}" title="Add MITRE ATT&amp;CK technique"><i class="fas fa-shield-halved"></i></button>
               </div>
-              {% if e.vulnerability_ids or e.req_matches %}
+              {% set xr = extractions.get(e.uuid) if extractions is defined else none %}
+              {% if e.vulnerability_ids or e.req_matches or xr %}
               <div class="req-match-badges mt-1">
+                {% if xr %}
+                {# The MISP event this article was extracted into: on the server it was pushed to last, or its draft in review. #}
+                <a href="{{ xr.pushed_url or url_for('article_events.review', uuid=xr.draft) }}"
+                   class="badge me-1 text-decoration-none chip-misp-event" target="_blank" rel="noopener"
+                   data-bs-toggle="tooltip" data-bs-placement="top"
+                   title="{{ ('Extracted into a MISP event, pushed to ' ~ xr.pushed_to) if xr.pushed_to else 'Extracted into a MISP event, in review' }}"
+                   aria-label="{{ ('MISP event on ' ~ xr.pushed_to) if xr.pushed_to else 'MISP event in review' }}">
+                  <img src="{{ url_for('static', filename='misp-logo.png') }}" alt="">MISP</a>
+                {% endif %}
                 {% if e.vulnerability_ids %}
                 <span class="badge me-1 vuln-advisory-badge"
                       style="font-size:.68rem;"

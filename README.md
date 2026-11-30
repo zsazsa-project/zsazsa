@@ -795,6 +795,7 @@ The "Other MISP servers" card has the servers in `MISP_SERVERS`, such as communi
 | Max events | Most events per query, and per analyser run |
 | Analyse its events | The analyser reads this server's events that have a report. Off for a new server: their text then goes to the AI features, whatever their TLP, and to a cloud provider where the AI tab sets one |
 | Allow adding reports to events | Offer AI summaries and indicator lookups as reports on this server's events. zsazsa adds one for your organisation only and publishes the event again without an e-mail, which on another organisation's event takes a site admin key. Off for a new server |
+| Allow pushing extracted events | Offer this server in the push dialog of an article extracted into a MISP event. zsazsa adds the event with this server's key, or updates it when it was pushed before, and publishes it there only when the analyst asks and has the MISP publish permission. Off for a new server |
 | Enabled | Whether the server is active |
 
 #### Manual collection sources

@@ -14,7 +14,9 @@ without cutting off its menus, that a filter button stays white and readable
 while its panel is open or a filter is set and shows a green check for the
 latter, and that a finished summary reloads the table keeping what the
 analyst had, and that Threat report has an arrow with a menu to all imported
-threat reports, also when no manual source allows a new one. What the page's script does with a click is checked in a
+threat reports, also when no manual source allows a new one, and that the
+preview pane of an event has the button that extracts its article into a MISP
+event, and an article that was has the MISP icon linking to the event. What the page's script does with a click is checked in a
 browser, not here.
 
     python -m unittest tests.test_collection_toolbar
@@ -60,6 +62,10 @@ class TheToolbar(unittest.TestCase):
             mock.patch.object(collection_cache, "get_source_status", return_value={}),
             mock.patch.object(collection_cache, "interval_s", return_value=300),
             mock.patch.object(collection_cache, "get_flagged_uuids", return_value=set()),
+            mock.patch.object(collection_cache, "get_extractions", return_value={
+                "a" * 36: {"draft": "d" * 36, "pushed_to": "MISP-Intern",
+                           "pushed_url": "https://misp-intern.example/events/view/" + "d" * 36},
+                "b" * 36: {"draft": "e" * 36, "pushed_to": "", "pushed_url": ""}}),
             mock.patch.object(misp_store, "list_collection_sources", return_value=[]),
             mock.patch.object(misp_store, "list_briefings", return_value=[]),
             mock.patch.object(data_collection, "_sources", return_value=SOURCES),
@@ -68,6 +74,22 @@ class TheToolbar(unittest.TestCase):
             self.addCleanup(patcher.stop)
         self.html = create_app().test_client().get("/collection/").get_data(as_text=True)
         self.page = BeautifulSoup(self.html, "html.parser")
+
+    def test_an_extracted_article_has_the_misp_icon_linking_to_its_event(self):
+        """Nothing on the row said an article had been made into a MISP event."""
+        pushed = self.page.select_one('tr[data-uuid="' + "a" * 36 + '"] .chip-misp-event')
+        self.assertEqual(pushed["href"], "https://misp-intern.example/events/view/" + "d" * 36)
+        self.assertIn("MISP-Intern", pushed["title"])
+        self.assertEqual(pushed.img["src"], "/static/misp-logo.png")
+        draft = self.page.select_one('tr[data-uuid="' + "b" * 36 + '"] .chip-misp-event')
+        self.assertEqual(draft["href"], "/collection/extract/" + "e" * 36, "a draft in review opens its review")
+
+    def test_the_preview_can_extract_the_event_into_a_misp_event(self):
+        """Selecting an event opens the preview, not the article's page, so the
+        extraction is started from there."""
+        button = self.page.find(id="event-preview-xr-start")
+        self.assertEqual(button["data-url"], "/collection/extract/start")
+        self.assertIn("zsazsaExtraction", self.html)
 
     def test_the_source_buttons_are_styled_before_the_table(self):
         after_the_table = self.html[self.html.index('id="events-tbody"'):]

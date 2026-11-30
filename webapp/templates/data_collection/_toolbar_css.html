@@ -392,63 +392,6 @@
   .scope-btn:hover { border-color: var(--accent-blue); background: var(--source-toggle-hover-bg); color: var(--accent-blue); }
   .scope-btn.active { border-color: var(--accent-blue); background: var(--source-toggle-on-bg); color: var(--pill-active-fg); }
 
-  /* Scope panel (inserted as a table row below the event) */
-  .scope-panel-row > td { padding: 0 !important; border-top: 0 !important; }
-  .scope-panel-container {
-    background: var(--alt4-panel-bg);
-    border-top: 2px solid var(--accent-blue);
-    padding: .65rem .75rem;
-  }
-  .scope-panel-header { display: flex; align-items: center; gap: .5rem; margin-bottom: .5rem; }
-  .scope-panel-type-label {
-    font-size: .7rem;
-    font-weight: 700;
-    letter-spacing: .05em;
-    text-transform: uppercase;
-    color: var(--accent-blue);
-  }
-  .scope-panel-search {
-    flex: 1;
-    max-width: 220px;
-    font-size: .78rem;
-    padding: .2rem .5rem;
-    border: 1px solid var(--neutral-300);
-    border-radius: .3rem;
-  }
-  .scope-selected-chips { display: flex; flex-wrap: wrap; gap: .25rem; min-height: 0; margin-bottom: .4rem; }
-  .scope-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: .25rem;
-    padding: .15rem .45rem;
-    border-radius: 999px;
-    background: var(--source-toggle-on-bg);
-    color: var(--pill-active-fg);
-    border: 1px solid var(--alt4-scope-chip-border);
-    font-size: .68rem;
-    font-weight: 500;
-  }
-  .scope-chip-remove { cursor: pointer; opacity: .6; padding: 0 .1rem; }
-  .scope-chip-remove:hover { opacity: 1; }
-  .scope-item-list { display: flex; flex-wrap: wrap; gap: .2rem .4rem; max-height: 160px; overflow-y: auto; }
-  .scope-item {
-    display: flex;
-    align-items: center;
-    gap: .25rem;
-    padding: .12rem .35rem;
-    font-size: .72rem;
-    cursor: pointer;
-    border-radius: .25rem;
-    color: var(--neutral-700);
-    white-space: nowrap;
-    user-select: none;
-  }
-  .scope-item:hover { background: var(--neutral-200); }
-  .scope-item input { cursor: pointer; margin: 0; }
-  .scope-item.hidden { display: none; }
-  .scope-custom-add { display: flex; align-items: center; gap: .35rem; margin-bottom: .45rem; }
-  .scope-custom-add input { flex: 1; min-width: 220px; font-size: .78rem; }
-
   /* CTI Evaluation inline panel */
   .cti-eval-panel-row > td { padding: 0 !important; border-top: 0 !important; }
   .cti-eval-panel-container {

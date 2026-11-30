@@ -1,0 +1,69 @@
+{
+  "name": "zsazsa-article-extraction",
+  "meta-category": "intelligence",
+  "description": "An article extracted into a MISP event by the zsazsa CTI program: where it was read from, by which model, and who reviewed and pushed it",
+  "uuid": "5d2f6f4e-7c1a-4b8e-9a51-3e0f2c6b9d14",
+  "version": 1,
+  "attributes": {
+    "source-uuid": {
+      "misp-attribute": "text",
+      "ui-priority": 0,
+      "description": "UUID of the event the article was read from, which this event extends",
+      "disable_correlation": true
+    },
+    "source-server": {
+      "misp-attribute": "text",
+      "ui-priority": 1,
+      "description": "The data collection source the article event is on",
+      "disable_correlation": true
+    },
+    "article-sha256": {
+      "misp-attribute": "text",
+      "ui-priority": 2,
+      "description": "SHA-256 of the article's text as it was read",
+      "disable_correlation": true
+    },
+    "model": {
+      "misp-attribute": "text",
+      "ui-priority": 3,
+      "description": "The model that read the article",
+      "disable_correlation": true
+    },
+    "prompt-version": {
+      "misp-attribute": "text",
+      "ui-priority": 4,
+      "description": "The first characters of the SHA-256 of the prompt the model was given",
+      "disable_correlation": true
+    },
+    "schema-version": {
+      "misp-attribute": "text",
+      "ui-priority": 5,
+      "description": "Version of the format of the extraction's state",
+      "disable_correlation": true
+    },
+    "extracted-at": {
+      "misp-attribute": "text",
+      "ui-priority": 6,
+      "description": "When the article was last extracted, in UTC",
+      "disable_correlation": true
+    },
+    "extracted-by": {
+      "misp-attribute": "text",
+      "ui-priority": 7,
+      "description": "Who asked for the last extraction",
+      "disable_correlation": true
+    },
+    "reviewed-by": {
+      "misp-attribute": "text",
+      "ui-priority": 8,
+      "description": "Who last saved the review",
+      "disable_correlation": true
+    },
+    "last-push": {
+      "misp-attribute": "text",
+      "ui-priority": 9,
+      "description": "Where, when and by whom the event was last pushed",
+      "disable_correlation": true
+    }
+  }
+}

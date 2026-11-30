@@ -29,6 +29,7 @@ class Sweep(unittest.TestCase):
         # and looks up the addresses in this install's cache at ip.circl.lu.
         for patcher in (mock.patch.object(job_store, "_command", return_value=None),
                         mock.patch.object(collection_cache, "refresh_indicator_stats"),
+                        mock.patch.object(collection_cache, "refresh_extractions"),
                         mock.patch.object(collection_cache, "locate_ips")):
             patcher.start()
             self.addCleanup(patcher.stop)
