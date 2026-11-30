@@ -159,6 +159,8 @@ class SweepLookups(unittest.TestCase):
         for patcher in (mock.patch.object(job_store, "_command", return_value=None),
                         mock.patch.object(collection_cache, "refresh_indicator_stats"),
                         mock.patch.object(collection_cache, "_build_sources", return_value=[{"id": "a", "label": "A"}]),
+                        mock.patch.object(collection_cache, "_manual_sources", return_value=[]),
+                        mock.patch.object(collection_cache, "_forget_removed_manual_sources"),
                         mock.patch.object(collection_cache, "refresh_source",
                                           return_value={"events": 1, "new": 0, "error": ""})):
             patcher.start()

@@ -107,12 +107,41 @@
           <button type="button" class="btn btn-xs btn-link text-muted p-0" id="scraper-query-toggle" style="font-size:.78rem;">
             <i class="fas fa-code me-1"></i>Show query
           </button>
+          {% if scraper_enabled %}
+          <button type="button" class="btn btn-xs btn-link text-muted p-0 ms-3" id="scraper-seen-sources-btn" style="font-size:.78rem;"
+                  data-url="{{ url_for('collection_sources.scraper_seen_sources') }}">
+            <i class="fas fa-list me-1"></i>Sources seen
+          </button>
+          {% endif %}
           <pre id="scraper-query-pre" class="font-monospace bg-light border rounded p-2 mt-1 mb-0" style="display:none;font-size:.72rem;white-space:pre-wrap;word-break:break-all;"></pre>
         </div>
       </div>
     </div>
   </div>
 </form>
+
+{% if scraper_enabled %}
+<div class="modal fade" id="scraper-seen-sources-modal" tabindex="-1" aria-labelledby="scraper-seen-sources-label" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="scraper-seen-sources-label"><i class="fas fa-list me-2"></i>Sources seen by the scraper</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <p class="small text-muted" id="scraper-seen-sources-note"></p>
+        <table class="table table-sm mb-0" id="scraper-seen-sources-table" hidden>
+          <thead><tr><th>Site</th><th class="text-end">Events</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
 
 {# ── Manual sources pushing to scraper ────────────────────────────────── #}
 <form method="post" action="{{ url_for('config_page.save_scraper_redis_config') }}" data-dirty-scope>
@@ -1007,6 +1036,50 @@
   });
 
   const scraperMarkerTag = {{ cfg.SCRAPER_MARKER_TAG | tojson }};
+
+  // The sites the scraper collected an article from, read when the list is opened.
+  const seenBtn = document.getElementById('scraper-seen-sources-btn');
+  if (seenBtn) {
+    const seenModal = document.getElementById('scraper-seen-sources-modal');
+    const seenNote = document.getElementById('scraper-seen-sources-note');
+    const seenTable = document.getElementById('scraper-seen-sources-table');
+    const seenBody = seenTable.querySelector('tbody');
+    seenBtn.addEventListener('click', () => {
+      seenNote.textContent = 'Loading…';
+      seenNote.className = 'small text-muted';
+      seenTable.hidden = true;
+      seenBody.replaceChildren();
+      bootstrap.Modal.getOrCreateInstance(seenModal).show();
+      fetch(seenBtn.dataset.url)
+        .then(r => r.json())
+        .then(data => {
+          if (data.error) {
+            seenNote.textContent = data.error;
+            seenNote.className = 'small text-danger';
+            return;
+          }
+          const sources = data.sources || [];
+          seenNote.textContent = sources.length
+            ? `${sources.length} site(s) with an article collected in the last ${data.days} days, from events tagged ${scraperMarkerTag}. Events the scraper got an HTTP error for are left out.`
+            : `No article collected in the last ${data.days} days.`;
+          sources.forEach(s => {
+            const tr = document.createElement('tr');
+            const site = document.createElement('td');
+            site.textContent = s.source;
+            const n = document.createElement('td');
+            n.className = 'text-end';
+            n.textContent = s.n;
+            tr.append(site, n);
+            seenBody.append(tr);
+          });
+          seenTable.hidden = !sources.length;
+        })
+        .catch(() => {
+          seenNote.textContent = 'Could not load the sources.';
+          seenNote.className = 'small text-danger';
+        });
+    });
+  }
 
   // Pull estimate for scraper
   const scraperEstimateBtn = document.getElementById('scraper-estimate-btn');

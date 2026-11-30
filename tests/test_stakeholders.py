@@ -26,7 +26,7 @@ from flask import render_template
 from pymisp import MISPEvent, PyMISP
 
 import config
-from webapp import collection_cache, create_app, misp_store, org_store, sso_users
+from webapp import collection_cache, create_app, misp_session, misp_store, org_store, sso_users
 from webapp.routes import export, requirements
 
 UUID = "5f0c7a3e-1b2c-4d5e-8f90-a1b2c3d4e5f6"
@@ -569,6 +569,16 @@ class ScopeAndFocusPoints(_PageClient):
         self.assertEqual(response.status_code, 200)
         page = BeautifulSoup(response.data, "html.parser")
         return [h.parent for h in page.select(".card-header") if "Scope items and focus points" in h.get_text()][0]
+
+    def test_the_legend_links_to_the_focus_points_for_a_site_admin_only(self):
+        """The Settings page refuses anyone else, so they get the words without a link."""
+        for admin in (True, False):
+            with self.subTest(admin=admin), \
+                 mock.patch.object(misp_session, "current_user_is_admin", return_value=admin):
+                legend = self.detail().select_one("p.small")
+                self.assertIn("also a focus point.", " ".join(legend.get_text().split()))
+                self.assertEqual([a["href"] for a in legend.select("a")],
+                                 ["/config?tab=tab-products#products-focus"] if admin else [])
 
     def chips(self, section, column):
         return {" ".join(a.get_text(" ", strip=True).split()): a for a in section.select(".col-md-6")[column].select("a.overlap-chip")}

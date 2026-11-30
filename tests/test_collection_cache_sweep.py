@@ -1,21 +1,28 @@
 """A refresh triggered from the collection page reports as a background job.
 
 The sweep runs on the cache worker thread, so the job it reports into is handed
-over through trigger_refresh rather than started by the request.
+over through trigger_refresh rather than started by the request. It drops the
+cached events of a manual source that was deleted, renamed or switched off, so
+a scope preview no longer links to them, but only when the registry of manual
+sources was read in full.
 
     python -m unittest tests.test_collection_cache_sweep
 """
 
+import os
+import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 from flask import Flask
+from pymisp import PyMISP
 
-from webapp import collection_cache, job_store
+from webapp import collection_cache, job_store, misp_store
 from webapp.routes import data_collection
 
 
-def _sources():
+def _sources(with_manual=True):
     return [{"id": "a", "label": "Source A"}, {"id": "b", "label": "Source B"}]
 
 
@@ -27,9 +34,13 @@ class Sweep(unittest.TestCase):
         # The sweep also reads the indicator statistics of every configured
         # server, which would reach this install's MISP, its partners and its cache,
         # and looks up the addresses in this install's cache at ip.circl.lu.
+        # The manual sources would be read from this install's MISP, and the
+        # pruning that follows would act on this install's cache.
         for patcher in (mock.patch.object(job_store, "_command", return_value=None),
                         mock.patch.object(collection_cache, "refresh_indicator_stats"),
-                        mock.patch.object(collection_cache, "locate_ips")):
+                        mock.patch.object(collection_cache, "locate_ips"),
+                        mock.patch.object(collection_cache, "_manual_sources", return_value=[]),
+                        mock.patch.object(collection_cache, "_forget_removed_manual_sources")):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.addCleanup(job_store._memory.clear)
@@ -106,6 +117,77 @@ class Sweep(unittest.TestCase):
 
         for job in (job_store.get_job(first["id"]), job_store.get_job(second["id"])):
             self.assertEqual(job["status"], "completed")
+
+
+class RemovedManualSource(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        tmp.close()
+        self.addCleanup(os.unlink, tmp.name)
+        for patcher in (mock.patch.object(collection_cache, "_DB_FILE", tmp.name),
+                        mock.patch.object(collection_cache, "_build_sources", return_value=[]),
+                        mock.patch.object(collection_cache, "refresh_source",
+                                          return_value={"events": 0, "new": 0, "error": ""}),
+                        mock.patch.object(collection_cache, "scraper_enabled", return_value=True),
+                        mock.patch.object(collection_cache, "refresh_indicator_stats"),
+                        mock.patch.object(collection_cache, "locate_ips")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        collection_cache.init_db()
+        with collection_cache._db() as conn:
+            for source_id, uuid in (("manual-matrix", "u1"), ("manual-matrix-csirts-network", "u2")):
+                conn.execute("INSERT INTO events (source_id, uuid, info, date, tags, galaxy_names)"
+                             " VALUES (?, ?, 'entry', '2026-11-01', '[]', '[]')", (source_id, uuid))
+                conn.execute("INSERT INTO source_status (source_id, error) VALUES (?, '')", (source_id,))
+
+    def _sweep(self, registry):
+        with mock.patch.object(misp_store, "list_collection_sources", **registry):
+            collection_cache._sweep()
+        return set(collection_cache.cached_source_ids())
+
+    def test_the_rows_of_a_source_no_longer_in_the_registry_go(self):
+        matrix = SimpleNamespace(name="Matrix", enabled=True)
+        self.assertEqual(self._sweep({"return_value": [matrix]}), {"manual-matrix"})
+        self.assertNotIn("manual-matrix-csirts-network", collection_cache.get_source_status())
+
+    def test_a_source_switched_off_goes_too(self):
+        matrix = SimpleNamespace(name="Matrix", enabled=False)
+        self.assertEqual(self._sweep({"return_value": [matrix]}), set())
+
+    def test_nothing_goes_when_the_registry_cannot_be_read(self):
+        with self.assertLogs("webapp.collection_cache", "WARNING"):
+            kept = self._sweep({"side_effect": RuntimeError("MISP unreachable")})
+        self.assertEqual(kept, {"manual-matrix", "manual-matrix-csirts-network"})
+
+    def test_the_sweep_still_answers_its_job_when_the_cache_cannot_be_read(self):
+        # The job stays in job_store's memory, out of the Redis the analysts see.
+        patcher = mock.patch.object(job_store, "_command", return_value=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(job_store._memory.clear)
+        job = job_store.create_job("collection-refresh", label="Refresh collection cache")
+        collection_cache._pending_jobs.append(job["id"])
+        self.addCleanup(collection_cache._pending_jobs.clear)
+        with mock.patch.object(collection_cache, "_db", side_effect=RuntimeError("disk I/O error")), \
+             self.assertLogs("webapp.collection_cache", "WARNING"):
+            self._sweep({"return_value": []})
+        self.assertEqual(job_store.get_job(job["id"])["status"], "completed")
+
+    def test_a_registry_read_only_in_part_raises_for_the_sweep(self):
+        """A search that stops after its first page would otherwise list some
+        sources and have the sweep drop the rest."""
+        misp = mock.create_autospec(PyMISP, instance=True)
+        misp.search.side_effect = [[object()] * 3, {"errors": "timeout"}]
+        with mock.patch.object(misp_store, "_misp", return_value=misp), \
+             mock.patch.object(misp_store, "_SEARCH_PAGE_SIZE", 3):
+            with self.assertRaises(RuntimeError):
+                misp_store.list_collection_sources(strict=True)
+
+    def test_other_callers_still_get_an_empty_list_from_a_failed_registry_search(self):
+        misp = mock.create_autospec(PyMISP, instance=True)
+        misp.search.return_value = {"errors": "timeout"}
+        with mock.patch.object(misp_store, "_misp", return_value=misp):
+            self.assertEqual(misp_store.list_collection_sources(), [])
 
 
 class RefreshRoute(unittest.TestCase):

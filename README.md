@@ -643,7 +643,7 @@ The **feature table** sets per AI feature the provider, an optional model (empty
 | `AI_CONNECTOR_ENABLED` | `Plugin.AI_services_enable` |
 | `AI_CONNECTOR_URL` | `Plugin.AI_services_url`, without the port |
 | `AI_CONNECTOR_PORT` | `Plugin.AI_services_port` |
-| `AI_CONNECTOR_TIMEOUT` | `Plugin.AI_timeout` |
+| `AI_CONNECTOR_TIMEOUT` | `Plugin.AI_timeout`. The module's call to the model ends 10 seconds sooner, whatever `AI_CONNECTOR_REQUEST_TIMEOUT` its own `.env` sets |
 | `AI_CONNECTOR_SSL_VERIFY_PEER` | `Plugin.AI_ssl_verify_peer` |
 | `AI_CONNECTOR_SSL_VERIFY_HOST` | `Plugin.AI_ssl_verify_host` (not honoured by zsazsa) |
 | `AI_CONNECTOR_SSL_ALLOW_SELF_SIGNED` | `Plugin.AI_ssl_allow_self_signed` (not honoured by zsazsa) |

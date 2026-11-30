@@ -520,22 +520,33 @@ def _build_sources(with_manual: bool = True) -> list:
     if not with_manual:
         return srcs
     try:
-        from webapp import misp_store
-        for src in misp_store.list_collection_sources():
-            if not src.enabled or not (src.name or "").strip():
-                continue
-            slug = source_slug(src.name)
-            srcs.append({
-                "id": manual_source_id(src.name),
-                "label": src.name,
-                "kind": "manual",
-                "url": config.MISP_WEBAPP_URL,
-                "api_key": config.MISP_WEBAPP_KEY,
-                "verify_tls": config.MISP_WEBAPP_VERIFYCERT,
-                "source_tag": f'zsazsa:source="{slug}"',
-            })
+        srcs.extend(_manual_sources())
     except Exception as exc:
         logger.warning("collection cache: could not load manual sources: %s", exc)
+    return srcs
+
+
+def _manual_sources(strict: bool = False) -> list:
+    """The enabled manual collection sources, as _build_sources() lists them.
+
+    ``strict`` raises when the registry could not be read in full, where
+    otherwise the list would come back empty or short.
+    """
+    from webapp import misp_store
+    srcs = []
+    for src in misp_store.list_collection_sources(strict=strict):
+        if not src.enabled or not (src.name or "").strip():
+            continue
+        slug = source_slug(src.name)
+        srcs.append({
+            "id": manual_source_id(src.name),
+            "label": src.name,
+            "kind": "manual",
+            "url": config.MISP_WEBAPP_URL,
+            "api_key": config.MISP_WEBAPP_KEY,
+            "verify_tls": config.MISP_WEBAPP_VERIFYCERT,
+            "source_tag": f'zsazsa:source="{slug}"',
+        })
     return srcs
 
 
@@ -555,7 +566,8 @@ def cached_source_ids() -> list:
     The scraper and the configured servers come from config, so one that has
     been removed or switched off drops out at once. The manual sources would
     cost a search to name, so they are read off the rows the cache already
-    holds; one that has since been disabled lingers until its rows go.
+    holds; one that has since been disabled or removed lingers until the next
+    sweep drops its rows.
     """
     ids = [s["id"] for s in _build_sources(with_manual=False)]
     try:
@@ -939,17 +951,25 @@ def _sweep():
     # then left without an answer would sit on "queued" until it ages out, which
     # is a worse thing to look at than a failure.
     try:
-        sources = _build_sources()
+        sources = _build_sources(with_manual=False)
     except Exception as exc:
         report(status="failed", message=f"Could not read the source list: {exc}")
         raise
+    try:
+        manual = _manual_sources(strict=True)
+    except Exception as exc:
+        logger.warning("collection cache: could not load manual sources: %s", exc)
+        manual = None
+    sources += manual or []
 
-    # Nothing refreshes a scraper that has been switched off, so its rows would
-    # sit here until it came back. Only the scraper is swept this way: manual
-    # sources are read from MISP and dropped from the list when that read fails,
-    # so pruning every id missing from it could empty the cache over one bad call.
+    # Nothing refreshes a source that is gone, so its rows would sit here, and
+    # the scope previews and the reports would keep finding them. A manual
+    # source is only pruned when the registry was read in full: one bad call
+    # must not empty the cache.
     if not scraper_enabled():
         forget_source("scraper")
+    if manual is not None:
+        _forget_removed_manual_sources({s["id"] for s in manual})
 
     report(status="running", message=f"Refreshing {len(sources)} source(s)...")
     events = new = failures = 0
@@ -1180,6 +1200,23 @@ def forget_source(source_id: str) -> None:
                             cur.rowcount, source_id)
     except Exception as exc:
         logger.warning("forget_source failed for %s: %s", source_id, exc)
+
+
+def _forget_removed_manual_sources(listed: set) -> None:
+    """Drop the cached rows of every manual source not in ``listed``: one that
+    was deleted, renamed or switched off."""
+    try:
+        with _db() as conn:
+            rows = conn.execute(
+                "SELECT source_id FROM events WHERE source_id LIKE 'manual-%'"
+                " UNION SELECT source_id FROM source_status WHERE source_id LIKE 'manual-%'"
+            ).fetchall()
+    except Exception as exc:
+        logger.warning("collection cache: could not read the cached manual sources: %s", exc)
+        return
+    for row in rows:
+        if row["source_id"] not in listed:
+            forget_source(row["source_id"])
 
 
 def unflag_event(uuid: str) -> None:

@@ -183,12 +183,13 @@ class Ping(unittest.TestCase):
         self.assertEqual(post.call_args.kwargs["json"], {
             "module": "ai_connector", "use_case": "ping", "timeout": 3000, "params": {
                 "openai_api_base": "http://llm.example.org:11434/v1", "api_key": "secret-ai-connector-key",
-                "model_id": "zsazsa-local:latest"}})
+                "model_id": "zsazsa-local:latest", "request_timeout": 20}})
 
     def test_settings_left_empty_are_not_sent(self):
         """Sent empty, they would override what the module has in its own .env."""
         _, post = self.ping(AI_CONNECTOR_API_KEY="", AI_CONNECTOR_OPENAI_API_BASE="")
-        self.assertEqual(post.call_args.kwargs["json"]["params"], {"model_id": "zsazsa-local:latest"})
+        self.assertEqual(post.call_args.kwargs["json"]["params"], {"model_id": "zsazsa-local:latest",
+                                                                   "request_timeout": 20})
 
     def test_the_certificate_settings_reach_requests(self):
         for changed, verify in (({}, False),
