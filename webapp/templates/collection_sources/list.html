@@ -19,6 +19,7 @@
   <a class="nav-link" href="#sources-misp-servers"><i class="fas fa-server"></i>MISP servers</a>
   <a class="nav-link" href="#sources-manual"><i class="fas fa-hand"></i>Manual sources</a>
   <a class="nav-link" href="#sources-imap"><i class="fas fa-inbox"></i>IMAP mailboxes</a>
+  <a class="nav-link" href="#sources-threat-reports"><i class="fas fa-book-open"></i>Threat reports</a>
 </nav>
 
 {# ── MISP scraper ─────────────────────────────────────────────────────── #}
@@ -634,6 +635,26 @@
     <template id="imap-source-template">
       {% with s=None %}{% include "collection_sources/_imap_source_fields.html" %}{% endwith %}
     </template>
+  </div>
+</div>
+
+{# ── Threat reports ───────────────────────────────────────────────────── #}
+<div class="card content-card mb-4 settings-section" id="sources-threat-reports">
+  <div class="card-header d-flex align-items-center justify-content-between">
+    <span><i class="fas fa-book-open me-2"></i>Threat reports</span>
+    <span class="badge source-enabled" style="font-size:.7rem;"><i class="fas fa-circle-check me-1"></i>Enabled</span>
+  </div>
+  <div class="card-body">
+    <p class="text-muted small">
+      Long reports, such as a vendor's yearly one, imported as a PDF under "Threat report" on the
+      <a href="{{ url_for('data_collection.index') }}">Data collection</a> page. Each story in it becomes a manual
+      entry under the manual source picked at import, and goes into the threat landscape queue. Threat reports are
+      always on. The largest PDF an import takes is set under
+      <a href="{{ url_for('config_page.index', tab='tab-system', _anchor='system-web') }}">Settings &gt; System &gt; Web server</a>.
+    </p>
+    <a href="{{ url_for('report_import.index') }}" class="btn btn-sm btn-outline-primary">
+      <i class="fas fa-book-open me-1"></i>Imported threat reports
+    </a>
   </div>
 </div>
 
