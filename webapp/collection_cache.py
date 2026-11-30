@@ -256,7 +256,7 @@ def cached_event_counts() -> list[dict]:
     return rows
 
 
-def get_events(source_ids: list, tag_filters: list, limit: int, exclude=()) -> list:
+def get_events(source_ids: list, tag_filters: list, limit: int | None, exclude=()) -> list:
     """Return cached events for the given source IDs, applying tag filters.
 
     Tags are stored as a JSON array per row, so the tag filter is applied in
@@ -264,7 +264,7 @@ def get_events(source_ids: list, tag_filters: list, limit: int, exclude=()) -> l
     than a pre-capped slice: capping the SQL result first would silently drop
     matching events that happen to be older than the cap. Events whose UUID is
     in ``exclude`` are skipped the same way, so they do not count towards
-    ``limit``.
+    ``limit``. A ``limit`` of None returns every match.
     """
     if not source_ids:
         return []
@@ -276,7 +276,7 @@ def get_events(source_ids: list, tag_filters: list, limit: int, exclude=()) -> l
     )
     try:
         with _db() as conn:
-            if required or exclude:
+            if required or exclude or limit is None:
                 # Filtering in Python: scan everything, stop once `limit` match.
                 rows = conn.execute(base_sql, source_ids).fetchall()
             else:
@@ -309,7 +309,7 @@ def get_events(source_ids: list, tag_filters: list, limit: int, exclude=()) -> l
             "source_id": r["source_id"],
             "fetched_at": r["fetched_at"],
         })
-        if len(result) >= limit:
+        if limit is not None and len(result) >= limit:
             break
     return result
 

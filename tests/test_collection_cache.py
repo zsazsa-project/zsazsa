@@ -61,6 +61,12 @@ class GetEvents(unittest.TestCase):
         # Newest first.
         self.assertEqual([e["uuid"] for e in events], ["e-09", "e-08", "e-07"])
 
+    def test_without_a_limit_every_event_is_returned_newest_first(self):
+        for i in range(10):
+            collection_cache.insert_event(_row(f"e-{i:02d}", f"2024-03-{i + 1:02d}", ["x"]))
+        events = collection_cache.get_events(["src"], [], limit=None)
+        self.assertEqual([e["uuid"] for e in events], [f"e-{i:02d}" for i in range(9, -1, -1)])
+
     def test_requires_all_tag_filters(self):
         collection_cache.insert_event(_row("both", "2024-01-02", ["a", "b"]))
         collection_cache.insert_event(_row("only-a", "2024-01-01", ["a"]))
