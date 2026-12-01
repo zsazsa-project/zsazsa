@@ -258,6 +258,12 @@ def push(uuid):
                                      misp_session.current_user_can_publish())
     except ExtractionError as exc:
         return _error(exc)
+    except RuntimeError:
+        # zsazsa's own MISP refused to read the draft or to record the push,
+        # which may have gone out. Pushing again updates the event there.
+        logger.exception("article extraction %s: the push could not be done or recorded", uuid)
+        return _error("zsazsa's own MISP refused a change, so the push may not be recorded. Push again: an event "
+                      "pushed before is updated there. The log says why.", 502)
     # The dialog closes on success and the page opens on the line that says
     # where the event went; what else the analyst should know waits there.
     for note in answer["notes"]:

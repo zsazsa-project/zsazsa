@@ -10,8 +10,8 @@ An article has one draft, found by the article event's UUID in the draft's
 record, and the draft keeps its own UUID wherever it is pushed. Its UUID is a
 new one: MISP blocks the UUID of an event that was deleted, so a UUID that
 followed from the article's could never be used again once a draft was
-deleted. The draft is an ordinary
-MISP event with the `zsazsa-article-extraction` object, the local tag
+deleted. The draft is an ordinary MISP event with the
+`zsazsa-article-extraction` object, the local tag
 `zsazsa:type="article-extraction"` while it is a draft (so no indicator feed
 reads it) and `zsazsa:extraction="review"` or `"pushed"`. The state is
 
@@ -63,7 +63,6 @@ ORIGINAL_REPORT = "Original article"
 DIAMOND_REPORT = "Diamond Model"
 AUDIT_TYPE = "article-extraction"
 JOB_ACTION = "article-extract"
-_PROMPT = os.path.join(os.path.dirname(__file__), "..", "zsazsaprompts", "extract_article_event.md")
 
 # The galaxies a value is checked against, by what it names, in the order a
 # name is looked up in.
@@ -409,6 +408,12 @@ def _add_element(misp, event, extraction: dict, item: dict) -> dict:
         made = misp_store._check(misp.add_attribute(event.uuid, attr, pythonify=True), f"add {item['value']}")
         return {"uuid": made.uuid, "ts": None}
     if m["as"] == "object":
+        # One the analyst changed, which extracting again kept, is not added a second time.
+        fields = {(f["relation"], "1" if f["value"] is True else str(f["value"])) for f in m["fields"]}
+        same = next((o for o in _objects(event).values() if o.name == m["template"]
+                     and fields <= {(a.object_relation, str(a.value)) for a in _live(o.attributes)}), None)
+        if same is not None:
+            return {"uuid": same.uuid, "ts": -1}
         made = misp_store._check(misp.add_object(event.uuid, _new_object(extraction, item), pythonify=True),
                                  f"add the {m['template']} object {item['value']}")
         return {"uuid": made.uuid, "ts": None}
@@ -476,6 +481,12 @@ def _sync_references(misp, event, state: dict) -> None:
         if not rel["reference"] or key in refs or source.get("uuid") not in objects:
             continue
         if target.get("uuid") not in objects and target.get("uuid") not in _attributes(event):
+            continue
+        has = next((r for r in _live(getattr(objects[source["uuid"]], "ObjectReference", None) or
+                                     getattr(objects[source["uuid"]], "references", []) or [])
+                    if r.referenced_uuid == target["uuid"] and r.relationship_type == rel["type"]), None)
+        if has is not None:
+            refs[key] = has.uuid
             continue
         ref = MISPObjectReference()
         ref.object_uuid, ref.referenced_uuid, ref.relationship_type = source["uuid"], target["uuid"], rel["type"]
@@ -569,11 +580,16 @@ def event_tlp(event) -> str:
 
 
 def _prompt_version() -> str:
+    """The version of the prompt the model is given: the one the AI settings
+    pick for the feature, or the default."""
+    from analyser import llm
+    from core.ai_config import get_feature
+
     try:
-        with open(_PROMPT, "rb") as fh:
-            return hashlib.sha256(fh.read()).hexdigest()[:12]
+        prompt = llm.read_prompt(get_feature("extract_article_event").get("prompt") or "extract_article_event.md")
     except OSError:
         return ""
+    return hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:12]
 
 
 def read_article(src: dict, source_uuid: str):
@@ -832,7 +848,7 @@ def editor_view(event) -> dict:
     parts (its tags and its record) apart."""
     objects = _objects(event)
     labels = {**{a.uuid: f"{a.type} {a.value}" for a in _attributes(event).values()},
-              **{o.uuid: f"{o.name} {(_live(o.attributes) or [MISPAttribute()])[0].value or ''}".strip()
+              **{o.uuid: f"{o.name} {next((a.value for a in _live(o.attributes)), '')}".strip()
                  for o in objects.values()}}
     tags = [{"name": t.name, "local": bool(getattr(t, "local", False)), "own": t.name.startswith("zsazsa:"),
              "galaxy": t.name.startswith("misp-galaxy:"), "colour": getattr(t, "colour", "") or ""}
@@ -1152,7 +1168,7 @@ def edit_report(uuid: str, data: dict, user: str) -> dict:
 
     def change(misp, event):
         reports = _reports(event)
-        if report_uuid and report_uuid not in reports:
+        if (report_uuid or data.get("delete")) and report_uuid not in reports:
             raise ExtractionError("No such report.")
         if data.get("delete"):
             misp_store._check(misp.delete_event_report(reports[report_uuid].id), "delete a report")

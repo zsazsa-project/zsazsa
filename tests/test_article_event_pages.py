@@ -3,7 +3,8 @@
 Pins that the article's page on Data collection offers "Extract to MISP event"
 only for an event with an article and links to its draft once there is one;
 that the review, the editor and every change refuse an id that is not an
-extraction draft; that the push passes on whether the analyst may publish;
+extraction draft; that the push passes on whether the analyst may publish,
+and answers the dialog in JSON when MISP refuses a change;
 that the extraction job is one per article; and that the setting "Allow
 pushing extracted events" is saved with a server.
 
@@ -158,6 +159,15 @@ class Pages(unittest.TestCase):
             response = self.post(f"/collection/extract/{DRAFT}/push", {"target": "x", "publish": True})
         self.assertEqual(response.status_code, 200)
         self.assertIs(push.call_args.args[3], False)
+
+    def test_misp_refusing_a_change_of_the_push_is_said_in_the_dialog(self):
+        """The dialog reads the answer as JSON; a refusal came back as an error page."""
+        with mock.patch.object(article_events, "get_draft", return_value=draft()), \
+             mock.patch.object(article_events, "push", side_effect=RuntimeError("tag: errors")), \
+             self.assertLogs("webapp.routes.article_events", "ERROR"):
+            response = self.post(f"/collection/extract/{DRAFT}/push", {"target": "x"})
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("Push again", response.get_json()["error"])
 
     def test_what_the_push_has_to_say_waits_on_the_page_it_returns_to(self):
         """The dialog closes when the push is done, so a note such as a value

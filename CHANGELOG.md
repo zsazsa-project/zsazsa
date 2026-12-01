@@ -14,6 +14,8 @@
 ### Upgrading
 
 - The new prompt `extract_article_event.md` is copied into a Docker installation's `docker/volumes/prompts` when it starts.
+- An extracted event has the new `zsazsa-article-extraction` object, and the collection cache has a new table for the extracted articles.
+- "Allow pushing extracted events" is a new setting for each MISP server, off by default.
 - `flash_intel_generate.md` and `analyser_relevance.md` changed. Copy them into the Docker volumes if you run zsazsa in Docker.
 
 ## 1.0.11

@@ -4,15 +4,19 @@ its push (webapp.article_events).
 Pins that only an extraction draft is ever loaded from an id, that what is
 pushed leaves zsazsa's own tags, its record and its state behind and keeps
 local tags local, that the event's own TLP decides where it may go and how
-far it is shared, whatever TLP the push names, that publishing needs MISP's publish permission and the push goes
-on without it, that ticking and to_ids write to the draft with to_ids as the
-analyst set it, and that extracting again leaves what the analyst changed.
+far it is shared, whatever TLP the push names, that publishing needs MISP's
+publish permission and the push goes on without it, that ticking and to_ids
+write to the draft with to_ids as the analyst set it, and that extracting again
+leaves what the analyst changed without adding a second copy of an object or a
+reference beside it. The editor refuses a change that names nothing, and the
+draft's record names the prompt the AI settings gave the model.
 
 MISP is an autospec of PyMISP; nothing is written anywhere.
 
     python -m unittest tests.test_article_events
 """
 
+import hashlib
 import unittest
 from unittest import mock
 
@@ -301,6 +305,16 @@ class Push(unittest.TestCase):
         self.there.add_event.assert_not_called()
 
 
+class PromptVersion(unittest.TestCase):
+    def test_it_is_the_version_of_the_prompt_the_ai_settings_pick(self):
+        """The record named the default prompt's version also when the AI tab gave the feature another."""
+        with mock.patch("core.ai_config.get_feature", return_value={"prompt": "custom.md"}), \
+             mock.patch("analyser.llm.read_prompt", return_value="Custom prompt") as read:
+            version = ae._prompt_version()
+        read.assert_called_once_with("custom.md")
+        self.assertEqual(version, hashlib.sha256(b"Custom prompt").hexdigest()[:12])
+
+
 class Comment(unittest.TestCase):
     def test_an_item_without_a_block_names_none_in_misp(self):
         extraction = state()["extraction"]
@@ -485,6 +499,12 @@ class Editor(unittest.TestCase):
             ae.edit_report(DRAFT, {"uuid": report.uuid, "name": ae.ORIGINAL_REPORT, "content": "changed"}, "a@b")
         self.misp.update_event_report.assert_not_called()
 
+    def test_deleting_a_report_without_naming_one_is_refused(self):
+        with mock.patch.object(ae, "get_draft", return_value=draft()), \
+             self.assertRaisesRegex(ae.ExtractionError, "No such report"):
+            ae.edit_report(DRAFT, {"delete": True}, "a@b")
+        self.misp.delete_event_report.assert_not_called()
+
     def test_values_added_one_per_line_are_refanged(self):
         self.misp.add_attribute.return_value = MISPAttribute()
         ae.edit_attribute(DRAFT, {"type": "domain", "value": "evil[.]example\nother[.]example", "to_ids": True}, "a@b")
@@ -555,6 +575,34 @@ class Items(unittest.TestCase):
         ae.sync_from_event(draft(), s)
         self.assertFalse(s["extraction"]["items"][0]["ticked"])
         self.assertEqual(s["made"], {})
+
+    def test_an_object_the_event_has_already_is_not_added_again(self):
+        """Extracting again keeps an object the analyst changed. The model
+        finding the same file again made a second file object beside it."""
+        s = state()
+        s["extraction"]["items"][0].update(value="IconEdit2Turb.msi", candidate=None, map={
+            "as": "object", "template": "file", "fields": [{"relation": "filename", "value": "IconEdit2Turb.msi"}]})
+        e = draft()
+        ae._apply_items(self.misp, e, s)
+        self.misp.add_object.assert_not_called()
+        self.assertEqual(s["made"]["i1"], {"uuid": e.objects[0].uuid, "ts": -1})
+
+    def test_a_reference_the_object_has_already_is_not_added_again(self):
+        e = draft()
+        f = e.objects[0]
+        f.add_reference(A1, "communicates-with")
+        s = state(made={"i1": {"uuid": f.uuid, "ts": -1}, "i2": {"uuid": A1, "ts": 100}})
+        s["extraction"]["relationships"] = [{"source": "i1", "type": "communicates-with", "target": "i2", "block": 3,
+                                             "reference": True}]
+        ae._sync_references(self.misp, e, s)
+        self.misp.add_object_reference.assert_not_called()
+        self.assertEqual(s["references"], {"i1|communicates-with|i2": f.references[0].uuid})
+
+    def test_the_editor_shows_an_object_whose_fields_were_all_deleted_in_misp(self):
+        e = draft()
+        e.objects[0].attributes[0].deleted = True
+        view = ae.editor_view(e)
+        self.assertEqual([o["fields"] for o in view["objects"] if o["name"] == "file"], [[]])
 
     def test_extracting_again_keeps_what_the_analyst_changed(self):
         e = draft()
