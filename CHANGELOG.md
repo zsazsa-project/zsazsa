@@ -5,6 +5,7 @@
 ### Changed
 
 - Flash intel alerts state their confidence more carefully, and the relevance check no longer matches on a passing mention.
+- Improved relevance check in analyser_relevance.md prompt 
 
 ### Upgrading
 

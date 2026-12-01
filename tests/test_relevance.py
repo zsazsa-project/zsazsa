@@ -31,6 +31,11 @@ lower pulls it out of both. Their other scores take the model's place in the
 limits, and their overall score the calculated one.
 
 Each focus point goes to the model with its type, from the galaxy it is in.
+The model is told that focus points do not narrow one another: in the demo, a
+breach at a Japanese power company was no alert and no story because the
+organisation's countries are Belgium, France and Luxembourg, although Energy is
+one of its sectors. An attack on one of its sectors elsewhere can be a story,
+and is an alert only when it also concerns another focus point.
 
 The database is temporary; MISP and the model are stubbed.
 
@@ -130,6 +135,13 @@ class FocusPoints(JudgeTest):
             points = {p["name"]: (p["type"], p["found"]) for p in relevance.focus_points()}
         self.assertEqual(points["Luxemburg"], ("geography", False))
         self.assertEqual(points["Benelux"], ("region", True))
+
+    def test_a_sector_elsewhere_in_the_world_is_a_story_but_not_on_its_own_an_alert(self):
+        system = Judge(self.reading)._system
+        self.assertIn("Focus points do not narrow one another", system)
+        self.assertIn("an attack on one of its sectors elsewhere in the world can be a briefing story but is not an alert",
+                      system)
+        self.assertNotIn("A threat confined to regions, sectors and technologies", system)
 
 
 class Grounds(JudgeTest):

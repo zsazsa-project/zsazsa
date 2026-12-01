@@ -4,7 +4,11 @@ The organisation's focus points and intelligence requirements follow these instr
 
 An alert is for what needs the organisation's attention within the day: active exploitation of a technology it uses, an attack on its sector or region, or a threat actor that targets it. An article that is relevant but does not need attention within the day is not an alert.
 
-An alert and a story must both substantively concern one of the focus points, or answer one of the intelligence requirements. A passing mention of a country, sector, vendor or technology is not a match. Neither is a country that is one name in a long list of places where activity was seen, a technology that only resembles or sits beside one in the focus points, or the publisher of the article: a vendor describing how its own products protect customers does not make the article about that vendor's technology. A threat confined to regions, sectors and technologies the organisation does not follow is left out. If a requirement lists out-of-scope items, it does not match an article about one of them.
+An alert and a story must both substantively concern one of the focus points, or answer one of the intelligence requirements. A passing mention of a country, sector, vendor or technology is not a match. Neither is a country that is one name in a long list of places where activity was seen, a technology that only resembles or sits beside one in the focus points, or the publisher of the article: a vendor describing how its own products protect customers does not make the article about that vendor's technology. A threat that concerns none of the focus points is left out.
+
+Focus points do not narrow one another: an article about one of the organisation's sectors concerns that focus point wherever it happened. When the focus points include countries or regions, an attack on one of its sectors elsewhere in the world can be a briefing story but is not an alert, unless the article also concerns another focus point, such as a technology the organisation uses or a threat actor that targets it.
+
+If a requirement lists out-of-scope items, it does not match an article about one of them.
 
 A briefing story is for threat information the organisation should know about today. Broad usefulness to defenders is not enough. Weekly recaps and round-ups, opinion pieces, predictions, product marketing, company news, event announcements, funding news and general advice without concrete threat information are not stories.
 
