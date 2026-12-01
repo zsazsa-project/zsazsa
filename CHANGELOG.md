@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.12 - development
+
+### Changed
+
+- Flash intel alerts state their confidence more carefully, and the relevance check no longer matches on a passing mention.
+
+### Upgrading
+
+- `flash_intel_generate.md` and `analyser_relevance.md` changed. Copy them into the Docker volumes if you run zsazsa in Docker.
+
 ## 1.0.11
 
 ### Added

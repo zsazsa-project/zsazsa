@@ -851,6 +851,7 @@ def build_fia():
             event_info=' | '.join(info_parts[:2]) if info_parts else "",
             event_date=dates[0] if dates else "",
             source_reliability=worst_reliability,
+            information_credibility=worst_credibility,
         )
     except Exception as exc:
         logger.warning("build_fia: LLM call failed: %s", exc)
