@@ -7,7 +7,8 @@ event without a report gets the event summary on an icon of its own. The event
 summary is a report of its own, named so that it is told apart from the
 article and from the LLM summary of it, for our organisation only, and the
 event is published again; a batch never asks for one. The module is asked the
-way MISP asks it, with the event as MISP's JSON has it.
+way MISP asks it, with the event as MISP's JSON has it, and its call to the
+model ends a little before the timeout set on the AI tab.
 
 MISP is an autospec of PyMISP; the module, the LLM and the database are stubbed.
 
@@ -69,6 +70,18 @@ class ModuleCall(unittest.TestCase):
         self.assertEqual((body["use_case"], body["data"]),
                          ("summarization_on_event", {"Event": {"uuid": UUID, "info": "Overlord"}}))
         self.assertEqual(post.call_args.kwargs["timeout"], SETTINGS["AI_CONNECTOR_TIMEOUT"])
+
+    def test_the_model_call_ends_before_the_module_server_and_zsazsa_give_up(self):
+        """Left to the module, the call to the model ended after its own 120 s
+        whatever the timeout on the AI tab said."""
+        answer = {"results": {"EventReport": {"name": "x", "content": "## What happened"}}}
+        for timeout, model_call in ((900, 890), (60, 50), (5, 1)):
+            with self.subTest(timeout=timeout), \
+                 mock.patch.dict(SETTINGS, {"AI_CONNECTOR_TIMEOUT": timeout}):
+                _summary, post = self.summarise(answer)
+                body = post.call_args.kwargs["json"]
+                self.assertEqual((body["params"]["request_timeout"], body["timeout"], post.call_args.kwargs["timeout"]),
+                                 (model_call, timeout, timeout))
 
     def test_an_error_or_an_empty_summary_is_raised(self):
         for answer in ({"error": "summary failed the structural check"},

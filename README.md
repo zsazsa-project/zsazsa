@@ -277,7 +277,7 @@ An event that every product declined is rejected, with the reasons in a report o
 
 ### What you get
 
-The **daily briefing** is one draft a day with at most 15 (configurable) stories. The others are listed under **Also seen** on the draft, from where you can add one back. A **flash intel alert** is for the stakeholders of every PIR and GIR behind it, or for everyone who can receive it when only focus points matched. A **vulnerability advisory** covers the CVEs of one event. No draft has a lower TLP than its source events.
+The **daily briefing** is one draft a day with at most 15 (configurable) stories. The others are listed under **Also seen** on the draft, from where you can add one back. A **flash intel alert** is for the stakeholders of every PIR and GIR behind it, or for everyone who can receive it when only focus points matched. Its summary says what the source reports, then how confident zsazsa is of what it means for you: the AI is given the quoted evidence behind each match and the event's Admiralty ratings, and keeps "high" for first-party or confirmed reporting that directly concerns a focus point. A **vulnerability advisory** covers the CVEs of one event. No draft has a lower TLP than its source events.
 
 Every draft says why it exists: the alert and advisory lists show the requirement, focus point or CVE that matched under the title.
 
@@ -342,7 +342,9 @@ A draft starts at TLP:CLEAR for a briefing and TLP:AMBER for an alert or advisor
 
 One AI call per event reads the article, its title and its summary against your focus points and your active PIRs and GIRs (leaving out "Won't have"). It decides two things. An alert is for something that needs attention today. A briefing story is threat information that clearly concerns a focus point or answers a requirement, or, with `ANALYSER_MAJOR_DEVELOPMENTS` on, a major development every organisation should know about. A vendor's vulnerability notice with no reported exploitation is left to the advisories.
 
-For each "yes", the AI names the focus points or requirements the article concerns and quotes the article as evidence. Evidence only counts when it names one of your own focus points or requirements and its quote, of at least four different words, appears in the article or its title. A quote shortened with "..." counts when its parts appear in that order, each at least two words long. A "yes" without evidence becomes a "no", unless the story is a major development.
+Focus points do not narrow one another. An attack on one of your sectors counts wherever it happened, but when your focus points include countries or regions, one elsewhere in the world gives a briefing story and not an alert, unless the article also concerns another of your focus points, such as a technology you use or an actor that targets you.
+
+For each "yes", the AI names the focus points or requirements the article concerns and quotes the article as evidence. Evidence only counts when it names one of your own focus points or requirements and its quote, of at least four different words, appears in the article or its title. A quote shortened with "..." counts when its parts appear in that order, each at least two words long. Evidence for a vendor, a technology or a threat actor must name it, or the actor by one of its other names; evidence for a sector or a country need not, as an article says "oil tankers" rather than "Energy". A "yes" without evidence becomes a "no", unless the story is a major development.
 
 The same call scores the article on `cti-evaluation` and reads its publication date, which sets its timeliness. An article without a known date is not treated as old.
 
@@ -643,7 +645,7 @@ The **feature table** sets per AI feature the provider, an optional model (empty
 | `AI_CONNECTOR_ENABLED` | `Plugin.AI_services_enable` |
 | `AI_CONNECTOR_URL` | `Plugin.AI_services_url`, without the port |
 | `AI_CONNECTOR_PORT` | `Plugin.AI_services_port` |
-| `AI_CONNECTOR_TIMEOUT` | `Plugin.AI_timeout` |
+| `AI_CONNECTOR_TIMEOUT` | `Plugin.AI_timeout`. The module's call to the model ends 10 seconds sooner, whatever `AI_CONNECTOR_REQUEST_TIMEOUT` its own `.env` sets |
 | `AI_CONNECTOR_SSL_VERIFY_PEER` | `Plugin.AI_ssl_verify_peer` |
 | `AI_CONNECTOR_SSL_VERIFY_HOST` | `Plugin.AI_ssl_verify_host` (not honoured by zsazsa) |
 | `AI_CONNECTOR_SSL_ALLOW_SELF_SIGNED` | `Plugin.AI_ssl_allow_self_signed` (not honoured by zsazsa) |

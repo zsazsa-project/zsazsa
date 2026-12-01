@@ -12,7 +12,10 @@ The grounds are checked before they count. A focus point must be one in the
 settings, or a synonym of a threat actor that is; a requirement must be one
 that was sent; and each needs a quote, of four different words or more, from
 the article or its title. A quote shortened with an ellipsis has its parts in
-the order they are there, each of two words or more.
+the order they are there, each of two words or more. The quote for a vendor, a
+technology or a threat actor names it, or the actor by one of its synonyms. A
+sector, a country or a threat type is not held to its name, as an article says
+"oil tankers" or "Belgian banks" rather than "Energy" or "Belgium".
 A "yes" left with no ground is a "no", except a briefing story that is in as a
 major development.
 
@@ -32,6 +35,8 @@ from webapp import matching, misp_store
 logger = logging.getLogger(__name__)
 
 _PRODUCTS = ("alert", "briefing")
+# The focus points a quote has to name to be a ground for them.
+_NAMED_TYPES = ("vendor", "technology", "threat actor")
 _PRODUCT_NAMES = {"alert": "alerts", "briefing": "briefing"}
 
 
@@ -177,6 +182,9 @@ class Judge:
         for point in self.focus_points:
             for name in [point["name"], *point["synonyms"]]:
                 self._point_names.setdefault(name.lower(), point["name"])
+        # The names a quote has to have one of, by focus point.
+        self._named = {p["name"]: [p["name"], *p["synonyms"]] for p in self.focus_points
+                       if p["type"] in _NAMED_TYPES}
 
     def verdict(self, event, source, article: str, summary: str) -> dict | None:
         """The event's current verdict, judged now when it has none, or one
@@ -242,6 +250,10 @@ class Judge:
                 continue
             if not _quoted(ground["quote"], text):
                 logger.info("Ground %r for %s has no quote from the article; dropped", name, event.uuid)
+                continue
+            if point in self._named and not _names(ground["quote"], self._named[point]):
+                logger.info("Ground %r for %s is quoted from a passage that does not name it; dropped",
+                            name, event.uuid)
                 continue
             key = point or requirement.uuid
             if key in seen:
@@ -333,6 +345,13 @@ def _quoted(quote: str, text: str) -> bool:
             return False
         at += len(part)
     return True
+
+
+def _names(quote: str, names: list[str]) -> bool:
+    """Whether a quote has one of these names as a word of its own, case
+    ignored: "Fortinet" is not in "Fortinets" or "FortiGate"."""
+    quote = _normalised(quote)
+    return any(re.search(rf"(?<!\w){re.escape(_normalised(name))}(?!\w)", quote) for name in names if name.strip())
 
 
 def _publication_date(answer: str | None, event, source) -> tuple[str | None, str]:

@@ -166,7 +166,7 @@
         <p class="small text-muted mb-3">
           <i class="fas fa-user me-1"></i>from a PIR or GIR {{ stakeholder.name }} owns ·
           <i class="fas fa-envelope me-1"></i>from one that lists {{ stakeholder.name }} in its distribution ·
-          <i class="fas fa-bullseye focus-mark ms-0 me-1"></i>also a focus point.
+          <i class="fas fa-bullseye focus-mark ms-0 me-1"></i>also a {% if is_site_admin %}<a href="{{ url_for('config_page.index', tab='tab-products', _anchor='products-focus') }}">focus point</a>{% else %}focus point{% endif %}.
           A value opens its line in the scope and focus points statistics.
         </p>
         <div class="row g-3">

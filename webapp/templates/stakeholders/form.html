@@ -249,7 +249,7 @@
             <input class="btn-check" type="checkbox" name="notification_channels"
                    value="{{ ch.id }}" id="nch_{{ loop.index }}"
                    {{ 'checked' if ch.id in current_channels }}>
-            <label class="choice chip" for="nch_{{ loop.index }}">
+            <label class="choice" for="nch_{{ loop.index }}">
               {% if ch.type == 'flowintel' %}<img src="{{ url_for('static', filename='flowintel-icon.png') }}" alt="" style="height:14px;width:auto;">{% elif ch.type == 'email' %}<i class="fas fa-envelope" style="color:#0078f1;"></i>{% elif ch.type == 'teams' %}<i class="fa-brands fa-microsoft" style="color:#5b5fc7;"></i>{% endif %}
               <span class="channel-name">{{ ch.name }}</span>
             </label>

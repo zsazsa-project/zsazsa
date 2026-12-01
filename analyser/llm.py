@@ -329,15 +329,18 @@ def generate_fia_draft(
     event_info: str = "",
     event_date: str = "",
     source_reliability: str = "",
+    information_credibility: str = "",
     focus_points: dict | None = None,
-    matched_points: list | None = None,
+    grounds: list | None = None,
     feature: str = "generate_fia_draft",
 ) -> str:
     """Generate a Flash Intel Alert draft from article content.
 
     The Build with AI button and the analyser both use it, each as its own
     feature: the analyser's is "generate_flash_intel", with the focus points
-    and requirements the article was let in on as ``matched_points``.
+    and requirements the article was let in on as ``grounds``, (name, quote)
+    pairs. The model bases the relevance on the quoted passages, and its
+    confidence on them and on the Admiralty ratings.
     """
     if focus_points is None:
         focus_points = configured_focus_points()
@@ -357,12 +360,16 @@ def generate_fia_draft(
         _resolve_prompt(fc.get("prompt") or "flash_intel_generate.md"),
         "\n\n".join(extra_parts),
     )
-    matched_line = f"Matched focus points: {json.dumps(matched_points)}\n" if matched_points else ""
+    # The quotes are the article's words, so they are fenced like the article.
+    grounds_text = "\n".join(f'- {name}: "{quote}"' for name, quote in grounds or ())
+    grounds_part = (f"Grounds the article was selected on, each focus point or requirement with the passage "
+                    f"that concerns it:\n{_untrusted_block(grounds_text)}\n") if grounds_text else ""
     user_message = (
         f"Event title: {event_info}\n"
         f"Event date: {event_date or 'unknown'}\n"
         f"Source reliability (Admiralty Scale): {source_reliability or 'unknown'}\n"
-        f"{matched_line}\n"
+        f"Information credibility (Admiralty Scale): {information_credibility or 'unknown'}\n"
+        f"{grounds_part}\n"
         f"Article content:\n{_untrusted_block(content[:12000])}"
     )
     return _call(system, user_message, 2048, feature=feature, cfg=fc)

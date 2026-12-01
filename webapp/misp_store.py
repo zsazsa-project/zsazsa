@@ -4491,15 +4491,22 @@ def _collection_source_ns(event):
     return ns
 
 
-def list_collection_sources():
-    """Return all manual collection source registry entries."""
+def list_collection_sources(strict=False):
+    """Return all manual collection source registry entries.
+
+    An empty list when MISP cannot be searched. With ``strict`` that raises
+    instead, also when the search stopped part-way, for a caller that has to
+    tell a registry it could not read from one that has no sources.
+    """
     misp = _misp()
     try:
-        events = _search_all(misp, tags=[TAG_COLLECTION_SOURCE],
+        events = _search_all(misp, strict=strict, tags=[TAG_COLLECTION_SOURCE],
                              metadata=False, pythonify=True)
         if isinstance(events, dict):
             return []
     except Exception:
+        if strict:
+            raise
         return []
     result = []
     for ev in events or []:
@@ -5003,6 +5010,34 @@ def data_collection_source_counts() -> list[dict]:
             rows.append({"source_feed": name[len(_DATA_COLLECTION_SOURCE_TAG_PREFIX):], "tag": name, "n": n})
     rows.sort(key=lambda r: r["n"], reverse=True)
     return rows
+
+
+_PRIMARY_SOURCE_TAG_PREFIX = "scraper:primary-data-collection-source:"
+_SCRAPER_HTTP_ERROR_TAG_PREFIX = "misp-scraper:HTTP="
+SCRAPER_SEEN_SOURCES_DAYS = 30
+
+
+def scraper_seen_sources(days=SCRAPER_SEEN_SOURCES_DAYS) -> list[dict]:
+    """The sites the scraper collected an article from in the last ``days`` days.
+
+    Returns ``[{"source": site, "n": events}, ...]`` sorted by site. An event the
+    scraper tagged with an HTTP error is left out, as it got no article there.
+    Raises when the scraper MISP cannot be searched in full.
+    """
+    since = (date.today() - timedelta(days=days)).isoformat()
+    # The HTTP error tag can be local, which a key with sync permission only
+    # gets when it asks for local tags.
+    events = _search_all(_scraper_misp(), strict=True, tags=[config.SCRAPER_MARKER_TAG], date_from=since,
+                         metadata=True, pythonify=True, excludeLocalTags=False)
+    counts = Counter()
+    for event in events:
+        tags = [t.name for t in event.tags]
+        if any(t.startswith(_SCRAPER_HTTP_ERROR_TAG_PREFIX) for t in tags):
+            continue
+        for t in tags:
+            if t.startswith(_PRIMARY_SOURCE_TAG_PREFIX):
+                counts[t[len(_PRIMARY_SOURCE_TAG_PREFIX):]] += 1
+    return [{"source": site, "n": n} for site, n in sorted(counts.items(), key=lambda kv: kv[0].lower())]
 
 
 def _manual_entry_event(uuid):

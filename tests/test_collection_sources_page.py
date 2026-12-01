@@ -6,7 +6,8 @@ Its events reach the analyser, and so the models of the AI features, only once
 before it existed, and each server's card says what switching it on means. A
 manual source's row leaves a field the source does not have empty, so saving
 the row does not store the word None. A bar at the top jumps to each section of
-the page.
+the page. Threat reports have a card of their own, always enabled, that links to
+the imported ones.
 
     python -m unittest tests.test_collection_sources_page
 """
@@ -89,9 +90,18 @@ class SectionBar(unittest.TestCase):
         bar = page.select_one("nav.settings-tabs[data-section-nav]")
         links = [(a.get_text(strip=True), a["href"]) for a in bar.select("a")]
         self.assertEqual([name for name, _ in links], ["MISP scraper", "Manual sources for the scraper", "MISP servers",
-                                                       "Manual sources", "IMAP mailboxes"])
+                                                       "Manual sources", "IMAP mailboxes", "Threat reports"])
         sections = [f"#{s['id']}" for s in page.select(".settings-section[id]")]
         self.assertEqual([href for _, href in links], sections)
+
+
+class ThreatReportsCard(unittest.TestCase):
+    def test_it_is_always_enabled_and_links_to_the_imported_threat_reports(self):
+        card = _page().select_one("#sources-threat-reports")
+        self.assertEqual(card.select_one(".card-header .badge").get_text(strip=True), "Enabled")
+        self.assertIn("source-enabled", card.select_one(".card-header .badge")["class"])
+        self.assertIsNone(card.select_one("input"), "there is nothing to switch off")
+        self.assertIn("/collection/reports/", [a["href"] for a in card.select("a")])
 
 
 if __name__ == "__main__":

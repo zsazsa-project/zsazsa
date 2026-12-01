@@ -28,6 +28,10 @@ DEFAULTS = {
 
 # The ping lists the models at the LLM endpoint and generates nothing.
 _PING_TIMEOUT = 30
+# How much sooner than zsazsa and the misp-modules server give up the module
+# ends its call to the model, so its own error comes back: one that names the
+# LLM endpoint, not the server's bare "Timeout." or a read timeout here.
+_MODEL_CALL_MARGIN = 10
 
 
 class ModuleError(Exception):
@@ -69,6 +73,7 @@ def _query(settings, use_case, timeout, data=None) -> dict:
         ("api_key", "AI_CONNECTOR_API_KEY"),
         ("model_id", "AI_CONNECTOR_MODEL_ID"),
     ) if settings[name]}
+    params["request_timeout"] = max(1, min(timeout, settings["AI_CONNECTOR_TIMEOUT"]) - _MODEL_CALL_MARGIN)
     body = {"module": "ai_connector", "use_case": use_case, "params": params,
             "timeout": settings["AI_CONNECTOR_TIMEOUT"]}
     if data is not None:

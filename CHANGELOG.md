@@ -6,9 +6,15 @@
 
 - An article on Data collection can be extracted into a MISP event.
 
+### Changed
+
+- Flash intel alerts state their confidence more carefully, and the relevance check no longer matches on a passing mention.
+- Improved relevance check in analyser_relevance.md prompt 
+
 ### Upgrading
 
 - The new prompt `extract_article_event.md` is copied into a Docker installation's `docker/volumes/prompts` when it starts.
+- `flash_intel_generate.md` and `analyser_relevance.md` changed. Copy them into the Docker volumes if you run zsazsa in Docker.
 
 ## 1.0.11
 

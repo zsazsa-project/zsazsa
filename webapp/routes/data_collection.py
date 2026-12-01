@@ -158,7 +158,7 @@ def _build_list_context() -> dict:
     label_map = {s["id"]: s["label"] for s in sources}
     all_source_ids = [s["id"] for s in sources]
 
-    events = collection_cache.get_events(all_source_ids, [], 2000)
+    events = collection_cache.get_events(all_source_ids, [], None)
     kind_map = {s["id"]: s["kind"] for s in sources}
     for ev in events:
         ev["source_label"] = label_map.get(ev["source_id"], ev["source_id"])
@@ -1766,7 +1766,7 @@ def bulk_reject_excluded():
     }
 
     all_source_ids = [s["id"] for s in _sources()]
-    events = collection_cache.get_events(all_source_ids, [], 2000)
+    events = collection_cache.get_events(all_source_ids, [], None)
     if requested_uuids:
         events = [ev for ev in events if (ev.get("uuid") or "") in requested_uuids]
 
