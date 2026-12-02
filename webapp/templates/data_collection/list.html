@@ -325,7 +325,8 @@
     /* More button: active when any event-property filter is set */
     var moreActive = s.flagFilter !== 'any' ||
       s.vulnFilter !== 'any' || s.aiFilter !== 'any' ||
-      s.reportsFilter !== 'any' || s.reqMatchFilter !== 'any';
+      s.reportsFilter !== 'any' || s.reqMatchFilter !== 'any' ||
+      s.attrCountMin !== null || s.reportIocMin !== null;
     var moreBtn = document.getElementById('more-toggle-btn');
     if (moreBtn) moreBtn.classList.toggle('has-filter', moreActive);
 
@@ -1014,7 +1015,14 @@
     ['include', 'exclude', 'activeSources', 'includeOrgs', 'excludeOrgs'].forEach(function(k) {
       out[k] = Array.isArray(out[k]) ? out[k].slice().sort() : [];
     });
-    return out;
+    /* A preset saved before a filter existed lacks its key: it has the filter
+       off, and should not read as modified for it. */
+    var filterOff = {attrCountMin: null, attrCountIdsOnly: false, reportIocMin: null};
+    Object.keys(filterOff).forEach(function(k) { if (out[k] === undefined) out[k] = filterOff[k]; });
+    /* Keys in one order, as the comparison is of their JSON. */
+    var sorted = {};
+    Object.keys(out).sort().forEach(function(k) { sorted[k] = out[k]; });
+    return sorted;
   }
 
   function isSameState(a, b) {
@@ -1034,6 +1042,7 @@
       flagFilter: s.flagFilter, dateFilter: dateFilter,
       aiFilter: s.aiFilter, reportsFilter: s.reportsFilter,
       reqMatchFilter: s.reqMatchFilter, vulnFilter: s.vulnFilter,
+      attrCountMin: s.attrCountMin, attrCountIdsOnly: s.attrCountIdsOnly, reportIocMin: s.reportIocMin,
       anyProductFilter: s.anyProductFilter, ctiPredicate: s.ctiPredicate,
       ctiOperator: s.ctiOperator, ctiValue: s.ctiValue, hideRejected: s.hideRejected,
       dismissedFilter: s.dismissedFilter,

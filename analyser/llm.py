@@ -137,8 +137,14 @@ def feature_model(feature: str) -> str:
     return _provider_and_model(_feature_cfg(feature))[1]
 
 
-def _call(system: str, user: str, max_tokens: int, feature: str = "unknown", cfg: dict = None) -> str:
-    """Run one completion for a feature, using that feature's provider, model and temperature."""
+def _call(system: str, user: str, max_tokens: int, feature: str = "unknown", cfg: dict = None,
+          json_object: bool = False) -> str:
+    """Run one completion for a feature, using that feature's provider, model and temperature.
+
+    ``json_object`` asks OpenAI for its JSON mode, which only answers valid
+    JSON. Not a local server: one that refuses it with anything but a 400
+    naming it would fail every call rather than be asked again without it.
+    """
     cfg = cfg or {}
     effective_provider, effective_model = _provider_and_model(cfg)
     kwargs = {
@@ -158,6 +164,8 @@ def _call(system: str, user: str, max_tokens: int, feature: str = "unknown", cfg
     # it too, and ignores its own 'think' on this endpoint), and older models
     # do not know it. A model that refuses one is asked again without it.
     optional = {"reasoning_effort": "none"}
+    if json_object and effective_provider == "openai":
+        optional["response_format"] = {"type": "json_object"}
     if cfg.get("temperature") is not None:
         optional["temperature"] = cfg["temperature"]
     refused = _refused_parameters.setdefault((effective_provider, effective_model), set())
@@ -228,8 +236,11 @@ def _json_object(text: str, feature: str) -> dict | None:
     """
     try:
         parsed = json.loads(_unfence(text))
-    except json.JSONDecodeError:
-        logger.error("%s returned invalid JSON: %s", feature, text[:200])
+    except json.JSONDecodeError as exc:
+        # Where it broke, which the start of a long answer does not show, on one
+        # line: an answer can quote an article, and an article can steer it.
+        logger.error("%s returned invalid JSON, %s at character %d: %r", feature, exc.msg, exc.pos,
+                     exc.doc[max(0, exc.pos - 100):exc.pos + 100])
         return None
     if not isinstance(parsed, dict):
         logger.error("%s returned %s where a JSON object was asked for", feature, type(parsed).__name__)
@@ -293,13 +304,15 @@ def judge_relevance(system: str, title: str, summary: str, article: str) -> dict
     # the grounds check looks for, not its escaped form.
     material = f"Title: {title}\n\nSummary:\n{summary or '(none)'}\n\nArticle:\n{article}"
     text = _call(system, _untrusted_block(material), 1500, feature="judge_relevance",
-                 cfg=_feature_cfg("judge_relevance"))
+                 cfg=_feature_cfg("judge_relevance"), json_object=True)
     parsed = _json_object(text, "judge_relevance")
     if parsed is None:
         return None
-    if not all(_product_answer(parsed.get(product)) for product in ("alert", "briefing")):
-        logger.error("judge_relevance returned an invalid answer shape")
-        return None
+    for product in ("alert", "briefing"):
+        problem = _product_answer_problem(parsed.get(product))
+        if problem:
+            logger.error("judge_relevance returned an invalid answer shape: its %s %s", product, problem)
+            return None
     scores = parsed.get("scores") if isinstance(parsed.get("scores"), dict) else {}
     published = parsed.get("publication_date")
     return {
@@ -314,14 +327,22 @@ def judge_relevance(system: str, title: str, summary: str, article: str) -> dict
     }
 
 
-def _product_answer(answer) -> bool:
-    """Whether a product's part of the relevance answer has the shape asked for."""
-    return (isinstance(answer, dict)
-            and type(answer.get("relevant")) is bool
-            and isinstance(answer.get("reason"), str)
-            and isinstance(answer.get("grounds"), list)
-            and all(isinstance(g, dict) and isinstance(g.get("name"), str) and isinstance(g.get("quote"), str)
-                    for g in answer["grounds"]))
+def _product_answer_problem(answer) -> str:
+    """What is wrong with the shape of a product's part of the relevance
+    answer, for the log, or "" when it is as asked for. It names the field,
+    never its value, which can be the article's text."""
+    if not isinstance(answer, dict):
+        return "part is missing or not an object"
+    if type(answer.get("relevant")) is not bool:
+        return f'"relevant" is a {type(answer.get("relevant")).__name__}, not true or false'
+    if not isinstance(answer.get("reason"), str):
+        return 'has no "reason"'
+    if not isinstance(answer.get("grounds"), list):
+        return 'has no list of "grounds"'
+    for n, g in enumerate(answer["grounds"], start=1):
+        if not (isinstance(g, dict) and isinstance(g.get("name"), str) and isinstance(g.get("quote"), str)):
+            return f'ground {n} has no "name" or "quote"'
+    return ""
 
 
 def generate_fia_draft(

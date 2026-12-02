@@ -8,7 +8,9 @@ answer cannot be read returns None rather than a verdict: read as "not
 relevant", it rejected events the model had said nothing about. The relevance
 call is told what the organisation follows, whatever prompt it uses, and the
 article goes to it as plain text, so a quote the model copies from it can be
-found in it again. A report summary keeps each
+found in it again. The relevance call asks OpenAI, and only OpenAI, for its
+JSON mode, and an answer that cannot be read is logged on one line with where
+it broke or which field is wrong. A report summary keeps each
 labelled line in a paragraph of its own, which Markdown would otherwise join.
 
     python -m unittest tests.test_llm_parsing
@@ -86,6 +88,35 @@ class JsonAnswers(unittest.TestCase):
                        '{"alert": {"relevant": true, "grounds": [], "reason": "In"}}'):
             with self.subTest(answer=answer), self.assertLogs(llm.logger, "ERROR"):
                 self.assertIsNone(self.judge(answer))
+
+    def test_invalid_json_is_logged_where_it_broke_on_one_line(self):
+        """The demo logged only the opening "{" of an answer it could not read:
+        the first 200 characters ran over several lines and never reached the
+        fault, deep in a quote."""
+        answer = '{\n  "alert": {"relevant": false,\n' + '  "reason": "' + "x" * 400 + '" "unescaped"\n}'
+        with self.assertLogs(llm.logger, "ERROR") as logs:
+            self.assertIsNone(llm._json_object(answer, "judge_relevance"))
+        line = logs.records[0].getMessage()
+        self.assertNotIn("\n", line)
+        self.assertIn("Expecting ',' delimiter", line)
+        self.assertIn('unescaped', line)
+
+    def test_a_wrong_shape_says_which_field(self):
+        cases = {self.ANSWER.replace('"relevant": false', '"relevant": "false"'): '"relevant" is a str',
+                 self.ANSWER.replace('"quote": "a grid operator"', '"quote": null'): 'its briefing ground 1 has no',
+                 '{"alert": {"relevant": true, "grounds": [], "reason": "In"}}': "its briefing part is missing"}
+        for answer, said in cases.items():
+            with self.subTest(said=said), self.assertLogs(llm.logger, "ERROR") as logs:
+                self.assertIsNone(self.judge(answer))
+            message = logs.records[0].getMessage()
+            self.assertIn(said, message)
+            self.assertNotIn("Energy", message, "the log names the field, not what the model wrote in it")
+
+    def test_the_relevance_call_asks_for_json_mode(self):
+        with mock.patch.object(llm, "_call", return_value=self.ANSWER) as call, \
+             mock.patch.object(llm, "_feature_cfg", return_value={}):
+            llm.judge_relevance("sys", "Title", "", "article")
+        self.assertIs(call.call_args.kwargs["json_object"], True)
 
     def test_the_relevance_call_is_told_what_the_organisation_follows(self):
         requirements = [{"id": "PIR-00002", "requirement": "Which actors target Belgian banks?"}]
@@ -227,12 +258,34 @@ class ModelParameters(unittest.TestCase):
         llm._refused_parameters.clear()
         self.addCleanup(llm._refused_parameters.clear)
 
-    def call(self, create, provider="openai", model="gpt-6-luna", temperature=0.2):
+    def call(self, create, provider="openai", model="gpt-6-luna", temperature=0.2, json_object=False):
         client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
         with mock.patch.object(llm, "_get_client", return_value=client), \
              mock.patch.object(llm.config, "LOCAL_LLM_ENABLED", True, create=True):
             return llm._call("system", "user", 1024, feature="summarise_report",
-                             cfg={"provider": provider, "model": model, "temperature": temperature})
+                             cfg={"provider": provider, "model": model, "temperature": temperature},
+                             json_object=json_object)
+
+    def test_json_mode_is_asked_of_openai_only(self):
+        """A local server that refused it other than with a 400 naming it would
+        fail every relevance call."""
+        create = mock.Mock(side_effect=self.answer)
+        self.call(create, json_object=True)
+        self.assertEqual(create.call_args.kwargs["response_format"], {"type": "json_object"})
+        self.call(create, provider="local", model="zsazsa-local", json_object=True)
+        self.assertNotIn("response_format", create.call_args.kwargs)
+        self.call(create)
+        self.assertNotIn("response_format", create.call_args.kwargs)
+
+    def test_json_mode_refused_is_asked_again_without_it(self):
+        """OpenAI refuses it for a prompt without the word JSON, which the
+        Prompts tab can take out."""
+        create = mock.Mock(side_effect=[self.refusal("messages", "'messages' must contain the word 'json' in some form, "
+                                                                 "to use 'response_format' of type 'json_object'."),
+                                        self.answer()])
+        self.assertEqual(self.call(create, json_object=True), "Summary text")
+        self.assertNotIn("response_format", create.call_args.kwargs)
+        self.assertEqual(create.call_args.kwargs["reasoning_effort"], "none")
 
     def answer(self, **kwargs):
         choice = SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content="Summary text"))

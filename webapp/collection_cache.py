@@ -24,6 +24,7 @@ import urllib3
 from pymisp import PyMISP
 
 import config
+from core import indicators
 from core.vuln_lookup import CVE_RE
 from webapp import job_store
 from webapp.utils import scraper_enabled
@@ -111,6 +112,12 @@ def article_report(reports):
         if _text(report) and not is_own_report(report.name) and not report.name.startswith(REJECTION_PREFIX):
             return report
     return None
+
+
+def report_indicator_count(reports) -> int:
+    """How many distinct indicators the article of an event names."""
+    article = article_report(reports)
+    return len(indicators.report_indicators(_text(article))) if article else 0
 
 
 def ai_summary(reports) -> str:
@@ -212,6 +219,10 @@ def init_db():
             "ALTER TABLE source_status ADD COLUMN last_limit_reached INTEGER",
             "ALTER TABLE events ADD COLUMN has_ai_event_summary INTEGER DEFAULT 0",
             "ALTER TABLE events ADD COLUMN source_report_count INTEGER",
+            # NULL for a row cached before the column existed, until the next
+            # refresh of its source replaces it.
+            "ALTER TABLE events ADD COLUMN ids_attribute_count INTEGER",
+            "ALTER TABLE events ADD COLUMN report_indicator_count INTEGER",
         ]:
             try:
                 conn.execute(_col_ddl)
@@ -308,6 +319,8 @@ def get_events(source_ids: list, tag_filters: list, limit: int | None, exclude=(
             "org": r["org"],
             "orgc": r["orgc"],
             "attribute_count": r["attribute_count"],
+            "ids_attribute_count": r["ids_attribute_count"],
+            "report_indicator_count": r["report_indicator_count"],
             "object_count": r["object_count"],
             "galaxy_names": json.loads(r["galaxy_names"] or "[]"),
             "report_count": r["report_count"],
@@ -368,6 +381,21 @@ def event_cves(event) -> list[str]:
     return list(dict.fromkeys(values))
 
 
+def _all_attributes(event) -> list:
+    """The attributes of an event, its objects' included."""
+    attributes = list(getattr(event, "attributes", []) or [])
+    for obj in getattr(event, "objects", []) or []:
+        attributes.extend(getattr(obj, "attributes", []) or [])
+    return attributes
+
+
+def ids_attribute_count(event) -> int:
+    """How many attributes of an event have to_ids set. MISP gives the total as
+    attribute_count, but nothing for to_ids."""
+    return sum(1 for a in _all_attributes(event)
+               if getattr(a, "to_ids", False) and not getattr(a, "deleted", False))
+
+
 def _extract_row(e, source_id: str) -> dict:
     tags = [t.name for t in getattr(e, "tags", []) or []]
     galaxies = []
@@ -397,6 +425,7 @@ def _extract_row(e, source_id: str) -> dict:
         "org": org_name,
         "orgc": orgc_name,
         "attribute_count": int(getattr(e, "attribute_count", 0) or 0),
+        "ids_attribute_count": ids_attribute_count(e),
         "object_count": len(getattr(e, "Object", []) or []),
         "galaxy_names": galaxies,
         "report_count": len(reports),
@@ -404,6 +433,7 @@ def _extract_row(e, source_id: str) -> dict:
         "has_ai_event_summary": any(n.startswith(AI_EVENT_SUMMARY_PREFIX) for n in names),
         # The reports a summary can be made from: the ones zsazsa did not write.
         "source_report_count": sum(not is_own_report(n) for n in names),
+        "report_indicator_count": report_indicator_count(reports),
         "vulnerability_ids": event_cves(e),
         "source_id": source_id,
         "indicators": _extract_indicators(e),
@@ -428,11 +458,8 @@ def indicator_ip(type_: str, value: str) -> str:
 
 def _extract_indicators(e) -> list[dict]:
     """The attributes of an event, its objects' included, that the map shows."""
-    attributes = list(getattr(e, "attributes", []) or [])
-    for obj in getattr(e, "objects", []) or []:
-        attributes.extend(getattr(obj, "attributes", []) or [])
     found, seen = [], set()
-    for a in attributes:
+    for a in _all_attributes(e):
         # The type first: PyMISP reads some values as something other than
         # text, a datetime attribute's as a datetime.
         type_ = getattr(a, "type", "")
@@ -787,16 +814,17 @@ def refresh_source(src: dict) -> dict:
                 conn.executemany(
                     """INSERT OR REPLACE INTO events
                        (source_id, uuid, event_id, info, date, tags, org, orgc,
-                        attribute_count, object_count, galaxy_names, report_count,
-                        has_ai_summary, has_ai_event_summary, source_report_count,
+                        attribute_count, ids_attribute_count, object_count, galaxy_names, report_count,
+                        has_ai_summary, has_ai_event_summary, source_report_count, report_indicator_count,
                         vulnerability_ids, fetched_at)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     [(r["source_id"], r["uuid"], r["event_id"], r["info"], r["date"],
                       json.dumps(r["tags"]), r["org"], r["orgc"],
-                      r["attribute_count"], r["object_count"],
+                      r["attribute_count"], r.get("ids_attribute_count", 0), r["object_count"],
                       json.dumps(r["galaxy_names"]), r["report_count"],
                       1 if r.get("has_ai_summary") else 0,
                       1 if r.get("has_ai_event_summary") else 0, r.get("source_report_count", 0),
+                      r.get("report_indicator_count", 0),
                       json.dumps(r.get("vulnerability_ids") or []), now)
                      for r in rows],
                 )
@@ -1084,21 +1112,23 @@ def insert_event(row: dict) -> None:
         conn.execute(
             """INSERT OR REPLACE INTO events
                (source_id, uuid, event_id, info, date, tags, org, orgc,
-                attribute_count, object_count, galaxy_names, report_count,
-                has_ai_summary, has_ai_event_summary, source_report_count,
+                attribute_count, ids_attribute_count, object_count, galaxy_names, report_count,
+                has_ai_summary, has_ai_event_summary, source_report_count, report_indicator_count,
                 vulnerability_ids, fetched_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 row["source_id"], row["uuid"], row.get("event_id", ""),
                 row.get("info", ""), row.get("date", ""),
                 json.dumps(row.get("tags", [])),
                 row.get("org", ""), row.get("orgc", ""),
-                row.get("attribute_count", 0), row.get("object_count", 0),
+                row.get("attribute_count", 0), row.get("ids_attribute_count", 0),
+                row.get("object_count", 0),
                 json.dumps(row.get("galaxy_names", [])),
                 row.get("report_count", 0),
                 1 if row.get("has_ai_summary") else 0,
                 1 if row.get("has_ai_event_summary") else 0,
                 row.get("source_report_count", 0),
+                row.get("report_indicator_count", 0),
                 json.dumps(row.get("vulnerability_ids") or []),
                 time.time(),
             ),
@@ -1129,6 +1159,8 @@ def get_events_by_uuids(uuids: list) -> list:
                 "org": r["org"],
                 "orgc": r["orgc"],
                 "attribute_count": r["attribute_count"],
+                "ids_attribute_count": r["ids_attribute_count"],
+                "report_indicator_count": r["report_indicator_count"],
                 "object_count": r["object_count"],
                 "galaxy_names": json.loads(r["galaxy_names"] or "[]"),
                 "report_count": r["report_count"],

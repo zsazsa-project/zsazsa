@@ -5,11 +5,13 @@
 ### Added
 
 - An article on Data collection can be extracted into a MISP event.
+- Filter for events or reports with minimal number of attributes/indicators in data collection.
 
 ### Changed
 
 - Flash intel alerts state their confidence more carefully, and the relevance check no longer matches on a passing mention.
 - Improved relevance check in analyser_relevance.md prompt 
+- The relevance check asks OpenAI for valid JSON, so fewer articles are left open because the model's answer could not be read.
 
 ### Upgrading
 
@@ -17,6 +19,7 @@
 - An extracted event has the new `zsazsa-article-extraction` object, and the collection cache has a new table for the extracted articles.
 - "Allow pushing extracted events" is a new setting for each MISP server, off by default.
 - `flash_intel_generate.md` and `analyser_relevance.md` changed. Copy them into the Docker volumes if you run zsazsa in Docker.
+- The collection cache gets two columns on start. Nothing needs doing; the new filters see an event once its source has been refreshed.
 
 ## 1.0.11
 

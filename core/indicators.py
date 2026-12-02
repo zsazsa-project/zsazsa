@@ -17,7 +17,12 @@ import re
 from core.vuln_lookup import CVE_RE
 
 # The ways a report writes a dot so that it is not a link.
-_DOT = r"(?:\.|\[\.\]|\(\.\)|\{\.\}|\[dot\]|\(dot\))"
+_DEFANGED_DOTS = [r"\[\.\]", r"\(\.\)", r"\{\.\}", r"\[dot\]", r"\(dot\)"]
+_DOT = rf"(?:\.|{'|'.join(_DEFANGED_DOTS)})"
+# A domain does not start just after a dot, plain or defanged. Without the
+# defanged ones a run such as a[.]a[.]a[.] is tried from every label and takes
+# minutes. One lookbehind each, as a lookbehind must have a fixed width.
+_NOT_AFTER_DEFANGED_DOT = "".join(f"(?<!{dot})" for dot in _DEFANGED_DOTS)
 _OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
 
 
@@ -35,7 +40,7 @@ PATTERNS = [
     ("sha1", _hex(40)),
     ("md5", _hex(32)),
     ("ip", rf"(?<![\w.]){_OCTET}(?:{_DOT}{_OCTET}){{3}}(?!\w|{_DOT}\d)"),
-    ("domain", rf"(?<![\w@./-])(?:[a-z0-9](?:[a-z0-9-]{{0,61}}[a-z0-9])?{_DOT})+[a-z][a-z0-9-]{{1,23}}(?![\w-]|{_DOT}\w)"),
+    ("domain", rf"(?<![\w@./-]){_NOT_AFTER_DEFANGED_DOT}(?:[a-z0-9](?:[a-z0-9-]{{0,61}}[a-z0-9])?{_DOT})+[a-z][a-z0-9-]{{1,23}}(?![\w-]|{_DOT}\w)"),
 ]
 _COMPILED = [(kind, re.compile(source, re.IGNORECASE | re.ASCII)) for kind, source in PATTERNS]
 _BY_KIND = dict(_COMPILED)
@@ -61,7 +66,7 @@ FILE_EXTENSIONS = ["exe", "dll", "sys", "ps1", "psm1", "bat", "cmd", "vbs", "js"
 MISP_TYPES = {"ip-src": "ip", "ip-dst": "ip", "domain": "domain", "hostname": "domain", "url": "url",
               "md5": "md5", "sha1": "sha1", "sha256": "sha256", "sha512": "sha512", "vulnerability": "cve"}
 
-_DEFANGED_DOT = re.compile(r"\[\.\]|\(\.\)|\{\.\}|\[dot\]|\(dot\)", re.IGNORECASE)
+_DEFANGED_DOT = re.compile("|".join(_DEFANGED_DOTS), re.IGNORECASE)
 # What closes a sentence or a bracket after a URL, rather than belonging to it.
 _URL_TAIL = ".,;:)]"
 
@@ -106,6 +111,19 @@ def find(text: str, plain: bool = False) -> list:
             taken.append((start, end))
             found.append((kind, start, end, value.upper() if kind == "cve" else value))
     return sorted(found, key=lambda f: f[1])
+
+
+def report_indicators(text: str) -> set:
+    """The distinct indicators of an article the collection page counts, as
+    (kind, value): not the CVEs, which "Covers a CVE" filters on, nor an IP
+    address written plainly, in an article mostly a version number such as
+    26.8.3.41. A domain or a hash counts once whatever its case."""
+    found = set()
+    for kind, start, end, value in find(text):
+        if kind == "cve" or (kind == "ip" and value == text[start:end]):
+            continue
+        found.add((kind, value if kind == "url" else value.lower()))
+    return found
 
 
 def parse(kind: str, value) -> str | None:

@@ -161,6 +161,9 @@
               data-orgc="{{ e.orgc or '' }}"
               data-has-ai-summary="{{ 1 if e.has_ai_summary else 0 }}"
               data-report-count="{{ e.report_count }}"
+              data-attribute-count="{{ e.attribute_count or 0 }}"
+              data-ids-attribute-count="{{ e.ids_attribute_count or 0 }}"
+              data-report-indicator-count="{{ e.report_indicator_count or 0 }}"
               data-has-req-match="{{ 1 if e.req_matches else 0 }}"
               data-has-vuln="{{ 1 if e.vulnerability_ids else 0 }}"
               data-flagged="{{ 'true' if e.uuid in flagged_uuids else 'false' }}">
