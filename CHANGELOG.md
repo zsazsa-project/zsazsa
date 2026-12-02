@@ -6,6 +6,7 @@
 
 - Flash intel alerts state their confidence more carefully, and the relevance check no longer matches on a passing mention.
 - Improved relevance check in analyser_relevance.md prompt 
+- The relevance check asks OpenAI for valid JSON, so fewer articles are left open because the model's answer could not be read.
 
 ### Upgrading
 
