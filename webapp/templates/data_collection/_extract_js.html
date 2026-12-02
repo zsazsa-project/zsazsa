@@ -1,7 +1,8 @@
 <script>
-/* Extracting an article into a MISP event: start the job, follow its steps and
-   open the review when it is done. The preview pane on Data collection hands
-   the same button over for each event it shows, so only the last one is followed. */
+/* Extracting an article into a MISP event, or extracting it again from the
+   review: start the job, follow its steps and open the review when it is done.
+   The preview pane on Data collection hands the same button over for each event
+   it shows, so only the last one is followed. */
 window.zsazsaExtraction = (function() {
   var csrf = document.querySelector('meta[name="csrf-token"]').content;
   var jobUrl = {{ url_for('dashboard.pipeline_job_status', job_id='JOB') | tojson }};
@@ -45,6 +46,7 @@ window.zsazsaExtraction = (function() {
       }, 2000);
     }
     button.onclick = function() {
+      if (button.dataset.confirm && !window.confirm(button.dataset.confirm)) return;
       button.disabled = true;
       spin.className = 'fas fa-spinner fa-spin text-muted xr-spin';
       show({message: 'Starting the extraction', steps: []});

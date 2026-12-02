@@ -27,11 +27,7 @@
   </div>
 </section>
 
-{% if running %}
-<div class="alert alert-primary d-flex align-items-center gap-2" role="status">
-  <i class="fas fa-spinner fa-spin"></i><span>The article is being extracted again. Reload the page when it is done.</span>
-</div>
-{% endif %}
+{% include "data_collection/_extract_progress.html" %}
 {% if not source_found %}
 <div class="alert alert-warning" role="status">The source this article came from is no longer configured, so it cannot be extracted again.</div>
 {% endif %}
@@ -99,6 +95,7 @@
   <span class="d-flex gap-2 flex-wrap">
     {% if source_found %}
     <button type="button" class="btn btn-sm btn-outline-secondary" id="xr-again"
+            data-url="{{ url_for('article_events.extract_again', uuid=view.uuid) }}" data-job="{{ running.id if running else '' }}"
             data-confirm="Extract the article again? What the model made and you did not change is replaced; what you changed or added in the event stays."><i class="fas fa-rotate me-1"></i> Extract again</button>
     {% endif %}
     <button type="button" class="btn btn-sm btn-outline-primary" id="xr-save"><i class="fas fa-floppy-disk me-1"></i> Save review</button>
@@ -112,14 +109,13 @@
 {% endblock %}
 
 {% block scripts %}
+{% include "data_collection/_extract_js.html" %}
 <script>
 (function() {
   var view = JSON.parse(document.getElementById('xr-data').textContent);
   var csrf = document.querySelector('meta[name="csrf-token"]').content;
   var saveUrl = {{ url_for('article_events.save_review', uuid=view.uuid) | tojson }};
-  var againUrl = {{ url_for('article_events.extract_again', uuid=view.uuid) | tojson }};
   var editorUrl = {{ url_for('article_events.editor', uuid=view.uuid) | tojson }};
-  var jobUrl = {{ url_for('dashboard.pipeline_job_status', job_id='JOB') | tojson }};
   var VERTICES = ['adversary', 'capability', 'infrastructure', 'victim'];
   var LABELS = {adversary: 'Adversary', capability: 'Capability', infrastructure: 'Infrastructure', victim: 'Victim'};
   var openAct = '', openItem = '', showFurniture = false, dirty = false, hit = 0;
@@ -437,28 +433,11 @@
     save().then(function(ok) { if (ok) window.location = editorUrl; });
   });
   document.addEventListener('zsazsa:before-push', function(e) { if (dirty) e.detail.wait.push(save()); });
+  // Extracting again is followed as the first extraction is, and opens this
+  // review again when it is done; a review not saved by then is lost, and the
+  // browser asks first.
   var again = document.getElementById('xr-again');
-  if (again) again.addEventListener('click', function() {
-    if (!window.confirm(again.dataset.confirm)) return;
-    again.disabled = true;
-    say('Extracting again…');
-    fetch(againUrl, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf}, body: '{}'})
-      .then(zsazsaReadJson)
-      .then(function(reply) {
-        if (!reply.ok) throw new Error(reply.error);
-        var timer = setInterval(function() {
-          fetch(jobUrl.replace('JOB', encodeURIComponent(reply.job_id)), {headers: {'Accept': 'application/json'}})
-            .then(zsazsaReadJson)
-            .then(function(r) {
-              if (!r.ok) { clearInterval(timer); say(r.error, true); again.disabled = false; return; }
-              say(r.job.message || 'Extracting again…');
-              if (r.job.status === 'failed') { clearInterval(timer); say(r.job.error, true); again.disabled = false; }
-              if (r.job.status === 'completed') { clearInterval(timer); dirty = false; window.location.reload(); }
-            }).catch(function() {});
-        }, 2000);
-      })
-      .catch(function(err) { say(err.message, true); again.disabled = false; });
-  });
+  if (again) zsazsaExtraction(again, document.querySelector('.xr-progress'));
   window.addEventListener('beforeunload', function(e) { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
 
   openAct = mainAct();

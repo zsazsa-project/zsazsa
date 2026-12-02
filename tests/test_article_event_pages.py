@@ -1,7 +1,8 @@
 """The pages and routes of an article extracted into a MISP event.
 
 Pins that the article's page on Data collection offers "Extract to MISP event"
-only for an event with an article and links to its draft once there is one;
+only for an event with an article, one zsazsa would read, and links to its
+draft once the collection cache lists one;
 that the review, the editor and every change refuse an id that is not an
 extraction draft; that the push passes on whether the analyst may publish,
 and answers the dialog in JSON when MISP refuses a change;
@@ -9,7 +10,8 @@ that the extraction job is one per article; and that the setting "Allow
 pushing extracted events" is saved with a server.
 
 MISP is an autospec of PyMISP where one is needed; the databases and the log
-are temporary and the jobs stay in memory.
+are temporary, the collection cache lists no extraction unless a test says so,
+and the jobs stay in memory.
 
     python -m unittest tests.test_article_event_pages
 """
@@ -41,6 +43,7 @@ class Pages(unittest.TestCase):
             mock.patch.object(config, "MISP_SESSION_COOKIE_NAME", "MISP-test", create=True),
             mock.patch.object(config, "MISP_SESSION_REDIRECT_TO_LOGIN", False),
             mock.patch.object(collection_cache, "start_worker"),
+            mock.patch.object(collection_cache, "get_extractions", return_value={}),
             mock.patch.object(job_store, "_command", return_value=None),
             mock.patch.object(article_events, "public_targets", return_value=[]),
         ):
@@ -71,21 +74,22 @@ class Pages(unittest.TestCase):
         button = page.find(id="xr-start")
         self.assertEqual((button["data-uuid"], button["data-source"]), (SOURCE, "scraper"))
         page = self.article_page({"job": "", "has_article": True,
-                                  "draft": {"uuid": DRAFT, "state": "review", "title": "t", "pushed_to": "", "pushed_at": ""}})
+                                  "draft": {"uuid": DRAFT, "state": "review", "pushed_to": ""}})
         self.assertIsNone(page.find(id="xr-start"))
         self.assertTrue(page.find("a", href=f"/collection/extract/{DRAFT}"))
         self.assertIsNone(self.article_page({"job": "", "has_article": False}).find(id="xr-start"))
 
-    def preview(self, reports, draft_event=None):
+    def preview(self, reports, listed=None):
         event = MISPEvent()
         event.from_dict(uuid=SOURCE, id="10562", info="ROMULUS ClickFix Attacks", date="2026-11-20")
         with mock.patch.object(data_collection, "_find_source", return_value=SRC), \
              mock.patch.object(data_collection, "_event_with_reports", return_value=(event, reports, None)), \
              mock.patch.object(data_collection, "_lookup_event", return_value=None), \
-             mock.patch.object(article_events, "find_draft", return_value=draft_event), \
-             mock.patch.object(article_events, "load_state", return_value=state()):
+             mock.patch.object(collection_cache, "get_extractions", return_value={SOURCE: listed} if listed else {}), \
+             mock.patch.object(article_events, "find_draft") as find_draft:
             response = self.client.get(f"/collection/{SOURCE}/preview?source=scraper")
         self.assertEqual(response.status_code, 200)
+        find_draft.assert_not_called()
         return response.get_json()["extraction"]
 
     def test_the_preview_on_data_collection_offers_the_extraction(self):
@@ -95,9 +99,20 @@ class Pages(unittest.TestCase):
         summary = {"name": "[AI-Summary] Report from raw HTML", "content": "A summary.", "date": "", "tags": []}
         self.assertEqual(self.preview([article, summary]), {"job": "", "has_article": True})
         self.assertFalse(self.preview([summary])["has_article"], "a summary of zsazsa's own is no article")
-        found = self.preview([article], draft_event=draft())
+        found = self.preview([article], listed={"draft": DRAFT, "pushed_to": "", "pushed_url": ""})
         self.assertEqual(found["review_url"], f"/collection/extract/{DRAFT}")
-        self.assertEqual(found["draft"]["uuid"], DRAFT)
+        self.assertEqual((found["draft"]["uuid"], found["draft"]["state"]), (DRAFT, "review"))
+        found = self.preview([article], listed={"draft": DRAFT, "pushed_to": "MISP-Intern",
+                                                "pushed_url": f"https://intern.example/events/view/{DRAFT}"})
+        self.assertEqual((found["draft"]["state"], found["draft"]["pushed_to"]), ("pushed", "MISP-Intern"))
+
+    def test_a_rejection_note_is_no_article_to_extract(self):
+        """The button was offered for an event whose only report was the
+        analyser's rejection note, and the job then failed: the page has to
+        take the report the extraction reads."""
+        note = {"name": f"{collection_cache.REJECTION_PREFIX} not relevant", "content": "Rejected.", "date": "",
+                "tags": []}
+        self.assertFalse(self.preview([note])["has_article"])
 
     def test_the_manual_entry_page_has_the_button(self):
         entry = {"uuid": SOURCE, "id": "10579", "info": "ARTEX", "date": "2026-11-21", "tags": [], "attributes": [],
@@ -106,8 +121,7 @@ class Pages(unittest.TestCase):
              mock.patch.object(data_collection.collection_cache, "get_events_by_uuids",
                                return_value=[{"uuid": SOURCE, "source_id": "manual-newsletter"}]), \
              mock.patch.object(data_collection, "_find_source", return_value={**SRC, "id": "manual-newsletter", "kind": "manual"}), \
-             mock.patch.object(data_collection, "_lookup_event", return_value=None), \
-             mock.patch.object(article_events, "find_draft", return_value=None):
+             mock.patch.object(data_collection, "_lookup_event", return_value=None):
             response = self.client.get(f"/collection/manual/{SOURCE}", environ_overrides={"SCRIPT_NAME": "/zsazsa"})
         page = BeautifulSoup(response.data, "html.parser")
         button = page.find(id="xr-start")
@@ -151,6 +165,38 @@ class Pages(unittest.TestCase):
             self.assertIsNone(BeautifulSoup(page.data, "html.parser").find("select", id="xr-tlp"),
                               "the event goes out under its own TLP, so the push offers no other")
             self.assertNotIn(b"'switch'", page.data, "a checkbox is a checkbox, as everywhere in zsazsa")
+
+    def review_page(self, **patches):
+        with mock.patch.object(article_events, "get_draft", return_value=draft()), \
+             mock.patch.object(article_events, "load_state", return_value=state()), \
+             mock.patch.object(data_collection, "_find_source", return_value=SRC), \
+             mock.patch.multiple(article_events, **patches):
+            return BeautifulSoup(self.client.get(f"/collection/extract/{DRAFT}").data, "html.parser")
+
+    def test_the_review_says_a_push_was_in_utc(self):
+        """The time of a push is UTC, and the page cut the "UTC" off."""
+        pushes = [{"label": "MISP-Intern", "at": "2026-12-02 10:15 UTC", "by": "a@b", "published": False,
+                   "record": False, "url": ""}]
+        page = self.review_page(push_history=mock.Mock(return_value=pushes))
+        self.assertIn("2026-12-02 10:15 UTC", page.find(id="pushed").get_text())
+
+    def test_extract_again_follows_the_job_that_is_still_going(self):
+        job = job_store.create_job(article_events.JOB_ACTION, label="Extract")
+        job_store.update_job(job["id"], entity=SOURCE)
+        again = self.review_page(push_history=mock.Mock(return_value=[])).find(id="xr-again")
+        self.assertEqual((again["data-job"], again["data-url"]), (job["id"], f"/collection/extract/{DRAFT}/again"))
+        job_store.update_job(job["id"], status="completed")
+        page = self.review_page(push_history=mock.Mock(return_value=[]))
+        self.assertEqual(page.find(id="xr-again")["data-job"], "")
+        self.assertIsNotNone(page.find(class_="xr-progress"), "the steps of an extraction started here are shown")
+
+    def test_a_server_that_does_not_answer_the_push_check_is_a_bad_gateway(self):
+        for error, status in ((article_events.TargetUnreachable("MISP-Intern did not answer."), 502),
+                              (article_events.ExtractionError("zsazsa may not push to that server."), 400)):
+            with mock.patch.object(article_events, "get_draft", return_value=draft()), \
+                 mock.patch.object(article_events, "push_check", side_effect=error):
+                response = self.client.get(f"/collection/extract/{DRAFT}/push/check?target=x")
+            self.assertEqual((response.status_code, response.get_json()["error"]), (status, str(error)))
 
     def test_the_push_says_whether_the_analyst_may_publish(self):
         with mock.patch.object(article_events, "get_draft", return_value=draft()), \

@@ -105,11 +105,16 @@ def _changed_at(report) -> float:
     return stamp.timestamp() if isinstance(stamp, _dt.datetime) else 0
 
 
+def is_article(name: str, content: str) -> bool:
+    """Whether a report has the article: content that zsazsa did not write
+    itself, as it writes an AI summary or a rejection note."""
+    return bool((content or "").strip()) and not is_own_report(name) and not (name or "").startswith(REJECTION_PREFIX)
+
+
 def article_report(reports):
-    """The report with the article: the first with content that zsazsa did
-    not write itself, as it writes an AI summary or a rejection note."""
+    """The report with the article, the first one is_article() takes."""
     for report in _live(reports):
-        if _text(report) and not is_own_report(report.name) and not report.name.startswith(REJECTION_PREFIX):
+        if is_article(report.name, report.content):
             return report
     return None
 

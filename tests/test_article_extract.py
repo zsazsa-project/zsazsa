@@ -2,7 +2,7 @@
 
 Pins how an article is cut into blocks and the page around it marked as
 furniture, which indicators become candidates, and what check() keeps of the
-model's answer: a value needs a block of the article that says it, a name
+model's answer, however it is malformed: a value needs a block of the article that says it, a name
 becomes a galaxy tag only when a galaxy has it, an indicator only when the
 patterns found it in the article, and what is left out says why and can be put
 back. A CVE that is only in the site's "Top Stories" list is never part of
@@ -86,6 +86,14 @@ class Blocks(unittest.TestCase):
         self.assertIn("Found this article interesting? Follow us on Google News.", furniture)
         self.assertTrue(any("MongoDB" in t for t in furniture))
         self.assertFalse(any("ROMULUS" in t for t in furniture))
+
+    def test_a_heading_without_latin_letters_is_not_the_title(self):
+        """Its name compares as an empty string, which every title starts
+        with, so the site's own heading was taken for the article's."""
+        blocks = ax.cut("# Новости\n\nThe site's menu.\n\n# ROMULUS ClickFix Attacks\n\nThe article.\n\n"
+                        "More of it.\n\nAnd more.\n\nThe end.\n")
+        start, _ = ax.mark_furniture(blocks, "ROMULUS ClickFix Attacks")
+        self.assertEqual(blocks[start]["text"], "ROMULUS ClickFix Attacks")
 
     def test_a_page_without_a_title_or_trailer_is_all_article(self):
         blocks = ax.cut("One paragraph.\n\nAnother paragraph.")
@@ -256,6 +264,16 @@ class Check(unittest.TestCase):
         self.assertEqual(tags, ['misp-galaxy:malpedia="Satacom"'])
         self.assertIn("the same in MISP as Legion Loader", self.left(r, "Satacom downloader")["why"])
         self.assertEqual(r["relationships"][0]["target"], self.item(r, "Legion Loader")["id"])
+
+    def test_an_activity_that_is_not_an_id_is_the_main_one(self):
+        """The model answered a list where the activity goes, and the whole
+        extraction stopped on it. An id is read as the activities have it."""
+        r = self.check(capability=[{"value": "CNCMachineRMS", "kind": "malware", "activity": ["a2"],
+                                    "block": self.b("delivery platform")},
+                                   {"value": "Lumma Stealer", "kind": "malware", "activity": "A2",
+                                    "block": self.b("Lumma")}])
+        self.assertEqual([(i["value"], i["activity"]) for i in r["items"]],
+                         [("CNCMachineRMS", "a1"), ("Lumma Stealer", "a2")])
 
     def test_unreadable_activities_fall_back_to_one_main_activity(self):
         r = ax.check({"title": "T", "activities": "none", "capability": [

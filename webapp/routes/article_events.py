@@ -18,7 +18,7 @@ from flask import Blueprint, Response, abort, flash, jsonify, render_template, r
 from core import article_extract
 from core.db import log_pipeline_run_end, log_pipeline_run_start
 from webapp import article_events, audit, job_store, misp_session, misp_store
-from webapp.article_events import ExtractionError
+from webapp.article_events import ExtractionError, TargetUnreachable
 from webapp.rate_limit import rate_limited
 from webapp.routes import data_collection
 from webapp.utils import json_body
@@ -51,13 +51,10 @@ def _state_or_409(event) -> dict:
         abort(409, str(exc))
 
 
-def _error(exc, status=400):
+def _error(exc, status=None):
+    if status is None:
+        status = 502 if isinstance(exc, TargetUnreachable) else 400
     return jsonify({"ok": False, "error": str(exc)}), status
-
-
-def _running(source_uuid: str):
-    job = job_store.in_flight_for(source_uuid, article_events.JOB_ACTION)
-    return job if job and not job_store.stalled(job) else None
 
 
 def _run(job_id: str, src: dict, source_uuid: str, user: str, again: bool) -> None:
@@ -87,7 +84,7 @@ def _run(job_id: str, src: dict, source_uuid: str, user: str, again: bool) -> No
 
 
 def _start(src: dict, source_uuid: str, title: str, again: bool = False):
-    running = _running(source_uuid)
+    running = article_events.running_job(source_uuid)
     if running:
         return jsonify({"ok": True, "job_id": running["id"], "running": True})
     job = job_store.create_job(article_events.JOB_ACTION, label=f"Extract to a MISP event: {title[:80]}",
@@ -121,7 +118,7 @@ def review(uuid):
     return render_template("data_collection/extract_review.html", view=view, source_found=src is not None,
                            article_url=url_for("data_collection.detail", uuid=state["source"]["uuid"],
                                                source=state["source"]["server"]),
-                           running=_running(state["source"]["uuid"]), **_push_context(event, state))
+                           running=article_events.running_job(state["source"]["uuid"]), **_push_context(event, state))
 
 
 def _push_context(event, state) -> dict:
@@ -243,7 +240,7 @@ def push_check(uuid):
     try:
         return jsonify({"ok": True, **article_events.push_check(uuid, request.args.get("target", ""))})
     except ExtractionError as exc:
-        return _error(exc, 502 if "did not answer" in str(exc) else 400)
+        return _error(exc)
 
 
 @bp.route("/<string:uuid>/push", methods=["POST"])

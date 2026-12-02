@@ -32,6 +32,7 @@ extracting again leaves it alone.
 """
 
 import base64
+import contextlib
 import copy
 import datetime
 import hashlib
@@ -106,6 +107,10 @@ class ExtractionError(Exception):
     """What the analyst is told when an extraction, a change or a push cannot be done."""
 
 
+class TargetUnreachable(ExtractionError):
+    """The MISP server the event goes to did not answer."""
+
+
 def get_draft(uuid: str):
     """The draft event ``uuid``, or None when it names any other event."""
     return misp_store._zsazsa_event(uuid, OBJECT, TAG_RECORD)
@@ -128,16 +133,15 @@ def find_draft(source_uuid: str):
     return max(drafts, key=lambda e: int(e.id or 0), default=None)
 
 
+def running_job(source_uuid: str):
+    """The extraction job of an article event that is still going, or None."""
+    job = job_store.in_flight_for(source_uuid, JOB_ACTION)
+    return job if job and not job_store.stalled(job) else None
+
+
 def state_tag(event) -> str:
     names = {t.name for t in getattr(event, "tags", []) or []}
     return "pushed" if TAG_PUSHED in names else "review"
-
-
-def summary(event, state: dict) -> dict:
-    """What the article's page says about its draft."""
-    last = (state.get("pushes") or [None])[-1]
-    return {"uuid": event.uuid, "state": state_tag(event), "title": event.info,
-            "pushed_to": last["label"] if last else "", "pushed_at": last["at"] if last else ""}
 
 
 # ── The galaxies ─────────────────────────────────────────────────────────────
@@ -236,13 +240,15 @@ def attribute_types() -> dict:
             for t in _TYPES["types"]}
 
 
+_TEMPLATES = os.path.join(_PYMISP_DATA, "misp-objects", "objects")
+
+
 def templates() -> list:
     """The object templates PyMISP has, by name, with their description."""
-    root = os.path.join(_PYMISP_DATA, "misp-objects", "objects")
     out = []
-    for name in sorted(os.listdir(root)):
+    for name in sorted(os.listdir(_TEMPLATES)):
         try:
-            with open(os.path.join(root, name, "definition.json")) as fh:
+            with open(os.path.join(_TEMPLATES, name, "definition.json")) as fh:
                 d = json.load(fh)
         except (OSError, ValueError):
             continue
@@ -252,9 +258,10 @@ def templates() -> list:
 
 def template(name: str) -> dict | None:
     """One template's fields: relation, attribute type, whether it may repeat."""
-    if name not in {t["name"] for t in templates()}:
+    # Only a name PyMISP lists, so the name cannot point anywhere else.
+    if name not in os.listdir(_TEMPLATES):
         return None
-    with open(os.path.join(_PYMISP_DATA, "misp-objects", "objects", name, "definition.json")) as fh:
+    with open(os.path.join(_TEMPLATES, name, "definition.json")) as fh:
         d = json.load(fh)
     fields = [{"relation": rel, "type": a["misp-attribute"], "multiple": bool(a.get("multiple")),
                "priority": a.get("ui-priority", 0), "description": a.get("description", "")}
@@ -390,7 +397,8 @@ def _new_object(extraction: dict, item: dict) -> MISPObject:
 
 def _add_element(misp, event, extraction: dict, item: dict) -> dict:
     """Write one ticked item to the draft, and return what it was made into.
-    An attribute the event has already, the analyst's own say, is not added again."""
+    What the event has already, the article's context or the analyst's, is
+    not added again, and is not the model's to remove later (ts -1)."""
     m = item["map"]
     if m["as"] == "galaxy":
         if m["tag"] in _tag_names(event):
@@ -471,8 +479,7 @@ def _sync_references(misp, event, state: dict) -> None:
     the event, once each."""
     made, refs = state["made"], state.setdefault("references", {})
     objects = _objects(event)
-    present = {r.uuid for o in objects.values() for r in getattr(o, "ObjectReference", None) or
-               getattr(o, "references", []) or []}
+    present = {r.uuid for o in objects.values() for r in o.references}
     for key in [k for k, ref in refs.items() if ref not in present]:
         del refs[key]
     for rel in state["extraction"]["relationships"]:
@@ -482,8 +489,7 @@ def _sync_references(misp, event, state: dict) -> None:
             continue
         if target.get("uuid") not in objects and target.get("uuid") not in _attributes(event):
             continue
-        has = next((r for r in _live(getattr(objects[source["uuid"]], "ObjectReference", None) or
-                                     getattr(objects[source["uuid"]], "references", []) or [])
+        has = next((r for r in _live(objects[source["uuid"]].references)
                     if r.referenced_uuid == target["uuid"] and r.relationship_type == rel["type"]), None)
         if has is not None:
             refs[key] = has.uuid
@@ -491,9 +497,7 @@ def _sync_references(misp, event, state: dict) -> None:
         ref = MISPObjectReference()
         ref.object_uuid, ref.referenced_uuid, ref.relationship_type = source["uuid"], target["uuid"], rel["type"]
         ref.comment = f"block {rel['block']}"
-        made_ref = misp_store._check(misp.add_object_reference(ref), f"reference {rel['type']}")
-        refs[key] = made_ref.get("ObjectReference", made_ref).get("uuid") if isinstance(made_ref, dict) else \
-            getattr(made_ref, "uuid", "")
+        refs[key] = misp_store._check(misp.add_object_reference(ref, pythonify=True), f"reference {rel['type']}").uuid
 
 
 def _diamond(misp, event, state: dict) -> None:
@@ -630,15 +634,17 @@ def _warninglist_hits(misp, values) -> dict:
 
 def _leave_out_warninglisted(misp, extraction: dict) -> None:
     """An indicator on a warninglist of zsazsa's MISP goes to the left out ones, with the list."""
-    indicators_ = [i for i in extraction["items"] if i.get("candidate") is not None]
-    hits = _warninglist_hits(misp, [i["value"] for i in indicators_])
-    for item in indicators_:
+    found = [i for i in extraction["items"] if i.get("candidate") is not None]
+    hits = _warninglist_hits(misp, [i["value"] for i in found])
+    for item in found:
         if item["value"] in hits:
             extraction["items"].remove(item)
             entry = {k: v for k, v in item.items() if k not in ("map", "ticked", "to_ids")}
             entry.update(id=f"l{len(extraction['left_out']) + 1}",
                          why="on the warninglist " + ", ".join(f'"{n}"' for n in hits[item["value"]]))
             extraction["left_out"].append(entry)
+            extraction["relationships"] = [r for r in extraction["relationships"]
+                                           if item["id"] not in (r["source"], r["target"])]
 
 
 def extract(src: dict, source_uuid: str, user: str, job_id: str = "") -> str:
@@ -661,10 +667,7 @@ def extract(src: dict, source_uuid: str, user: str, job_id: str = "") -> str:
               "tlp": event_tlp(event), "sha256": hashlib.sha256(article.content.encode("utf-8")).hexdigest()}
     text = article_extract.model_text({"title": source["title"], "source": src["label"], "date": source["date"]},
                                       blocks, cands)
-    if job_id:
-        with job_store.heartbeat(job_id, "The model reads the article"):
-            answer = llm.extract_article_event(text)
-    else:
+    with job_store.heartbeat(job_id, "The model reads the article") if job_id else contextlib.nullcontext():
         answer = llm.extract_article_event(text)
     if not answer:
         raise ExtractionError("The model's answer could not be used. Try again; the log says what it answered.")
@@ -861,14 +864,13 @@ def editor_view(event) -> dict:
     for o in objects.values():
         if o.name == OBJECT:
             continue
-        refs = getattr(o, "ObjectReference", None) or getattr(o, "references", []) or []
         objs.append({"uuid": o.uuid, "name": o.name, "comment": getattr(o, "comment", "") or "",
                      "fields": [{"uuid": a.uuid, "relation": a.object_relation, "type": a.type, "value": a.value,
                                  "to_ids": bool(getattr(a, "to_ids", False))} for a in _live(o.attributes)],
                      "references": [{"uuid": r.uuid, "type": r.relationship_type,
                                      "target": r.referenced_uuid,
                                      "target_label": labels.get(r.referenced_uuid, r.referenced_uuid)}
-                                    for r in _live(refs)]})
+                                    for r in _live(o.references)]})
     reports = [{"uuid": r.uuid, "name": r.name, "content": r.content or "", "original": r.name == ORIGINAL_REPORT}
                for r in _reports(event).values()]
     return {"uuid": event.uuid, "info": event.info, "date": str(event.date or ""),
@@ -957,7 +959,7 @@ def _change_tag(misp, event, state: dict, name: str, remove: bool, local: bool) 
     return f"tag {name} {how}"
 
 
-def _tag_names_of(data: dict, key: str) -> list:
+def _names_from(data: dict, key: str) -> list:
     raw = data.get(key) if isinstance(data.get(key), list) else []
     return [n for n in dict.fromkeys(" ".join(_clean(n, 255).split()) for n in raw[:50]) if n]
 
@@ -967,8 +969,8 @@ def edit_tag(uuid: str, data: dict, user: str) -> dict:
     editor has ticked and unticked at once: "names" to add and "drop" to
     remove. zsazsa's own are not the analyst's to change, and the TLP can be
     raised but not lowered below the article's."""
-    names = _tag_names_of(data, "names") if "names" in data else _tag_names_of({"n": [data.get("name")]}, "n")
-    drop = _tag_names_of(data, "drop")
+    names = _names_from(data, "names") if "names" in data else _names_from({"n": [data.get("name")]}, "n")
+    drop = _names_from(data, "drop")
     remove, local = bool(data.get("remove")), bool(data.get("local"))
     if not names and not drop:
         raise ExtractionError("Give a tag.")
@@ -1106,18 +1108,19 @@ def edit_object(uuid: str, data: dict, user: str) -> dict:
             if old is None or old.name == OBJECT:
                 raise ExtractionError("No such object.")
             fields = _template_fields(old.name, data.get("fields"))
-            kept = {f["uuid"] for f in fields if f["uuid"]}
-            for a in _live(old.attributes):
-                if a.uuid not in kept:
-                    misp_store._delete_attribute(misp, a.uuid, "delete an object field")
             current = {a.uuid: a for a in _live(old.attributes)}
+            kept = {f["uuid"] for f in fields
+                    if f["uuid"] in current and current[f["uuid"]].object_relation == f["relation"]}
+            for gone in current.keys() - kept:
+                misp_store._delete_attribute(misp, gone, "delete an object field")
+            old.attributes = []
             for f in fields:
-                a = current.get(f["uuid"])
-                if a is not None:
+                if f["uuid"] in kept:
+                    a = current[f["uuid"]]
                     a.value, a.to_ids = f["value"], f["to_ids"]
+                    old.attributes.append(a)
                 else:
                     old.add_attribute(f["relation"], value=f["value"], type=f["type"], to_ids=f["to_ids"])
-            old.attributes = [a for a in old.attributes if a.uuid in kept or a.uuid not in current]
             old.comment = _clean(data.get("comment"), 1000)
             misp_store._check(misp.update_object(old), "change an object")
             return
@@ -1143,8 +1146,7 @@ def edit_reference(uuid: str, data: dict, user: str) -> dict:
         if source not in objects or objects[source].name == OBJECT:
             raise ExtractionError("No such object.")
         if data.get("delete"):
-            refs = getattr(objects[source], "ObjectReference", None) or getattr(objects[source], "references", [])
-            if ref_uuid not in {r.uuid for r in refs or []}:
+            if ref_uuid not in {r.uuid for r in objects[source].references}:
                 raise ExtractionError("No such reference.")
             misp_store._check(misp.delete_object_reference(ref_uuid), "delete a reference")
             return
@@ -1249,13 +1251,13 @@ def sync_extraction_index() -> None:
     if not isinstance(found, list):
         logger.warning("article extraction: could not list the drafts: %s", found)
         return
-    known = collection_cache.get_extractions()
+    listed = collection_cache.get_extractions()
     rows = []
     for event in found:
         source = misp_store._obj_attr(misp_store._get_obj(event, OBJECT), "source-uuid")
         if not source:
             continue
-        had = known.get(source)
+        had = listed.get(source)
         if had and had["draft"] == event.uuid:
             rows.append({"source_uuid": source, "draft_uuid": event.uuid, "pushed_to": had["pushed_to"],
                          "pushed_url": had["pushed_url"]})
@@ -1292,7 +1294,7 @@ def _client(target: dict):
         return pymisp.PyMISP(target["url"], target["api_key"], target["verify_tls"], timeout=misp_store.HTTP_TIMEOUT)
     except _UNREACHABLE as exc:
         logger.warning("article extraction: could not connect to %s: %s", target["label"], exc)
-        raise ExtractionError(f"{target['label']} did not answer.") from None
+        raise TargetUnreachable(f"{target['label']} did not answer.") from None
 
 
 _EVENT_KEYS = ("uuid", "info", "date", "threat_level_id", "analysis", "distribution", "extends_uuid")
@@ -1346,7 +1348,6 @@ def portable(event, distribution, tlp, record: bool = False) -> tuple:
     for o in _objects(event).values():
         if o.name == OBJECT and not record:
             continue
-        refs = getattr(o, "ObjectReference", None) or getattr(o, "references", []) or []
         objects.append({"uuid": o.uuid, "name": o.name, "meta-category": getattr(o, "meta_category", None)
                         or getattr(o, "meta-category", None), "template_uuid": getattr(o, "template_uuid", None),
                         "template_version": getattr(o, "template_version", None), "comment": getattr(o, "comment", "") or "",
@@ -1355,7 +1356,7 @@ def portable(event, distribution, tlp, record: bool = False) -> tuple:
                         "Attribute": [_attribute_dict(a) for a in _live(o.attributes)],
                         "ObjectReference": [{"uuid": r.uuid, "referenced_uuid": r.referenced_uuid,
                                              "relationship_type": r.relationship_type, "comment": getattr(r, "comment", "") or ""}
-                                            for r in _live(refs)]})
+                                            for r in _live(o.references)]})
     out["Object"] = objects
     return {"Event": out}, local
 
@@ -1398,7 +1399,7 @@ def push_check(uuid: str, target_id: str) -> dict:
                 unknown.append(name)
     except Exception as exc:
         logger.warning("article extraction: %s did not answer the push check: %s", target["label"], exc)
-        raise ExtractionError(f"{target['label']} did not answer.") from None
+        raise TargetUnreachable(f"{target['label']} did not answer.") from None
     ev = payload["Event"]
     counts = {"attributes": len(ev["Attribute"]), "objects": len(ev["Object"]),
               "galaxies": sum(t["name"].startswith("misp-galaxy:") for t in ev["Tag"]),
@@ -1497,8 +1498,8 @@ def push(uuid: str, data: dict, user: str, may_publish: bool) -> dict:
             raise ExtractionError(f"{target['label']} refused the event. The log says why.") from None
         except _UNREACHABLE as exc:
             logger.warning("article extraction %s: the push to %s failed: %s", uuid, target["label"], exc)
-            raise ExtractionError(f"{target['label']} stopped answering during the push. Push again; "
-                                  f"the event there is updated.") from None
+            raise TargetUnreachable(f"{target['label']} stopped answering during the push. Push again; "
+                                    f"the event there is updated.") from None
         own = misp_store._misp()
         hits = _warninglist_hits(misp, _to_ids_values(payload))
         state.setdefault("pushes", []).append({"target": target["id"], "label": target["label"], "at": _now(),

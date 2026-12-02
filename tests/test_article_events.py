@@ -8,8 +8,10 @@ far it is shared, whatever TLP the push names, that publishing needs MISP's
 publish permission and the push goes on without it, that ticking and to_ids
 write to the draft with to_ids as the analyst set it, and that extracting again
 leaves what the analyst changed without adding a second copy of an object or a
-reference beside it. The editor refuses a change that names nothing, and the
-draft's record names the prompt the AI settings gave the model.
+reference beside it. An indicator on a warninglist is left out with its
+relationships. The editor refuses a change that names nothing and saves a field
+moved to another relation, and the draft's record names the prompt the AI
+settings gave the model.
 
 MISP is an autospec of PyMISP; nothing is written anywhere.
 
@@ -108,7 +110,7 @@ class Guard(unittest.TestCase):
                 found.tags = [t for t in found.tags if not t.local]
             return [found]
         self.misp.search.side_effect = search
-        self.assertEqual(ae.summary(ae.find_draft(SOURCE), state())["state"], "pushed")
+        self.assertEqual(ae.state_tag(ae.find_draft(SOURCE)), "pushed")
         with mock.patch.object(ae.collection_cache, "get_extractions", return_value={}), \
              mock.patch.object(ae.collection_cache, "replace_extractions") as listed, \
              mock.patch.object(ae, "load_state", return_value=state()), \
@@ -512,9 +514,62 @@ class Editor(unittest.TestCase):
         self.assertEqual([(a.value, a.to_ids, a.category) for a in sent],
                          [("evil.example", True, "Network activity"), ("other.example", True, "Network activity")])
 
+    def test_a_field_moved_to_another_relation_is_saved_as_one(self):
+        """The editor lets a field of an object change its relation, and the
+        save kept the old relation without a word."""
+        e = draft()
+        f = next(o for o in e.objects if o.name == "file")
+        field = f.attributes[0]
+        with mock.patch.object(ae, "get_draft", return_value=e):
+            ae.edit_object(DRAFT, {"uuid": f.uuid, "fields": [{"uuid": field.uuid, "relation": "path",
+                                                               "value": "C:\\Temp"}]}, "a@b")
+        self.misp.delete_attribute.assert_called_once_with(field.uuid)
+        sent = self.misp.update_object.call_args.args[0]
+        self.assertEqual([(a.object_relation, a.value) for a in sent.attributes], [("path", "C:\\Temp")])
+
+    def test_a_field_changed_in_place_keeps_its_attribute(self):
+        e = draft()
+        f = next(o for o in e.objects if o.name == "file")
+        field = f.attributes[0]
+        with mock.patch.object(ae, "get_draft", return_value=e):
+            ae.edit_object(DRAFT, {"uuid": f.uuid, "fields": [{"uuid": field.uuid, "relation": "filename",
+                                                               "value": "other.msi", "to_ids": True}]}, "a@b")
+        self.misp.delete_attribute.assert_not_called()
+        sent = self.misp.update_object.call_args.args[0]
+        self.assertEqual([(a.uuid, a.value, a.to_ids) for a in sent.attributes], [(field.uuid, "other.msi", True)])
+
+    def test_any_template_pymisp_has_is_offered_and_nothing_else(self):
+        """Names with capitals, such as ftm-Person, were refused as unknown."""
+        self.assertEqual([ae.template(n)["name"] for n in ("file", "ftm-Person", "ADS")], ["file", "ftm-Person", "ADS"])
+        for name in ("", ".", "..", "../file", "file/../file", "no-such-template"):
+            self.assertIsNone(ae.template(name), name)
+        with mock.patch.object(ae, "get_draft", return_value=draft()), \
+             self.assertRaisesRegex(ae.ExtractionError, "Unknown object template"):
+            ae.edit_object(DRAFT, {"template": "../file", "fields": [{"relation": "filename", "value": "a"}]}, "a@b")
+        self.misp.add_object.assert_not_called()
+
     def test_a_sharing_group_is_not_offered(self):
         with self.assertRaisesRegex(ae.ExtractionError, "Sharing groups"):
             ae.edit_attribute(DRAFT, {"type": "domain", "value": "evil.example", "distribution": 4}, "a@b")
+
+
+class Warninglists(unittest.TestCase):
+    def test_a_relationship_goes_with_the_indicator_the_warninglist_leaves_out(self):
+        """The review showed a relationship with an empty end: its indicator
+        had been moved to Left out by the warninglist check."""
+        misp = mock.create_autospec(PyMISP, instance=True)
+        misp.values_in_warninglist.return_value = {"veriffication-redirect.com": [{"name": "Top 1000 websites"}]}
+        extraction = state()["extraction"]
+        malware = {**extraction["items"][0], "id": "i2", "vertex": "capability", "kind": "malware",
+                   "value": "QuillRAT", "candidate": None, "role": "",
+                   "map": {"as": "object", "template": "malware", "fields": [], "label": "malware object"}}
+        extraction["items"].append(malware)
+        extraction["relationships"] = [{"source": "i2", "type": "communicates-with", "target": "i1", "block": 23,
+                                        "reference": True}]
+        ae._leave_out_warninglisted(misp, extraction)
+        self.assertEqual([i["id"] for i in extraction["items"]], ["i2"])
+        self.assertEqual(extraction["left_out"][0]["why"], 'on the warninglist "Top 1000 websites"')
+        self.assertEqual(extraction["relationships"], [])
 
 
 class Items(unittest.TestCase):

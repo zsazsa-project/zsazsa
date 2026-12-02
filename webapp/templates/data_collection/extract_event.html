@@ -107,7 +107,7 @@
   var COMMON = ['file', 'domain-ip', 'url', 'ip-port', 'malware', 'intrusion-set', 'vulnerability', 'attack-pattern',
                 'email', 'network-connection', 'registry-key', 'x509'];
   var editing = {attr: '', obj: '', report: '', open: {}, addAttr: false, tplPicker: false, showReport: ''};
-  var picked = {}, newObject = null, busy = false;
+  var picked = {}, tplQuery = '', newObject = null, busy = false;
 
   function el(tag, cls, text) {
     var node = document.createElement(tag);
@@ -638,14 +638,14 @@
   }
   function templatePicker() {
     var picker = el('div', 'ed-tplpick');
-    var search = input(picked.tpl || '');
+    var search = input(tplQuery);
     search.placeholder = 'Find a template, such as file, domain-ip or malware';
     search.setAttribute('aria-label', 'Find an object template');
     var grid = el('div', 'tpl mt-2');
     function fill() {
       grid.replaceChildren();
       var q = search.value.trim().toLowerCase();
-      picked.tpl = search.value;
+      tplQuery = search.value;
       var list = q ? data.templates.filter(function(t) { return t.name.indexOf(q) !== -1 || (t.description || '').toLowerCase().indexOf(q) !== -1; })
                    : COMMON.map(function(n) { return data.templates.filter(function(t) { return t.name === n; })[0]; }).filter(Boolean);
       list.slice(0, 40).forEach(function(t) {

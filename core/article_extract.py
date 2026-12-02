@@ -143,8 +143,8 @@ def mark_furniture(blocks: list, title: str = "") -> tuple:
     start, end = 0, len(blocks)
     half = blocks[:max(1, len(blocks) // 2)]
     want = _key(title)
-    titled = [i for i, b in enumerate(half) if b["kind"] == "h" and want
-              and (_key(b["text"]) == want or _key(b["text"]).startswith(want) or want.startswith(_key(b["text"])))]
+    titled = [i for i, b in enumerate(half) if b["kind"] == "h" and want and _key(b["text"])
+              and (_key(b["text"]).startswith(want) or want.startswith(_key(b["text"])))]
     top = [i for i, b in enumerate(half) if b["kind"] == "h" and b["level"] == 1]
     if titled or top:
         start = (titled or top)[0]
@@ -275,10 +275,11 @@ def _proposal(vertex: str, raw, cands: dict, acts: dict, main: str) -> dict | No
     kind = cand["kind"] if cand else _text(raw.get("kind"), 20).lower()
     role = _text(raw.get("role"), 20).lower()
     assertion = _text(raw.get("assertion"), 20).lower()
+    activity = _text(raw.get("activity"), 8).lower()
     aliases = raw.get("aliases") if isinstance(raw.get("aliases"), list) else []
     return {"vertex": vertex, "kind": kind, "value": value, "candidate": cand["n"] if cand else None,
             "role": role if role in ROLES else "", "assertion": assertion if assertion in ASSERTIONS else "reported",
-            "activity": raw.get("activity") if raw.get("activity") in acts else main,
+            "activity": activity if activity in acts else main,
             "block": _int(raw.get("block")),
             "aliases": [a for a in (_text(x, 120) for x in aliases[:8]) if a]}
 
@@ -287,8 +288,8 @@ def _written_in(value: str, text: str) -> bool:
     return bool(_key(value)) and _key(value) in _key(text)
 
 
-def _quote(text: str) -> str:
-    return text if len(text) <= 160 else text[:157] + "..."
+def _shorten(text: str, limit: int = 160) -> str:
+    return text if len(text) <= limit else text[:limit - 3] + "..."
 
 
 def _failure(p: dict, blocks: dict, cands: dict) -> str:
@@ -307,7 +308,7 @@ def _failure(p: dict, blocks: dict, cands: dict) -> str:
     if cand is not None:
         if cand["furniture"]:
             first = blocks[cand["blocks"][0]]
-            return f"only in the page furniture, block {first['id']}: \"{_quote(first['text'])}\""
+            return f"only in the page furniture, block {first['id']}: \"{_shorten(first['text'])}\""
         own = [n for n in cand["blocks"] if not blocks[n]["furniture"]]
         if p["block"] not in own:
             p["block"] = own[0]
@@ -511,7 +512,7 @@ def check(answer: dict, blocks: list, cands: list, known: dict) -> dict:
         own = [n for n in c["blocks"] if not by_id[n]["furniture"]]
         if c["furniture"]:
             first = by_id[c["blocks"][0]]
-            why = f"only in the page furniture, block {first['id']}: \"{_quote(first['text'])}\""
+            why = f"only in the page furniture, block {first['id']}: \"{_shorten(first['text'])}\""
         else:
             why = verdicts.get(c["n"]) or "the model did not place it in an activity"
         left_out.append({"id": f"l{len(left_out) + 1}", "vertex": "capability" if c["kind"] == "cve" else
@@ -551,11 +552,6 @@ def put_back(extraction: dict, left_id: str, known: dict) -> dict | None:
 
 # ── The Diamond Model report ─────────────────────────────────────────────────
 
-def _quoted(block: dict) -> str:
-    text = block["text"]
-    return text if len(text) <= _QUOTE_CHARS else text[:_QUOTE_CHARS - 3] + "..."
-
-
 def _md(text: str) -> str:
     """Text from the article or the model, so that it reads as text in Markdown."""
     return re.sub(r"([\\`*_{}\[\]<>#|])", r"\\\1", text)
@@ -587,7 +583,7 @@ def diamond_markdown(extraction: dict, blocks: list, source: dict) -> str:
                 what = f"{i['kind']}, {i['assertion']}" + (f", {i['role']}" if i.get("role") else "")
                 lines.append(f"- **{_md(i['value'])}** ({_md(what)})" + (f", block {i['block']}" if block else ""))
                 if block:
-                    lines.append(f"  > {_md(_quoted(block))}")
+                    lines.append(f"  > {_md(_shorten(block['text'], _QUOTE_CHARS))}")
     rels = [r for r in extraction["relationships"]
             if by_item.get(r["source"], {}).get("ticked") and by_item.get(r["target"], {}).get("ticked")]
     if rels:

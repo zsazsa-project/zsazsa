@@ -503,19 +503,18 @@ def detail(uuid):
 
 def _extraction(uuid: str, reports) -> dict:
     """What the page says about extracting the event into a MISP event: its
-    draft, the job reading it, or whether there is an article to read."""
+    draft, the job reading it, or whether there is an article to read. The
+    draft comes from the collection cache, which the sweep keeps in line with
+    zsazsa's MISP, so a page does not search MISP for it."""
     from webapp import article_events
 
-    job = job_store.in_flight_for(uuid, article_events.JOB_ACTION)
-    draft = article_events.find_draft(uuid)
-    found = {"job": job["id"] if job and not job_store.stalled(job) else "",
-             "has_article": any(r["content"].strip() and not collection_cache.is_own_report(r["name"])
-                                for r in reports)}
-    if draft is not None:
-        try:
-            found["draft"] = article_events.summary(draft, article_events.load_state(draft))
-        except Exception as exc:
-            logger.warning("Could not read the extraction of %s: %s", uuid, exc)
+    job = article_events.running_job(uuid)
+    found = {"job": job["id"] if job else "",
+             "has_article": any(collection_cache.is_article(r["name"], r["content"]) for r in reports)}
+    listed = collection_cache.get_extractions().get(uuid)
+    if listed:
+        found["draft"] = {"uuid": listed["draft"], "state": "pushed" if listed["pushed_to"] else "review",
+                          "pushed_to": listed["pushed_to"]}
     return found
 
 
