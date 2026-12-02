@@ -398,6 +398,7 @@ def pull():
 
     row = collection_cache._extract_row(event, source_id)
     row["report_count"] = len(reports)
+    row["report_indicator_count"] = collection_cache.report_indicator_count(reports)
     collection_cache.insert_event(row)
 
     audit.record(

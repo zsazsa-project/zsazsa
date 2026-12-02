@@ -14,8 +14,11 @@ without cutting off its menus, that a filter button stays white and readable
 while its panel is open or a filter is set and shows a green check for the
 latter, and that a finished summary reloads the table keeping what the
 analyst had, and that Threat report has an arrow with a menu to all imported
-threat reports, also when no manual source allows a new one. What the page's script does with a click is checked in a
-browser, not here.
+threat reports, also when no manual source allows a new one, and that Event
+properties can limit the list to events with more than a number of attributes,
+optionally those with to_ids only, or more than a number of indicators in
+its article, with the counts on every row for the script to compare. What the
+page's script does with a click is checked in a browser, not here.
 
     python -m unittest tests.test_collection_toolbar
 """
@@ -46,7 +49,8 @@ class TheToolbar(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         rows = [{"uuid": "a" * 36, "source_id": "scraper", "info": "Collected event", "tags": ["tlp:amber+strict"],
-                 "orgc": "CIRCL", "date": "2026-10-01"},
+                 "orgc": "CIRCL", "date": "2026-10-01", "attribute_count": 12, "ids_attribute_count": 5,
+                 "report_indicator_count": 3},
                 {"uuid": "b" * 36, "source_id": "scraper", "info": "Event without an org", "tags": [],
                  "orgc": "", "date": "2026-10-02"}]
         for patcher in (
@@ -126,6 +130,32 @@ class TheToolbar(unittest.TestCase):
         actions = self.page.select("thead th")[-1]
         self.assertIsNone(actions.select_one(".fa-gear"))
         self.assertIn("width:12rem", actions["style"])
+
+    def test_event_properties_filter_on_the_number_of_attributes(self):
+        panel = self.page.select_one("#alt4-more-panel")
+        self.assertEqual(panel.select_one("input#attr-count-min")["inputmode"], "numeric")
+        self.assertEqual(panel.select_one("#attr-count-min").parent.get_text(" ", strip=True),
+                         "Events with more than attributes. Only to_ids")
+        self.assertEqual(panel.select_one("label[for=attr-count-min]").get_text(strip=True), "Events with more than")
+        self.assertEqual(panel.select_one("input#attr-count-ids-only")["type"], "checkbox")
+        self.assertEqual(panel.select_one("label[for=attr-count-ids-only]").get_text(" ", strip=True), "Only to_ids")
+
+    def test_event_properties_filter_on_the_indicators_in_the_report(self):
+        panel = self.page.select_one("#alt4-more-panel")
+        self.assertEqual(panel.select_one("input#report-ioc-min")["inputmode"], "numeric")
+        self.assertEqual(panel.select_one("#report-ioc-min").parent.get_text(" ", strip=True),
+                         "Must have more than indicators in the report")
+        self.assertEqual(panel.select_one("label[for=report-ioc-min]").get_text(strip=True), "Must have more than")
+
+    def test_every_row_has_its_counts(self):
+        """A row cached before the counts existed has none, which reads as 0."""
+        rows = {row["data-uuid"]: row for row in self.page.select("tr.event-row")}
+        self.assertEqual((rows["a" * 36]["data-attribute-count"], rows["a" * 36]["data-ids-attribute-count"]),
+                         ("12", "5"))
+        self.assertEqual((rows["b" * 36]["data-attribute-count"], rows["b" * 36]["data-ids-attribute-count"]),
+                         ("0", "0"))
+        self.assertEqual((rows["a" * 36]["data-report-indicator-count"], rows["b" * 36]["data-report-indicator-count"]),
+                         ("3", "0"))
 
     def test_an_events_organisation_filters_on_it(self):
         rows = {row["data-uuid"]: row for row in self.page.select("tr.event-row")}

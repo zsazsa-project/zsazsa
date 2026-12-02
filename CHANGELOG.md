@@ -2,6 +2,10 @@
 
 ## 1.0.12 - development
 
+### Added
+
+- Filter for events or reports with minimal number of attributes/indicators in data collection.
+
 ### Changed
 
 - Flash intel alerts state their confidence more carefully, and the relevance check no longer matches on a passing mention.
@@ -11,6 +15,7 @@
 ### Upgrading
 
 - `flash_intel_generate.md` and `analyser_relevance.md` changed. Copy them into the Docker volumes if you run zsazsa in Docker.
+- The collection cache gets two columns on start. Nothing needs doing; the new filters see an event once its source has been refreshed.
 
 ## 1.0.11
 

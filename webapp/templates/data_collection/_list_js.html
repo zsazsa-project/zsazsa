@@ -87,6 +87,10 @@
     reportsFilter: 'any',
     reqMatchFilter: 'any',
     vulnFilter: 'any',
+    /* More than this many attributes, or indicators in the article; null is off */
+    attrCountMin: null,
+    attrCountIdsOnly: false,
+    reportIocMin: null,
     anyProductFilter: false,
     ctiPredicate: '',
     ctiOperator: 'gte',
@@ -486,6 +490,9 @@
         reportsFilter: state.reportsFilter,
         reqMatchFilter: state.reqMatchFilter,
         vulnFilter: state.vulnFilter,
+        attrCountMin: state.attrCountMin,
+        attrCountIdsOnly: state.attrCountIdsOnly,
+        reportIocMin: state.reportIocMin,
         flagFilter: state.flagFilter,
         anyProductFilter: state.anyProductFilter,
         hideRejected: state.hideRejected,
@@ -628,6 +635,13 @@
         if (state.vulnFilter === 'with' && !hasVuln) ok = false;
         if (state.vulnFilter === 'without' && hasVuln) ok = false;
       }
+      if (ok && state.attrCountMin !== null) {
+        var attrCount = state.attrCountIdsOnly ? row.dataset.idsAttributeCount : row.dataset.attributeCount;
+        if (parseInt(attrCount || '0', 10) <= state.attrCountMin) ok = false;
+      }
+      if (ok && state.reportIocMin !== null) {
+        if (parseInt(row.dataset.reportIndicatorCount || '0', 10) <= state.reportIocMin) ok = false;
+      }
       if (ok && state.anyProductFilter) {
         var hasProduct = tags.some(function(t) { return t.startsWith('zsazsa:product='); });
         if (!hasProduct) ok = false;
@@ -727,6 +741,7 @@
       state.flagFilter !== 'any' || !!state.pendingRejectUuids ||
       state.dateFilter !== 'none' || state.aiFilter !== 'any' || state.reportsFilter !== 'any' ||
       state.reqMatchFilter !== 'any' || state.vulnFilter !== 'any' ||
+      state.attrCountMin !== null || state.reportIocMin !== null ||
       state.anyProductFilter || !!state.ctiPredicate;
     var clearBtn = document.getElementById('clear-filters-btn');
     if (clearBtn) clearBtn.style.display = hasFilter ? '' : 'none';
@@ -925,6 +940,8 @@
     state.flagFilter = 'any'; state.pendingRejectUuids = null; state.dateFilter = 'none';
     state.aiFilter = 'any'; state.reportsFilter = 'any';
     state.reqMatchFilter = 'any'; state.vulnFilter = 'any';
+    state.attrCountMin = null; state.attrCountIdsOnly = false; state.reportIocMin = null;
+    syncCountFilterUi();
     state.anyProductFilter = false;
     state.ctiPredicate = ''; state.ctiOperator = 'gte'; state.ctiValue = 'moderate';
     state.displayLimit = 100;
@@ -1133,6 +1150,36 @@
       applyAll();
     });
   });
+
+  /* ── Attribute and indicator count filters ── */
+  var attrCountInput = document.getElementById('attr-count-min');
+  var attrCountIdsCb = document.getElementById('attr-count-ids-only');
+  var reportIocInput = document.getElementById('report-ioc-min');
+
+  function syncCountFilterUi() {
+    if (attrCountInput) attrCountInput.value = state.attrCountMin === null ? '' : state.attrCountMin;
+    if (attrCountIdsCb) attrCountIdsCb.checked = state.attrCountIdsOnly;
+    if (reportIocInput) reportIocInput.value = state.reportIocMin === null ? '' : state.reportIocMin;
+  }
+
+  /* Digits only, so a pasted "1e3" becomes 13. Empty switches the filter off. */
+  function bindMinimumInput(input, key) {
+    if (!input) return;
+    input.addEventListener('input', function() {
+      var digits = input.value.replace(/[^0-9]/g, '');
+      if (digits !== input.value) input.value = digits;
+      state[key] = digits === '' ? null : parseInt(digits, 10);
+      applyAll();
+    });
+  }
+  bindMinimumInput(attrCountInput, 'attrCountMin');
+  bindMinimumInput(reportIocInput, 'reportIocMin');
+  if (attrCountIdsCb) {
+    attrCountIdsCb.addEventListener('change', function() {
+      state.attrCountIdsOnly = attrCountIdsCb.checked;
+      applyAll();
+    });
+  }
 
   /* ── Load more ── */
   var loadMoreBtn = document.getElementById('load-more-btn');
@@ -2029,6 +2076,9 @@
     if (saved.reportsFilter) state.reportsFilter = saved.reportsFilter;
     if (saved.reqMatchFilter) state.reqMatchFilter = saved.reqMatchFilter;
     if (saved.vulnFilter) state.vulnFilter = saved.vulnFilter;
+    if (Number.isInteger(saved.attrCountMin)) state.attrCountMin = saved.attrCountMin;
+    if (saved.attrCountIdsOnly !== undefined) state.attrCountIdsOnly = !!saved.attrCountIdsOnly;
+    if (Number.isInteger(saved.reportIocMin)) state.reportIocMin = saved.reportIocMin;
     if (saved.flagFilter) state.flagFilter = saved.flagFilter;
     if (saved.anyProductFilter !== undefined) state.anyProductFilter = !!saved.anyProductFilter;
     if (saved.hideRejected !== undefined) state.hideRejected = !!saved.hideRejected;
@@ -2095,6 +2145,7 @@
       b.classList.toggle('btn-outline-secondary', state[key] !== val);
     });
     syncFilterToggleBtns();
+    syncCountFilterUi();
 
     /* Sync CTI dropdowns */
     var ctiPredEl = document.getElementById('cti-predicate-filter');

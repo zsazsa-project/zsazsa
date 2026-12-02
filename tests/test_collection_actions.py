@@ -271,6 +271,23 @@ class Pull(unittest.TestCase):
         self.assertEqual(reply.status_code, 404)
         insert.assert_not_called()
 
+    def test_the_indicators_of_the_article_fetched_with_it_are_counted(self):
+        """The pull reads the reports apart from the event, as it does to count them."""
+        app = Flask(__name__)
+        app.register_blueprint(data_collection.bp)
+        scraper = {"id": "scraper", "kind": "scraper"}
+        article = SimpleNamespace(name="Article", content="Beacons to 185.99.255[.]28.", deleted=False)
+        event = _event()
+        event.date = "2026-12-01"
+        with mock.patch.object(data_collection, "_resolve_pull_source", return_value=scraper), \
+             mock.patch.object(misp_store, "_scraper_misp"), \
+             mock.patch.object(data_collection, "_fetch_event_timed", return_value=(event, [article])), \
+             mock.patch.object(data_collection.collection_cache, "insert_event") as insert, \
+             mock.patch.object(data_collection.audit, "record"):
+            reply = app.test_client().post("/collection/pull", json={"uuid": UUID, "source_id": "scraper"})
+        self.assertEqual(reply.status_code, 200)
+        self.assertEqual(insert.call_args.args[0]["report_indicator_count"], 1)
+
 
 class PartnerConnection(unittest.TestCase):
     def test_it_has_a_timeout(self):

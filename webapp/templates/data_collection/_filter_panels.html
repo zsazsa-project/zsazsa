@@ -149,6 +149,30 @@
         <button type="button" class="btn btn-xs btn-outline-secondary tristate-filter-btn" data-filter-key="reqMatchFilter" data-filter-value="with">With</button>
         <button type="button" class="btn btn-xs btn-outline-secondary tristate-filter-btn" data-filter-key="reqMatchFilter" data-filter-value="without">Without</button>
       </div>
+      <div class="vr mx-1" style="height:1.4rem;"></div>
+      <div class="d-flex align-items-center gap-1"
+           title="Tick Only to_ids to count just the attributes with to_ids set. Leave the number empty to switch this filter off.">
+        <label class="text-muted small mb-0" for="attr-count-min" style="white-space:nowrap;">
+          <i class="fas fa-list-ul fa-xs me-1"></i>Events with more than
+        </label>
+        <input type="text" id="attr-count-min" class="form-control form-control-sm"
+               inputmode="numeric" maxlength="6" style="width:4.5rem;">
+        <span class="text-muted small" style="white-space:nowrap;">attributes.</span>
+        <div class="form-check mb-0 ms-1">
+          <input class="form-check-input" type="checkbox" id="attr-count-ids-only">
+          <label class="form-check-label small text-muted" for="attr-count-ids-only" style="white-space:nowrap;">Only <span class="font-monospace">to_ids</span></label>
+        </div>
+      </div>
+      <div class="vr mx-1" style="height:1.4rem;"></div>
+      <div class="d-flex align-items-center gap-1"
+           title="Distinct indicators in the article of the event: hashes, defanged domains, URLs and IP addresses. CVEs and IP addresses written plainly are not counted. Leave the number empty to switch this filter off.">
+        <label class="text-muted small mb-0" for="report-ioc-min" style="white-space:nowrap;">
+          <i class="fas fa-fingerprint fa-xs me-1"></i>Must have more than
+        </label>
+        <input type="text" id="report-ioc-min" class="form-control form-control-sm"
+               inputmode="numeric" maxlength="6" style="width:4.5rem;">
+        <span class="text-muted small" style="white-space:nowrap;">indicators in the report</span>
+      </div>
     </div>
   </div>
 </div>
