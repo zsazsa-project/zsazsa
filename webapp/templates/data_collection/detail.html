@@ -72,6 +72,15 @@
     </li>
   </ul>
       </div>
+      {% if extraction.draft %}
+      <a href="{{ url_for('article_events.review', uuid=extraction.draft.uuid) }}" class="btn btn-sm btn-hero"><i class="fas fa-diagram-project me-1"></i>
+        {{ 'Pushed to ' ~ extraction.draft.pushed_to if extraction.draft.state == 'pushed' else 'Extracted, in review' }}</a>
+      {% elif extraction.has_article %}
+      <button type="button" class="btn btn-sm btn-hero" id="xr-start" data-url="{{ url_for('article_events.start') }}"
+              data-uuid="{{ event.uuid }}" data-source="{{ source_id }}" data-title="{{ event.info }}"
+              data-job="{{ extraction.job }}"{{ ' disabled' if extraction.job }}>
+        <i class="fas fa-diagram-project me-1"></i> Extract to MISP event</button>
+      {% endif %}
       <a href="{{ misp_url }}" target="_blank" rel="noopener" class="btn btn-sm btn-hero-ghost"><i class="fas fa-arrow-up-right-from-square me-1"></i> Open in MISP</a>
       {% if article_url %}
       <a href="{{ article_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-hero-ghost"><i class="fas fa-link me-1"></i> Original article</a>
@@ -104,8 +113,11 @@
     <div class="leg"><i></i>Product queue<small>none</small></div>
     {% endfor %}
     <div class="leg{{ ' done' if standing.reliability }}"><i></i>Source reliability<small>{{ standing.reliability ~ ' (Admiralty)' if standing.reliability else '-' }}</small></div>
+    <div class="leg{{ ' done' if extraction.draft }}"><i></i>MISP event<small>{% if extraction.draft %}{{ 'pushed to ' ~ extraction.draft.pushed_to if extraction.draft.state == 'pushed' else 'in review' }}{% else %}not extracted{% endif %}</small></div>
   </div>
 </section>
+
+{% include "data_collection/_extract_progress.html" %}
 
 <div class="row g-4">
 
@@ -363,6 +375,7 @@
 {% block scripts %}
 {% include "_markdown_js.html" %}
 {% include "_indicator_lookup.html" %}
+{% include "data_collection/_extract_js.html" %}
 <style>
 .report-md-body { font-size: .92rem; line-height: 1.6; color: var(--text-primary); }
 .report-md-body h1, .report-md-body h2, .report-md-body h3,
@@ -425,6 +438,10 @@
     el.addEventListener('zsazsa:unclamped', function() { more.remove(); });
     el.after(more);
   });
+})();
+(function() {
+  var button = document.getElementById('xr-start');
+  if (button) zsazsaExtraction(button, document.querySelector('.xr-progress'));
 })();
 (function() {
   var select = document.getElementById('add-to-existing-briefing-select');

@@ -306,6 +306,16 @@ class ConfigSave(unittest.TestCase):
                 self.assertTrue(self.client.post("/config/sources/save-server", json=body).get_json()["ok"])
                 self.assertIs(self.saved()["MISP_SERVERS"][-1]["allow_reports"], stored)
 
+    def test_a_server_may_allow_pushing_extracted_events(self):
+        """Off unless switched on, also for a server saved before the setting."""
+        for sent, stored in ((True, True), (False, False), (None, False)):
+            with self.subTest(sent=sent):
+                body = {"label": "Partner", "url": "https://misp.partner.example"}
+                if sent is not None:
+                    body["allow_push"] = sent
+                self.assertTrue(self.client.post("/config/sources/save-server", json=body).get_json()["ok"])
+                self.assertIs(self.saved()["MISP_SERVERS"][-1]["allow_push"], stored)
+
     def test_a_server_s_events_are_analysed_only_when_switched_on(self):
         for sent, stored in ((False, False), (True, True), (None, False)):
             with self.subTest(sent=sent):

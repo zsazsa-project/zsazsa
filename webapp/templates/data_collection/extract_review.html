@@ -1,0 +1,449 @@
+{% extends "base.html" %}
+
+{% block title %}Review: {{ view.title }} | zsazsa CTI{% endblock %}
+{% block page_title %}Review the extraction{% endblock %}
+
+{% block topbar_actions %}
+<a href="{{ article_url }}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-arrow-left me-1"></i> Back to the article</a>
+{% endblock %}
+
+{% block content %}
+{% include "data_collection/_extract_pushed.html" %}
+<section class="record-hero record-hero-compact rise mb-3">
+  <span class="hero-icon" aria-hidden="true"><i class="fas fa-diagram-project"></i></span>
+  <div class="hero-main">
+    <div>
+      <div class="eyebrow">Draft MISP event · extends {{ view.source.label }} event {{ view.source.uuid[:8] }} ·
+        {{ view.meta.model or 'model' }} · {{ view.meta.at }}{% if view.state == 'pushed' %} · pushed{% endif %}</div>
+      <h1 id="xr-title-show">{{ view.title }}
+        <button class="btn btn-sm btn-link p-0 ms-1" type="button" id="xr-title-btn" aria-label="Edit the title" style="color:inherit;opacity:.8;"><i class="fas fa-pen fa-xs"></i></button></h1>
+      <div class="xr-title-edit" id="xr-title-edit" hidden>
+        <input class="form-control" id="xr-title" maxlength="200" value="{{ view.title }}" aria-label="Title of the MISP event">
+      </div>
+    </div>
+    <p class="lead-text">Each item points at the block of the article it was read from. Tick what goes into the MISP event,
+      switch on to_ids where an indicator should be used for detection, and put back what was left out by mistake.
+      Nothing leaves zsazsa's own MISP until you push.</p>
+  </div>
+</section>
+
+{% include "data_collection/_extract_progress.html" %}
+{% if not source_found %}
+<div class="alert alert-warning" role="status">The source this article came from is no longer configured, so it cannot be extracted again.</div>
+{% endif %}
+
+<div class="xr-acts rise rise-1" role="group" aria-label="Activities in the article" id="xr-acts"></div>
+
+<div class="xr-grid">
+  <div class="card content-card xr-doc rise rise-1">
+    <div class="card-header d-flex justify-content-between align-items-center gap-2 flex-wrap">
+      <span><i class="fas fa-book-open me-2"></i>{{ view.source.label }} · {{ view.source.date }}</span>
+      <span class="text-muted small" id="xr-doc-count"></span>
+    </div>
+    <div class="split-doc-body" id="xr-blocks"></div>
+  </div>
+
+  <div class="xr-side">
+    <div class="card content-card rise rise-2">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <span><i class="fas fa-gem me-2"></i>Diamond Model · <span id="xr-dia-act"></span></span>
+        <span class="text-muted small" id="xr-dia-count"></span>
+      </div>
+      <div class="card-body" id="xr-diamond"></div>
+    </div>
+    <div class="card content-card rise rise-2">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <span><i class="fas fa-list-check me-2"></i>Items · <span id="xr-items-act"></span></span>
+        <span class="text-muted small" id="xr-items-count"></span>
+      </div>
+      <div id="xr-items"></div>
+    </div>
+    <div class="card content-card rise rise-3">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <span><i class="fas fa-network-wired me-2"></i>Indicators · every activity</span>
+        <span class="text-muted small" id="xr-iocs-count"></span>
+      </div>
+      <div id="xr-iocs"></div>
+      <p class="ctx-help px-3 pb-3 mb-0 pt-2">Every indicator starts with to_ids off. Those on a warninglist of zsazsa's MISP
+        are under "Left out"; the push checks the warninglists of the server you push to again.</p>
+    </div>
+    <div class="card content-card rise rise-3">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <span><i class="fas fa-share-nodes me-2"></i>Relationships</span>
+        <span class="text-muted small" id="xr-rels-count"></span>
+      </div>
+      <div id="xr-rels"></div>
+      <p class="ctx-help px-3 pb-3 mb-0 pt-2">A relationship between two objects, or from an object to an attribute, becomes a
+        MISP object reference. Any other is written in the Diamond Model report.</p>
+    </div>
+    <div class="card content-card rise rise-3">
+      <div class="card-body">
+        <details class="ctx-dropped" id="xr-left-box" open>
+          <summary id="xr-left-title">Left out</summary>
+          <ul class="xr-left" id="xr-left"></ul>
+          <p class="mb-0 mt-2 ctx-help"><i class="fas fa-arrow-rotate-left" aria-hidden="true"></i> Put back adds the value to the items, unticked, as the nearest thing MISP has for it:
+            a CVE becomes a vulnerability object, a name in no galaxy an object.</p>
+        </details>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="split-foot">
+  <span class="split-counts" id="xr-counts"></span>
+  <span class="split-status" id="xr-status"></span>
+  <span class="d-flex gap-2 flex-wrap">
+    {% if source_found %}
+    <button type="button" class="btn btn-sm btn-outline-secondary" id="xr-again"
+            data-url="{{ url_for('article_events.extract_again', uuid=view.uuid) }}" data-job="{{ running.id if running else '' }}"
+            data-confirm="Extract the article again? What the model made and you did not change is replaced; what you changed or added in the event stays."><i class="fas fa-rotate me-1"></i> Extract again</button>
+    {% endif %}
+    <button type="button" class="btn btn-sm btn-outline-primary" id="xr-save"><i class="fas fa-floppy-disk me-1"></i> Save review</button>
+    <a href="{{ url_for('article_events.editor', uuid=view.uuid) }}" class="btn btn-sm btn-outline-primary" id="xr-edit"><i class="fas fa-pen-to-square me-1"></i> Edit the MISP event</a>
+    <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#xr-push-modal"><i class="fas fa-cloud-arrow-up me-1"></i> Push to MISP</button>
+  </span>
+</div>
+
+{% include "data_collection/_extract_push.html" %}
+<script type="application/json" id="xr-data">{{ view | tojson }}</script>
+{% endblock %}
+
+{% block scripts %}
+{% include "data_collection/_extract_js.html" %}
+<script>
+(function() {
+  var view = JSON.parse(document.getElementById('xr-data').textContent);
+  var csrf = document.querySelector('meta[name="csrf-token"]').content;
+  var saveUrl = {{ url_for('article_events.save_review', uuid=view.uuid) | tojson }};
+  var editorUrl = {{ url_for('article_events.editor', uuid=view.uuid) | tojson }};
+  var VERTICES = ['adversary', 'capability', 'infrastructure', 'victim'];
+  var LABELS = {adversary: 'Adversary', capability: 'Capability', infrastructure: 'Infrastructure', victim: 'Victim'};
+  var openAct = '', openItem = '', showFurniture = false, dirty = false, hit = 0;
+
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+  function icon(cls) { return el('i', 'fas ' + cls); }
+  function ex() { return view.extraction; }
+  function say(text, bad) {
+    var status = document.getElementById('xr-status');
+    status.textContent = text;
+    status.style.color = bad ? 'var(--accent-red)' : '';
+  }
+  function mainAct() { return (ex().activities.filter(function(a) { return a.main; })[0] || ex().activities[0]).id; }
+  function itemsOf(act) { return ex().items.filter(function(i) { return i.activity === act; }); }
+  function block(id) { return view.blocks.filter(function(b) { return b.id === id; })[0]; }
+  function candidate(n) { return view.candidates.filter(function(c) { return c.n === n; })[0]; }
+  function hasIds(item) { return item.map.as === 'attribute' || item.map.as === 'object'; }
+
+  /* The article, with the values of the items marked in it. */
+  function marks(text) {
+    var found = [];
+    function mark(value, cls, title) {
+      if (!value || value.length < 2) return;
+      var low = text.toLowerCase(), want = value.toLowerCase(), at = low.indexOf(want);
+      while (at !== -1) {
+        found.push({start: at, end: at + want.length, cls: cls, title: title});
+        at = low.indexOf(want, at + want.length);
+      }
+    }
+    ex().items.forEach(function(i) {
+      var c = i.candidate ? candidate(i.candidate) : null;
+      var cls = 'ent vx-' + i.vertex + (i.activity === openAct ? '' : ' is-other') + (i.ticked ? '' : ' is-out');
+      mark(c ? c.written : i.value, cls, LABELS[i.vertex] + ': ' + i.kind);
+      (i.aliases || []).forEach(function(a) { mark(a, cls, LABELS[i.vertex] + ': ' + i.kind); });
+    });
+    ex().left_out.forEach(function(l) {
+      var c = l.candidate ? candidate(l.candidate) : null;
+      mark(c ? c.written : l.value, 'ent vx-' + (l.vertex || 'infrastructure') + ' is-out', 'Left out: ' + l.why);
+    });
+    found.sort(function(a, b) { return a.start - b.start || (b.end - b.start) - (a.end - a.start); });
+    var kept = [], last = -1;
+    found.forEach(function(f) { if (f.start >= last) { kept.push(f); last = f.end; } });
+    return kept;
+  }
+  function blockText(b) {
+    var node = el('div', 'blk-text'), at = 0;
+    marks(b.text).forEach(function(m) {
+      if (m.start > at) node.append(document.createTextNode(b.text.slice(at, m.start)));
+      var span = el('span', m.cls, b.text.slice(m.start, m.end));
+      span.title = m.title;
+      node.append(span);
+      at = m.end;
+    });
+    if (at < b.text.length) node.append(document.createTextNode(b.text.slice(at)));
+    return node;
+  }
+  function renderBlocks() {
+    var box = document.getElementById('xr-blocks');
+    box.replaceChildren();
+    var inAct = {};
+    itemsOf(openAct).forEach(function(i) { inAct[i.block] = true; });
+    var furniture = view.blocks.filter(function(b) { return b.furniture; }).length;
+    document.getElementById('xr-doc-count').textContent = view.blocks.length + ' blocks, ' + furniture + ' of them page furniture';
+    var run = [];
+    function fold() {
+      if (!run.length) return;
+      var f = el('div', 'xr-fold');
+      f.append(icon('fa-layer-group'));
+      var t = el('span');
+      t.append(el('b', '', run.length === 1 ? 'Block ' + run[0].id : 'Blocks ' + run[0].id + ' to ' + run[run.length - 1].id));
+      t.append(document.createTextNode(' are the page around the article: the model does not read them.'));
+      var toggle = el('button', 'zs-pill zs-pill-sm', showFurniture ? 'Hide' : 'Show');
+      toggle.type = 'button';
+      toggle.addEventListener('click', function() { showFurniture = !showFurniture; renderBlocks(); });
+      f.append(t, toggle);
+      box.append(f);
+      if (showFurniture) run.forEach(function(b) { box.append(blockRow(b, false)); });
+      run = [];
+    }
+    view.blocks.forEach(function(b) {
+      if (b.furniture) { run.push(b); return; }
+      fold();
+      box.append(blockRow(b, inAct[b.id]));
+    });
+    fold();
+  }
+  function blockRow(b, inAct) {
+    var row = el('div', 'blk' + (b.kind === 'h' ? ' blk-h' : b.kind === 'li' ? ' blk-li' : '') +
+                         (b.furniture ? ' is-furniture' : '') + (inAct ? ' in-act' : '') + (b.id === hit ? ' is-hit' : ''));
+    row.id = 'blk-' + b.id;
+    row.append(el('span', 'blk-page', b.id), blockText(b));
+    return row;
+  }
+  function goTo(id) {
+    hit = id;
+    renderBlocks();
+    var row = document.getElementById('blk-' + id);
+    if (row) row.scrollIntoView({behavior: 'smooth', block: 'center'});
+  }
+
+  /* The activities, the diamond, the items. */
+  function renderActs() {
+    var box = document.getElementById('xr-acts');
+    box.replaceChildren();
+    ex().activities.forEach(function(a) {
+      var n = itemsOf(a.id).length;
+      var b = el('button', 'xr-act' + (a.id === openAct ? ' is-open' : '') + (n ? '' : ' is-empty'));
+      b.type = 'button';
+      b.append(el('b', '', a.id), document.createTextNode(a.name));
+      if (a.main) b.append(el('span', 'main-flag', 'main'));
+      b.append(el('span', 'n', n));
+      b.addEventListener('click', function() { openAct = a.id; openItem = ''; render(); });
+      box.append(b);
+    });
+  }
+  function actName() { return (ex().activities.filter(function(a) { return a.id === openAct; })[0] || {}).name || ''; }
+  function renderDiamond() {
+    var box = document.getElementById('xr-diamond');
+    box.replaceChildren();
+    document.getElementById('xr-dia-act').textContent = openAct;
+    var d = el('div', 'xd'), filled = 0;
+    d.append(el('div', 'xd-frame'));
+    VERTICES.forEach(function(v) {
+      var values = itemsOf(openAct).filter(function(i) { return i.vertex === v && i.ticked; });
+      var node = el('div', 'xd-node vx-' + v + ' xd-' + v + (values.length ? '' : ' is-missing'));
+      node.append(el('div', 'xd-label', LABELS[v]));
+      if (values.length) {
+        filled += 1;
+        var vals = el('div', 'xd-vals');
+        values.forEach(function(i) { vals.append(el('span', '', i.value)); });
+        node.append(vals);
+      } else {
+        node.append(el('div', 'xd-none', 'The article states none for this activity.'));
+      }
+      d.append(node);
+    });
+    d.append(el('div', 'xd-gem', openAct));
+    box.append(d);
+    document.getElementById('xr-dia-count').textContent = filled + ' of 4 vertices';
+    var meta = Object.keys(ex().meta || {}).filter(function(k) { return ex().meta[k]; });
+    var p = el('p', 'ctx-help mb-0 mt-2', meta.length ? meta.map(function(k) { return k + ': ' + ex().meta[k].text; }).join(' ')
+                                                    : 'Meta-features: the article states no motivation, timeline or impact.');
+    box.append(p);
+  }
+  function assertion(item) { return el('span', 'as as-' + item.assertion, item.assertion); }
+  function idsSwitch(item) {
+    var label = el('label', 'xr-check');
+    var input = el('input', 'form-check-input');
+    input.type = 'checkbox';
+    input.checked = !!item.to_ids;
+    input.disabled = !item.ticked;
+    input.addEventListener('click', function(e) { e.stopPropagation(); });
+    input.addEventListener('change', function() { item.to_ids = input.checked; changed(); });
+    label.append(input, document.createTextNode('to_ids'));
+    label.addEventListener('click', function(e) { e.stopPropagation(); });
+    return label;
+  }
+  function itemRow(item) {
+    var row = el('div', 'xi vx-' + item.vertex + (item.ticked ? '' : ' is-off') + (item.id === openItem ? ' is-open' : ''));
+    var tick = el('input', 'form-check-input');
+    tick.type = 'checkbox';
+    tick.checked = !!item.ticked;
+    tick.setAttribute('aria-label', 'Keep ' + item.value);
+    tick.addEventListener('click', function(e) { e.stopPropagation(); });
+    tick.addEventListener('change', function() { item.ticked = tick.checked; if (!item.ticked) item.to_ids = false; changed(); });
+    var val = el('span', 'xi-val');
+    val.append(el('b', '', item.value));
+    var map = el('span', 'xi-map' + (item.map.new ? ' is-new' : ''));
+    map.append(icon('fa-arrow-right'), document.createTextNode(item.map.label));
+    val.append(map);
+    var side = el('span', 'xi-side');
+    side.append(assertion(item));
+    var ev = el('button', 'ev', item.block);
+    ev.type = 'button';
+    ev.title = 'Show block ' + item.block;
+    ev.addEventListener('click', function(e) { e.stopPropagation(); goTo(item.block); });
+    side.append(ev);
+    if (hasIds(item)) side.append(idsSwitch(item));
+    row.append(tick, el('span', 'xi-kind', item.kind || item.vertex), val, side);
+    row.addEventListener('click', function() { openItem = openItem === item.id ? '' : item.id; goTo(item.block); renderItems(); renderIocs(); });
+    if (item.id === openItem) row.append(itemOpen(item));
+    return row;
+  }
+  function itemOpen(item) {
+    var box = el('div', 'xi-open');
+    box.addEventListener('click', function(e) { e.stopPropagation(); });
+    var b = block(item.block), q = el('p', 'xi-quote');
+    q.append(el('span', 'ev me-1', item.block));
+    if (b) {
+      var c = item.candidate ? candidate(item.candidate) : null, want = (c ? c.written : item.value).toLowerCase();
+      var at = b.text.toLowerCase().indexOf(want);
+      if (at === -1) q.append(document.createTextNode(b.text));
+      else q.append(document.createTextNode(b.text.slice(0, at)), el('mark', '', b.text.slice(at, at + want.length)),
+                    document.createTextNode(b.text.slice(at + want.length)));
+    }
+    box.append(q);
+    var facts = el('div', 'xi-row');
+    facts.append(el('span', 'text-muted', 'Becomes'), el('b', '', item.map.label));
+    if (item.role) facts.append(el('span', 'rel-type', item.role));
+    facts.append(el('span', 'text-muted', 'in ' + item.activity));
+    box.append(facts);
+    var acts = el('div', 'xi-row');
+    var edit = el('a', 'btn btn-sm btn-outline-secondary py-0', 'Edit in the event');
+    edit.href = editorUrl + (item.map.as === 'object' ? '#objects' : item.map.as === 'galaxy' ? '#tags' : '#attributes');
+    var leave = el('button', 'btn btn-sm btn-outline-secondary py-0', item.ticked ? 'Leave out' : 'Keep');
+    leave.type = 'button';
+    leave.addEventListener('click', function() { item.ticked = !item.ticked; if (!item.ticked) item.to_ids = false; changed(); });
+    acts.append(edit, leave);
+    if (hasIds(item)) acts.append(el('span', 'text-muted', 'to_ids is off until you switch it on.'));
+    box.append(acts);
+    return box;
+  }
+  function renderItems() {
+    var box = document.getElementById('xr-items');
+    box.replaceChildren();
+    document.getElementById('xr-items-act').textContent = openAct;
+    var mine = itemsOf(openAct);
+    document.getElementById('xr-items-count').textContent = mine.length + ' proposed, ' + mine.filter(function(i) { return i.ticked; }).length + ' ticked';
+    VERTICES.forEach(function(v) {
+      var list = mine.filter(function(i) { return i.vertex === v && i.candidate == null; });
+      var head = el('div', 'xr-sub vx-' + v, LABELS[v]);
+      head.append(el('span', '', list.length ? list.length + '' : 'none stated'));
+      box.append(head);
+      list.forEach(function(i) { box.append(itemRow(i)); });
+    });
+    var iocs = mine.filter(function(i) { return i.candidate != null; }).length;
+    if (iocs) box.append(el('div', 'xr-empty', iocs + ' indicator' + (iocs === 1 ? '' : 's') + ' of this activity, under Indicators.'));
+  }
+  function renderIocs() {
+    var box = document.getElementById('xr-iocs');
+    box.replaceChildren();
+    var list = ex().items.filter(function(i) { return i.candidate != null; });
+    document.getElementById('xr-iocs-count').textContent = list.length + '';
+    if (!list.length) box.append(el('div', 'xr-empty', 'The article has no indicator the model placed in an activity.'));
+    list.forEach(function(i) { box.append(itemRow(i)); });
+  }
+  function renderRels() {
+    var box = document.getElementById('xr-rels'), byId = {};
+    box.replaceChildren();
+    ex().items.forEach(function(i) { byId[i.id] = i; });
+    var rels = ex().relationships;
+    document.getElementById('xr-rels-count').textContent = rels.length + ', ' + rels.filter(function(r) { return r.reference; }).length + ' become object references';
+    if (!rels.length) box.append(el('div', 'xr-empty', 'None the article states.'));
+    rels.forEach(function(r) {
+      var row = el('div', 'rel' + (r.reference ? '' : ' is-report'));
+      var ev = el('button', 'ev', r.block);
+      ev.type = 'button';
+      ev.addEventListener('click', function() { goTo(r.block); });
+      row.append(el('b', '', (byId[r.source] || {}).value), el('span', 'rel-type', r.type), el('b', '', (byId[r.target] || {}).value), ev);
+      box.append(row);
+    });
+  }
+  function renderLeft() {
+    var box = document.getElementById('xr-left');
+    box.replaceChildren();
+    document.getElementById('xr-left-title').textContent = 'Left out (' + ex().left_out.length + ')';
+    if (!ex().left_out.length) box.append(el('li', '', 'Nothing.'));
+    ex().left_out.forEach(function(l) {
+      var li = el('li'), text = el('span');
+      text.append(el('b', '', l.value), document.createTextNode(': ' + l.why + (l.block ? ' (block ' + l.block + ')' : '')));
+      var back = el('button', 'icon-btn put-back');
+      back.type = 'button';
+      back.title = 'Put back';
+      back.setAttribute('aria-label', 'Put back ' + l.value);
+      back.append(el('i', 'fas fa-arrow-rotate-left'));
+      back.addEventListener('click', function() { save([l.id]); });
+      li.append(text, back);
+      box.append(li);
+    });
+  }
+  function renderCounts() {
+    var items = ex().items;
+    document.getElementById('xr-counts').textContent = items.length + ' items · ' +
+      items.filter(function(i) { return i.ticked; }).length + ' ticked · ' + ex().left_out.length + ' left out · ' +
+      items.filter(function(i) { return i.ticked && i.to_ids; }).length + ' with to_ids · ' + ex().activities.length + ' activities';
+  }
+  function render() { renderActs(); renderBlocks(); renderDiamond(); renderItems(); renderIocs(); renderRels(); renderLeft(); renderCounts(); }
+  function changed() { dirty = true; say('Not saved yet'); render(); }
+
+  function payload(putBack) {
+    return {title: document.getElementById('xr-title').value, put_back: putBack || [],
+            items: ex().items.map(function(i) { return {id: i.id, ticked: !!i.ticked, to_ids: !!i.to_ids}; })};
+  }
+  function save(putBack) {
+    say('Saving…');
+    return fetch(saveUrl, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf},
+                           body: JSON.stringify(payload(putBack))})
+      .then(zsazsaReadJson)
+      .then(function(reply) {
+        if (!reply.ok) throw new Error(reply.error);
+        view = reply.view;
+        dirty = false;
+        document.getElementById('xr-title-show').firstChild.textContent = view.title + ' ';
+        say('Saved ' + new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) + ': the MISP event is up to date');
+        render();
+        return true;
+      })
+      .catch(function(err) { say(err.message, true); return false; });
+  }
+  document.getElementById('xr-save').addEventListener('click', function() { save(); });
+  document.getElementById('xr-title').addEventListener('input', function() { dirty = true; say('Not saved yet'); });
+  document.getElementById('xr-title-btn').addEventListener('click', function() {
+    document.getElementById('xr-title-show').hidden = true;
+    document.getElementById('xr-title-edit').hidden = false;
+    document.getElementById('xr-title').focus();
+  });
+  document.getElementById('xr-edit').addEventListener('click', function(e) {
+    if (!dirty) return;
+    e.preventDefault();
+    save().then(function(ok) { if (ok) window.location = editorUrl; });
+  });
+  document.addEventListener('zsazsa:before-push', function(e) { if (dirty) e.detail.wait.push(save()); });
+  // Extracting again is followed as the first extraction is, and opens this
+  // review again when it is done; a review not saved by then is lost, and the
+  // browser asks first.
+  var again = document.getElementById('xr-again');
+  if (again) zsazsaExtraction(again, document.querySelector('.xr-progress'));
+  window.addEventListener('beforeunload', function(e) { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+  openAct = mainAct();
+  render();
+  var last = (view.pushes || []).slice(-1)[0];
+  say(last ? 'Pushed to ' + last.label + ' on ' + last.at + ' by ' + last.by : 'Draft on zsazsa’s own MISP, not pushed yet');
+})();
+</script>
+{% endblock %}

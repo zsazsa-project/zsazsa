@@ -1387,6 +1387,26 @@
     });
   }
 
+  /* "Create a MISP event" extracts the one article selected, as the button on
+     its page does, and shows the progress above the list. An article that was
+     extracted before opens its review instead. */
+  var mispEventItem = document.getElementById('create-misp-event-item');
+  var mispEventHint = document.getElementById('create-misp-event-hint');
+  if (mispEventItem) {
+    mispEventItem.addEventListener('click', function() {
+      var picked = selectedRowCbs();
+      if (picked.length !== 1) return;
+      var cb = picked[0];
+      if (cb.dataset.xrUrl) { window.location = cb.dataset.xrUrl; return; }
+      mispEventItem.dataset.uuid = cb.value;
+      mispEventItem.dataset.source = cb.dataset.sourceId || '';
+      mispEventItem.dataset.title = cb.dataset.title || cb.value;
+      var box = document.querySelector('#list-xr .xr-progress');
+      zsazsaExtraction(mispEventItem, box, true);
+      box.scrollIntoView({block: 'nearest'});
+    });
+  }
+
   var createProductBtn = document.getElementById('create-product-btn');
   var selectedCountBadge = document.getElementById('selected-count-badge');
   var selectedCountEl = document.getElementById('selected-count');
@@ -1394,6 +1414,10 @@
     var count = selectedRowCbs().length;
     if (createProductBtn) {
       createProductBtn.disabled = !count; createProductBtn.classList.toggle('disabled', !count);
+    }
+    if (mispEventItem) {
+      mispEventItem.disabled = count !== 1;
+      mispEventHint.hidden = count === 1;
     }
     if (selectedCountEl) selectedCountEl.textContent = count;
     if (selectedCountBadge) selectedCountBadge.classList.toggle('d-none', !count);
@@ -1408,6 +1432,7 @@
   }
   document.querySelectorAll('.event-row-cb').forEach(function(cb) { cb.addEventListener('change', updateCreateProductBtn); });
   if (selectAllCb) selectAllCb.addEventListener('change', updateCreateProductBtn);
+  updateCreateProductBtn();
 
   /* ── Create AI summary ──
      A choice in the summary dropdown shows its progress on the icon next to it.
@@ -1487,6 +1512,29 @@
   var previewLoading = document.getElementById('event-preview-loading');
   var previewDetailLink = document.getElementById('event-preview-detail-link');
   var previewCache = {};
+  var previewXr = document.getElementById('event-preview-xr');
+  var previewXrStart = document.getElementById('event-preview-xr-start');
+  var previewXrDraft = document.getElementById('event-preview-xr-draft');
+
+  // Extracting the event into a MISP event: its draft once there is one, the
+  // button while the event has an article to read, and nothing otherwise.
+  function renderExtraction(data, uuid, sourceId) {
+    if (!previewXr) return;
+    var x = data.extraction || {};
+    previewXrStart.hidden = !!x.draft || !x.has_article;
+    previewXrDraft.hidden = !x.draft;
+    previewXr.hidden = previewXrStart.hidden && previewXrDraft.hidden;
+    if (x.draft) {
+      previewXrDraft.href = x.review_url;
+      previewXrDraft.querySelector('span').textContent =
+        x.draft.state === 'pushed' ? 'Pushed to ' + x.draft.pushed_to : 'Extracted, in review';
+    }
+    previewXrStart.dataset.uuid = uuid;
+    previewXrStart.dataset.source = sourceId;
+    previewXrStart.dataset.title = (data.event && data.event.info) || uuid;
+    previewXrStart.dataset.job = x.job || '';
+    zsazsaExtraction(previewXrStart, previewXr.querySelector('.xr-progress'));
+  }
 
   function esc(s) { return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
   function escAttr(s) { return String(s||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
@@ -1575,6 +1623,7 @@
     if (previewTitle) previewTitle.textContent = '…';
     if (previewMeta) previewMeta.textContent = '';
     if (previewContent) previewContent.innerHTML = '';
+    if (previewXr) previewXr.hidden = true;
     if (previewLoading) previewLoading.classList.remove('d-none');
     previewOffcanvas.show();
     if (previewCache[cacheKey]) {
@@ -1583,7 +1632,7 @@
       if (previewTitle) previewTitle.textContent = cached.event.info || '(untitled)';
       if (previewMeta) previewMeta.textContent = previewMetaText(cached);
       if (previewDetailLink) previewDetailLink.href = cached.detail_url;
-      renderPreview(cached); return;
+      renderPreview(cached); renderExtraction(cached, uuid, sourceId); return;
     }
     fetch(SCRIPT_ROOT + '/collection/' + uuid + '/preview?source=' + encodeURIComponent(sourceId))
       .then(function(r) { return r.json(); })
@@ -1595,6 +1644,7 @@
         if (previewMeta) previewMeta.textContent = previewMetaText(data);
         if (previewDetailLink) previewDetailLink.href = data.detail_url;
         renderPreview(data);
+        renderExtraction(data, uuid, sourceId);
       })
       .catch(function() {
         if (previewLoading) previewLoading.classList.add('d-none');

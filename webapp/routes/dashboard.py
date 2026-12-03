@@ -290,6 +290,7 @@ _AI_FEATURE_BY_ACTION = {
     "report-import": "analyse_report_story",
     "report-ai": "analyse_report_story",
     "report-story-context": "analyse_report_story",
+    "article-extract": "extract_article_event",
 }
 
 

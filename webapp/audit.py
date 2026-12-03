@@ -137,6 +137,13 @@ def has_event(action, entity_type, entity_id=None, details_contains=None):
         return row is not None
 
 
+def for_entity(entity_type, entity_id, limit=50):
+    """The newest entries about one record, of any action."""
+    with _conn() as db:
+        return db.execute("SELECT * FROM audit_log WHERE entity_type = ? AND entity_id = ? ORDER BY id DESC LIMIT ?",
+                          (entity_type, entity_id, limit)).fetchall()
+
+
 def latest_event(action, entity_type, entity_id=None):
     """Return the latest matching audit row, or None."""
     with _conn() as db:

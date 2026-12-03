@@ -244,6 +244,7 @@ def _build_list_context() -> dict:
         collection_tag_hide_prefixes=(getattr(config, "COLLECTION_TAG_HIDE_PREFIXES", []) or [])
         + [misp_store.REPORT_TAG_PREFIX, misp_store.REPORT_KIND_TAG_PREFIX, misp_store.PROVIDER_TAG_PREFIX],
         scope_galaxy=misp_store.scope_galaxy_items(),
+        extractions=collection_cache.get_extractions(),
         draft_briefings=_draft_briefings(),
         events_being_summarised=_events_being_summarised(),
         summarisable_source_ids={s["id"] for s in sources if _may_summarise(s)},
@@ -496,7 +497,25 @@ def detail(uuid):
         source_id=source_id,
         draft_briefings=_draft_briefings(),
         lookup_event=_lookup_event(src, event.uuid),
+        extraction=_extraction(event.uuid, reports),
     )
+
+
+def _extraction(uuid: str, reports) -> dict:
+    """What the page says about extracting the event into a MISP event: its
+    draft, the job reading it, or whether there is an article to read. The
+    draft comes from the collection cache, which the sweep keeps in line with
+    zsazsa's MISP, so a page does not search MISP for it."""
+    from webapp import article_events
+
+    job = article_events.running_job(uuid)
+    found = {"job": job["id"] if job else "",
+             "has_article": any(collection_cache.is_article(r["name"], r["content"]) for r in reports)}
+    listed = collection_cache.get_extractions().get(uuid)
+    if listed:
+        found["draft"] = {"uuid": listed["draft"], "state": "pushed" if listed["pushed_to"] else "review",
+                          "pushed_to": listed["pushed_to"]}
+    return found
 
 
 def _tag_event_scope(misp, event, context: dict) -> list:
@@ -820,6 +839,9 @@ def preview(uuid):
         message, status = error
         return jsonify({"ok": False, "error": message}), status
     misp_url = f"{src['url'].rstrip('/')}/events/view/{uuid}"
+    extraction = _extraction(event.uuid, reports)
+    if "draft" in extraction:
+        extraction["review_url"] = url_for("article_events.review", uuid=extraction["draft"]["uuid"])
     return jsonify({
         "ok": True,
         "event": _extract_event_detail(event),
@@ -828,6 +850,7 @@ def preview(uuid):
         "detail_url": misp_url,
         "source_label": src["label"],
         "lookup_event": _lookup_event(src, event.uuid),
+        "extraction": extraction,
     })
 
 
@@ -1269,7 +1292,8 @@ def manual_detail(uuid):
     cached = collection_cache.get_events_by_uuids([uuid])
     src = _find_source(cached[0]["source_id"]) if cached else None
     return render_template("data_collection/manual_detail.html", event=event, misp_url=misp_url,
-                           lookup_event=_lookup_event(src, uuid) if src else None)
+                           lookup_event=_lookup_event(src, uuid) if src else None, source_id=src["id"] if src else "",
+                           extraction=_extraction(uuid, event["reports"]) if src else {})
 
 
 @bp.route("/manual/<string:uuid>/attach", methods=["POST"])

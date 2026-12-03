@@ -1,0 +1,845 @@
+{% extends "base.html" %}
+
+{% block title %}Edit: {{ view.info }} | zsazsa CTI{% endblock %}
+{% block page_title %}Edit the MISP event{% endblock %}
+
+{% block topbar_actions %}
+<a href="{{ review_url }}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-arrow-left me-1"></i> Back to the review</a>
+{% endblock %}
+
+{% block content %}
+{% include "data_collection/_extract_pushed.html" %}
+<div class="ed-grid">
+  <div class="ed-main">
+    <div class="card content-card rise" id="event">
+      <div class="card-header d-flex align-items-center gap-2"><i class="fas fa-cube"></i><span>Event</span>
+        <span class="ed-unsaved" id="ed-unsaved" hidden><i class="fas fa-circle fa-2xs"></i><span>Changed, not saved</span>
+          <button type="button" class="btn btn-sm btn-primary py-0" id="ed-event-save">Save</button></span></div>
+      <div class="card-body" id="ed-event"></div>
+    </div>
+    <div class="card content-card rise rise-1" id="tags">
+      <div class="card-header d-flex justify-content-between align-items-center gap-2 flex-wrap">
+        <span><i class="fas fa-tags me-2"></i>Tags and galaxies</span>
+        <span class="d-flex align-items-center gap-2"><span class="text-muted small">TLP</span><span id="ed-tlp"></span></span>
+      </div>
+      <div class="card-body ed-tagbody">
+        <div class="ed-lanes" id="ed-lanes"></div>
+        <div>
+          <div class="ed-pickers" id="ed-pickers" role="group" aria-label="Add tags or galaxy clusters"></div>
+          <div class="scope-panel-container ed-panel" id="ed-panel" hidden></div>
+        </div>
+      </div>
+    </div>
+    <div class="card content-card rise rise-2" id="attributes">
+      <div class="card-header d-flex justify-content-between align-items-center gap-2 flex-wrap">
+        <span><i class="fas fa-list me-2"></i>Attributes <span class="text-muted fw-normal ms-1" id="ed-attr-n"></span></span>
+        <span class="ed-tools" id="ed-bulk"></span>
+      </div>
+      <div class="ed-form ed-add" id="ed-attr-add" hidden></div>
+      <div class="table-responsive"><table class="table table-sm at mb-0" id="ed-attrs"></table></div>
+    </div>
+    <div class="card content-card rise rise-2" id="objects">
+      <div class="card-header d-flex justify-content-between align-items-center gap-2">
+        <span><i class="fas fa-cubes me-2"></i>Objects <span class="text-muted fw-normal ms-1" id="ed-obj-n"></span></span>
+        <button type="button" class="btn btn-sm btn-outline-primary" id="ed-obj-add"><i class="fas fa-plus me-1"></i>Add object</button>
+      </div>
+      <div id="ed-objects"></div>
+    </div>
+    <div class="card content-card rise rise-3" id="reports">
+      <div class="card-header d-flex justify-content-between align-items-center gap-2">
+        <span><i class="fas fa-file-lines me-2"></i>Event reports <span class="text-muted fw-normal ms-1" id="ed-rep-n"></span></span>
+        <button type="button" class="btn btn-sm btn-outline-primary" id="ed-rep-add"><i class="fas fa-plus me-1"></i>Add report</button>
+      </div>
+      <div id="ed-reports"></div>
+    </div>
+  </div>
+  <div class="ed-side">
+    <div class="card content-card rise rise-1">
+      <div class="card-header"><i class="fas fa-circle-info me-2"></i>This draft</div>
+      <div class="card-body">
+        <dl class="ed-facts mb-0">
+          <dt>Where</dt><dd>On zsazsa's own MISP, unpublished</dd>
+          <dt>Shared</dt><dd>Your organisation only, until it is pushed</dd>
+          <dt>State</dt><dd id="ed-state"></dd>
+          <dt>Article</dt><dd>{{ source.label }} event <a href="{{ article_url }}">{{ source.uuid[:8] }}</a>, TLP:{{ source.tlp | upper }}</dd>
+        </dl>
+      </div>
+    </div>
+    <div class="card content-card rise rise-2">
+      <div class="ed-tabs" role="tablist">
+        <button type="button" role="tab" id="ed-tab-changes" aria-selected="true" aria-controls="ed-pane-changes">Changes <span class="text-muted fw-normal" id="ed-chg-n"></span></button>
+        <button type="button" role="tab" id="ed-tab-json" aria-selected="false" aria-controls="ed-pane-json">MISP JSON</button>
+      </div>
+      <div id="ed-pane-changes" role="tabpanel" aria-labelledby="ed-tab-changes"><ul class="ed-changes" id="ed-changes"></ul></div>
+      <div id="ed-pane-json" role="tabpanel" aria-labelledby="ed-tab-json" hidden>
+        <pre class="json" id="ed-json"></pre>
+        <div class="card-body pt-2 pb-3"><a class="btn btn-sm btn-outline-secondary w-100" href="{{ url_for('article_events.download', uuid=view.uuid) }}"><i class="fas fa-download me-1"></i> Download the MISP JSON</a></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="split-foot">
+  <span class="split-counts" id="ed-counts"></span>
+  <span class="split-status" id="ed-status" role="status" aria-live="polite"></span>
+  <span class="d-flex gap-2 flex-wrap">
+    <a href="{{ review_url }}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-list-check me-1"></i> Review</a>
+    <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#xr-push-modal"><i class="fas fa-cloud-arrow-up me-1"></i> Push to MISP</button>
+  </span>
+</div>
+
+{% include "data_collection/_extract_push.html" %}
+<script type="application/json" id="ed-data">{{ {'view': view, 'types': types, 'templates': templates, 'galaxies': galaxies, 'scope': scope,
+  'relationships': relationships, 'threat_levels': threat_levels, 'analysis': analysis, 'distributions': distributions,
+  'article_tlp': source.tlp, 'source_title': source.title} | tojson }}</script>
+{% endblock %}
+
+{% block scripts %}
+{% include "_markdown_js.html" %}
+<script>
+(function() {
+  var data = JSON.parse(document.getElementById('ed-data').textContent), view = data.view;
+  var csrf = document.querySelector('meta[name="csrf-token"]').content;
+  var base = {{ url_for('article_events.editor', uuid=view.uuid) | tojson }};
+  var root = base.replace(/\/event$/, '');
+  var LEVELS = ['clear', 'green', 'amber', 'amber+strict', 'red'];
+  // The templates an extracted article most often needs, offered before any search.
+  var COMMON = ['file', 'domain-ip', 'url', 'ip-port', 'malware', 'intrusion-set', 'vulnerability', 'attack-pattern',
+                'email', 'network-connection', 'registry-key', 'x509'];
+  var editing = {attr: '', obj: '', report: '', open: {}, addAttr: false, tplPicker: false, showReport: ''};
+  var picked = {}, tplQuery = '', newObject = null, busy = false;
+
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+  function icon(cls) { return el('i', 'fas ' + cls); }
+  function button(cls, label, onClick, iconCls) {
+    var b = el('button', cls);
+    b.type = 'button';
+    if (iconCls) b.append(icon(iconCls + (label ? ' me-1' : '')));
+    if (label) b.append(document.createTextNode(label));
+    b.addEventListener('click', onClick);
+    return b;
+  }
+  function iconButton(cls, title, iconCls, onClick) {
+    var b = button('icon-btn ' + cls, '', onClick, iconCls);
+    b.title = title;
+    b.setAttribute('aria-label', title);
+    return b;
+  }
+  function field(labelText, control, cls) {
+    var wrap = el('div', cls || ''), id = 'f' + Math.random().toString(36).slice(2, 8);
+    var label = el('label', '', labelText);
+    label.htmlFor = id;
+    control.id = id;
+    wrap.append(label, control);
+    return wrap;
+  }
+  function input(value, type) {
+    var i = el('input', 'form-control form-control-sm');
+    i.type = type || 'text';
+    i.value = value == null ? '' : value;
+    return i;
+  }
+  function select(options, value) {
+    var s = el('select', 'form-select form-select-sm');
+    options.forEach(function(o) {
+      var opt = el('option', '', o[1]);
+      opt.value = String(o[0]);
+      if (String(o[0]) === String(value)) opt.selected = true;
+      s.append(opt);
+    });
+    return s;
+  }
+  function check(label, checked) {
+    var wrap = el('label', 'xr-check'), box = el('input', 'form-check-input');
+    box.type = 'checkbox';
+    box.checked = !!checked;
+    wrap.append(box, document.createTextNode(label));
+    wrap.box = box;
+    return wrap;
+  }
+  function say(text, bad) {
+    var s = document.getElementById('ed-status');
+    s.textContent = text;
+    s.style.color = bad ? 'var(--accent-red)' : '';
+  }
+  function api(kind, body, done) {
+    if (busy) return;
+    busy = true;
+    say('Saving…');
+    fetch(base + '/' + kind, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf},
+                              body: JSON.stringify(body)})
+      .then(zsazsaReadJson)
+      .then(function(reply) {
+        busy = false;
+        if (!reply.ok) throw new Error(reply.error);
+        view = reply.view;
+        if (done) done();
+        render();
+        say('Saved ' + new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}));
+      })
+      .catch(function(err) { busy = false; say(err.message, true); });
+  }
+  function get(path) {
+    return fetch(root + path, {headers: {'Accept': 'application/json'}}).then(zsazsaReadJson);
+  }
+
+  /* The event's own fields. Saved together with Save, which shows once one changed. */
+  function renderEvent() {
+    var box = document.getElementById('ed-event');
+    box.replaceChildren();
+    var info = input(view.info), date = input(view.date, 'date');
+    var level = select(Object.keys(data.threat_levels).map(function(k) { return [k, data.threat_levels[k]]; }), view.threat_level_id);
+    var analysis = select(Object.keys(data.analysis).map(function(k) { return [k, data.analysis[k]]; }), view.analysis);
+    var fields = el('div', 'ed-fields');
+    fields.append(field('Title', info), field('Date', date), field('Threat level', level), field('Analysis', analysis));
+    var unsaved = document.getElementById('ed-unsaved');
+    unsaved.hidden = true;
+    function values(removeExtends) {
+      return {info: info.value, date: date.value, threat_level_id: Number(level.value), analysis: Number(analysis.value),
+              remove_extends: !!removeExtends};
+    }
+    [info, date, level, analysis].forEach(function(c) {
+      c.addEventListener('input', function() { unsaved.hidden = false; });
+      c.addEventListener('change', function() { unsaved.hidden = false; });
+    });
+    info.addEventListener('keydown', function(e) { if (e.key === 'Enter') { e.preventDefault(); api('event', values(false)); } });
+    document.getElementById('ed-event-save').onclick = function() { api('event', values(false)); };
+    var extend = el('div', 'ed-extends');
+    extend.append(el('span', '', 'Extends'));
+    if (view.extends_uuid) {
+      var chip = el('span', 'ed-link-chip');
+      chip.append(icon('fa-link fa-xs'), document.createTextNode(data.source_title + ' '), el('code', '', view.extends_uuid.slice(0, 8)));
+      chip.title = view.extends_uuid;
+      chip.append(iconButton('del', 'Remove the link to the article\u2019s event', 'fa-link-slash', function() {
+        if (window.confirm('Remove the link to the article\u2019s event? MISP then shows this event on its own.')) api('event', values(true));
+      }));
+      extend.append(chip);
+    } else {
+      extend.append(el('span', '', 'nothing: the event stands on its own.'));
+    }
+    extend.append(el('span', '', 'The distribution is chosen when you push.'));
+    box.append(fields, extend);
+  }
+
+  /* Tags and galaxy clusters: the TLP, the chips by where they go, and the
+     pickers, which open one panel to tick several and apply them at once. */
+  var PICKERS = [
+    {id: 'tags', label: 'Tags', icon: 'fa-tag'},
+    // Country, sector, threat actor and ATT&CK offer what the scope panel on Data
+    // collection offers; malware is looked up in the galaxies as the filter changes.
+    {id: 'country', label: 'Country', icon: 'fa-globe', scope: 'geo', also: ['misp-galaxy:region=']},
+    {id: 'sector', label: 'Sector', icon: 'fa-building', scope: 'sectors'},
+    {id: 'actor', label: 'Threat actor', icon: 'fa-user-secret', scope: 'threat_actors', also: ['misp-galaxy:mitre-intrusion-set=']},
+    {id: 'malware', label: 'Malware', icon: 'fa-bug', galaxies: ['malpedia', 'mitre-malware', 'mitre-tool'],
+     prefixes: ['misp-galaxy:malpedia=', 'misp-galaxy:mitre-malware=', 'misp-galaxy:mitre-tool=']},
+    {id: 'attack', label: 'ATT&CK', icon: 'fa-shield-halved', scope: 'mitre'}
+  ];
+  var panel = null;  // {picker, q, local, pending: {tag: 'add' or 'remove'}, labels, groups}
+  function galaxyKind(name) {
+    if (/^misp-galaxy:(country|region)=/.test(name)) return ['geo', 'fa-globe'];
+    if (/^misp-galaxy:sector=/.test(name)) return ['geo', 'fa-building'];
+    if (/^misp-galaxy:(threat-actor|mitre-intrusion-set)=/.test(name)) return ['actor', 'fa-user-secret'];
+    if (/^misp-galaxy:(malpedia|mitre-malware|mitre-tool)=/.test(name)) return ['malware', 'fa-bug'];
+    if (/^misp-galaxy:mitre-attack-pattern=/.test(name)) return ['attack', 'fa-shield-halved'];
+    return ['', 'fa-meteor'];
+  }
+  function clusterName(name) { return name.replace(/^misp-galaxy:[^=]+=/, '').replace(/^"|"$/g, ''); }
+  function isTlp(t) { return t.name.toLowerCase().indexOf('tlp:') === 0; }
+  function tagChip(t) {
+    if (t.own) {
+      var own = el('span', 'me-tag own');
+      own.append(icon('fa-lock me-1'), document.createTextNode(t.name));
+      return own;
+    }
+    var chip;
+    if (t.galaxy) {
+      var kind = galaxyKind(t.name);
+      chip = el('span', 'me-tag galaxy ' + kind[0]);
+      chip.append(icon(kind[1]), document.createTextNode(clusterName(t.name)));
+      chip.title = t.name;
+    } else {
+      chip = el('span', 'me-tag' + (t.local ? ' local' : ''), t.name);
+    }
+    chip.append(iconButton('', 'Remove ' + t.name, 'fa-xmark', function() { api('tag', {name: t.name, remove: true}); }));
+    return chip;
+  }
+  function renderTlp() {
+    var box = document.getElementById('ed-tlp');
+    box.replaceChildren();
+    var current = ((view.tags.filter(isTlp)[0] || {}).name || '').toLowerCase().slice(4);
+    var seg = el('span', 'ed-tlp');
+    seg.setAttribute('role', 'group');
+    seg.setAttribute('aria-label', 'TLP of the event');
+    LEVELS.forEach(function(level) {
+      var b = button('tlp-' + level.replace('+', '-') + (level === current ? ' on' : ''), level.toUpperCase(), function() {
+        if (level !== current) api('tag', {name: 'tlp:' + level});
+      });
+      b.setAttribute('aria-pressed', level === current ? 'true' : 'false');
+      b.disabled = LEVELS.indexOf(level) < LEVELS.indexOf(data.article_tlp);
+      if (b.disabled) b.title = 'The article is TLP:' + data.article_tlp.toUpperCase() + '; the event cannot be less strict.';
+      seg.append(b);
+    });
+    box.append(seg);
+  }
+  function renderLanes() {
+    var box = document.getElementById('ed-lanes');
+    box.replaceChildren();
+    var tags = view.tags.filter(function(t) { return !isTlp(t); });
+    [['Global', 'Go with the event to every server it is pushed to.', tags.filter(function(t) { return !t.local && !t.own; })],
+     ['Local', 'Stay on the server it is pushed to, and are not shared on from there. A workflow state is always local.',
+      tags.filter(function(t) { return t.local && !t.own; })],
+     ['zsazsa\u2019s own', 'Local tags on this draft on zsazsa\u2019s MISP. They mark it as an extraction and whether it was pushed, keep it out of the indicator feeds, and are never pushed.',
+      tags.filter(function(t) { return t.own; })]].forEach(function(lane) {
+      var row = el('div', 'ed-lane'), h = el('div', 'ed-lane-h', lane[0]), chips = el('div', 'me-tags');
+      h.append(el('small', '', lane[1]));
+      if (!lane[2].length) chips.append(el('span', 'text-muted small', 'none'));
+      lane[2].forEach(function(t) { chips.append(tagChip(t)); });
+      row.append(h, chips);
+      box.append(row);
+    });
+  }
+  function renderPickers() {
+    var box = document.getElementById('ed-pickers');
+    box.replaceChildren();
+    PICKERS.forEach(function(p) {
+      var on = panel && panel.picker.id === p.id;
+      var b = button('ed-picker' + (on ? ' active' : ''), p.label, function() {
+        panel = on ? null : {picker: p, q: '', local: false, pending: {}, labels: {}, groups: null};
+        renderPickers();
+        renderPanel();
+        if (panel) loadPanel();
+      }, p.icon);
+      b.setAttribute('aria-expanded', on ? 'true' : 'false');
+      box.append(b);
+    });
+  }
+  /* The tags on the event a picker is about: its galaxies, or for Tags the
+     plain tags, not the TLP and not zsazsa's own. */
+  function prefixes(picker) {
+    if (picker.prefixes) return picker.prefixes;
+    // Those of its list, and those the extraction can add that the list has not.
+    var seen = {};
+    (data.scope[picker.scope] || []).forEach(function(i) { seen[i.tag.slice(0, i.tag.indexOf('=') + 1)] = true; });
+    return Object.keys(seen).concat(picker.also || []);
+  }
+  function pickerTags(picker) {
+    if (picker.id === 'tags') return view.tags.filter(function(t) { return !t.galaxy && !t.own && !isTlp(t); });
+    var mine = prefixes(picker);
+    return view.tags.filter(function(t) { return mine.some(function(p) { return t.name.indexOf(p) === 0; }); });
+  }
+  var panelTimer = 0;
+  function loadPanel() {
+    var asked = panel, q = panel.q;
+    // An item the event has, matched however its tag is cased there, acts on
+    // the tag as the event has it, as on Data collection.
+    var onEvent = {};
+    view.tags.forEach(function(t) { onEvent[t.name.toLowerCase()] = t.name; });
+    var wanted = q.trim().toLowerCase();
+    var load = asked.picker.scope
+      ? Promise.resolve([{label: asked.picker.label, items: (data.scope[asked.picker.scope] || [])
+          .filter(function(i) { return i.value.toLowerCase().indexOf(wanted) !== -1; })
+          .map(function(i) { return {name: i.tag, label: i.value}; })}])
+      : asked.picker.id === 'tags'
+      ? get('/tags?q=' + encodeURIComponent(q)).then(function(r) {
+          // By taxonomy, and the other tags of zsazsa's MISP last, as they are.
+          var groups = {}, other = [];
+          r.tags.forEach(function(t) {
+            if (!t.taxonomy) { other.push({name: t.name, label: t.name, localOnly: t.local_only}); return; }
+            var ns = t.name.slice(0, t.name.indexOf(':'));
+            (groups[ns] = groups[ns] || []).push({name: t.name, label: t.name.slice(ns.length + 1), localOnly: t.local_only});
+          });
+          var out = Object.keys(groups).sort(function(a, b) { return a.toLowerCase().localeCompare(b.toLowerCase()); })
+            .map(function(ns) { return {label: ns, items: groups[ns]}; });
+          if (other.length) out.push({label: 'Other tags on zsazsa’s MISP', items: other});
+          return out;
+        })
+      : Promise.all(asked.picker.galaxies.map(function(g) {
+          return get('/galaxy?galaxy=' + encodeURIComponent(g) + '&q=' + encodeURIComponent(q)).then(function(r) {
+            return {label: data.galaxies[g], items: r.clusters.map(function(c) { return {name: c.tag, label: c.value}; })};
+          });
+        }));
+    load.then(function(groups) {
+      if (panel !== asked || panel.q !== q) return;
+      groups.forEach(function(g) {
+        g.items.forEach(function(i) {
+          var had = onEvent[i.name.toLowerCase()];
+          i.onEvent = !!had;
+          if (had) i.name = had;
+        });
+      });
+      panel.groups = groups.filter(function(g) { return g.items.length; });
+      renderPanelList();
+    }).catch(function(err) { say(err.message, true); });
+  }
+  /* The panel is the scope panel of a Data collection row: the same markup and
+     look. What the event has is ticked and listed as a chip whose cross
+     removes it at once; a tick added or taken away waits for Apply. */
+  function renderPanel() {
+    var box = document.getElementById('ed-panel');
+    box.replaceChildren();
+    box.hidden = !panel;
+    if (!panel) return;
+    var head = el('div', 'scope-panel-header');
+    var mark = icon(panel.picker.icon + ' me-1');
+    mark.style.color = 'var(--accent-blue)';
+    mark.style.fontSize = '.8rem';
+    head.append(mark, el('span', 'scope-panel-type-label', panel.picker.label));
+    var q = el('input', 'scope-panel-search');
+    q.value = panel.q;
+    q.placeholder = 'Filter…';
+    q.autocomplete = 'off';
+    q.setAttribute('aria-label', 'Filter ' + panel.picker.label.toLowerCase());
+    q.addEventListener('input', function() {
+      panel.q = q.value;
+      clearTimeout(panelTimer);
+      panelTimer = setTimeout(loadPanel, 200);
+    });
+    head.append(q);
+    if (panel.picker.id === 'tags') {
+      // The two-way toggle of Data collection's filters.
+      var scope = el('span', 'd-inline-flex align-items-center gap-1');
+      scope.setAttribute('role', 'group');
+      scope.setAttribute('aria-label', 'Add as');
+      ['Global', 'Local'].forEach(function(name) {
+        var on = (name === 'Local') === panel.local;
+        var b = button('btn btn-xs ' + (on ? 'btn-secondary' : 'btn-outline-secondary'), name, function() {
+          panel.local = name === 'Local';
+          renderPanel();
+        });
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        scope.append(b);
+      });
+      head.append(scope);
+    }
+    var apply = button('btn btn-xs btn-success scope-apply-btn ms-2', 'Apply', function() {
+      // What is ticked and unticked now, not when the panel was drawn.
+      var adds = [], drops = [];
+      Object.keys(panel.pending).forEach(function(n) { (panel.pending[n] === 'add' ? adds : drops).push(n); });
+      if (!adds.length && !drops.length) return;
+      api('tag', {names: adds, drop: drops, local: panel.picker.id === 'tags' && panel.local},
+          function() { panel.pending = {}; });
+    }, 'fa-check');
+    apply.id = 'ed-panel-apply';
+    apply.title = 'Apply the changes to the event';
+    var close = button('btn btn-xs btn-link text-muted p-0 ms-2 scope-close-btn', '', function() {
+      panel = null;
+      renderPickers();
+      renderPanel();
+    }, 'fa-xmark fa-sm');
+    close.setAttribute('aria-label', 'Close');
+    head.append(apply, close);
+    var chips = el('div', 'scope-selected-chips');
+    chips.id = 'ed-panel-chips';
+    box.append(head, chips, el('div', 'ed-panel-list'));
+    if (panel.picker.id === 'tags') {
+      box.append(el('div', 'ctx-help mb-0 mt-2', 'The tags of the taxonomies on zsazsa’s MISP. A tag MISP allows only as a local one is added as local, whatever Global or Local says. Type in the filter to find any other tag, or a new one such as workflow:todo="review", and tick it.'));
+    }
+    renderPanelList();
+  }
+  function panelChip(label, title, onRemove) {
+    var chip = el('span', 'scope-chip'), remove = el('button', 'scope-chip-remove', '×');
+    chip.title = title;
+    chip.dataset.chipTag = title;
+    remove.type = 'button';
+    remove.title = 'Remove';
+    remove.setAttribute('aria-label', 'Remove ' + title);
+    remove.addEventListener('click', onRemove);
+    chip.append(icon('fa-circle-nodes fa-xs'), document.createTextNode(label), remove);
+    return chip;
+  }
+  function renderPanelList() {
+    var box = document.querySelector('#ed-panel .ed-panel-list');
+    if (!box || !panel) return;
+    box.replaceChildren();
+    var chips = document.getElementById('ed-panel-chips');
+    chips.replaceChildren();
+    pickerTags(panel.picker).forEach(function(t) {
+      if (panel.pending[t.name] === 'remove') return;
+      var label = t.galaxy ? clusterName(t.name) : t.name + (t.local ? ' · local' : '');
+      chips.append(panelChip(label, t.name, function() { api('tag', {name: t.name, remove: true}); }));
+    });
+    Object.keys(panel.pending).forEach(function(n) {
+      if (panel.pending[n] !== 'add') return;
+      var t = panel.labels[n] || {label: n};
+      chips.append(panelChip(t.label + (t.localOnly || panel.local ? ' · local' : ''), n, function() {
+        delete panel.pending[n];
+        renderPanelList();
+      }));
+    });
+    document.getElementById('ed-panel-apply').disabled = !Object.keys(panel.pending).length;
+    if (!panel.groups) { box.append(el('span', 'text-muted small', 'Loading…')); return; }
+    var typed = panel.q.trim(), groups = panel.groups.slice();
+    if (panel.picker.id === 'tags' && typed.indexOf(':') > 0 && !groups.some(function(g) { return g.items.some(function(i) { return i.name === typed; }); })) {
+      groups.unshift({label: 'typed', items: [{name: typed, label: typed}]});
+    }
+    if (!groups.length) box.append(el('span', 'text-muted small', 'Nothing matches.'));
+    groups.forEach(function(g) {
+      var list = el('div', 'scope-item-list');
+      g.items.forEach(function(i) {
+        var item = el('label', 'scope-item'), tick = el('input');
+        tick.type = 'checkbox';
+        tick.checked = (i.onEvent && panel.pending[i.name] !== 'remove') || panel.pending[i.name] === 'add';
+        tick.addEventListener('change', function() {
+          if (tick.checked === !!i.onEvent) delete panel.pending[i.name];
+          else panel.pending[i.name] = tick.checked ? 'add' : 'remove';
+          panel.labels[i.name] = {label: i.label, localOnly: i.localOnly};
+          renderPanelList();
+        });
+        item.title = i.name;
+        item.append(tick, el('span', '', i.label));
+        if (i.localOnly) item.append(el('span', 'scope-item-note', 'local only'));
+        list.append(item);
+      });
+      if (groups.length > 1) box.append(el('div', 'scope-item-group', g.label));
+      box.append(list);
+    });
+  }
+  function renderTags() { renderTlp(); renderLanes(); renderPickers(); renderPanel(); if (panel) loadPanel(); }
+
+  /* Attributes, as MISP lists them. The form to add more opens from the header. */
+  function typeOptions() { return Object.keys(data.types).sort().map(function(t) { return [t, t]; }); }
+  function categorySelect(type, value) {
+    var t = data.types[type] || {categories: []};
+    return select(t.categories.map(function(c) { return [c, c]; }), value || t.default);
+  }
+  function distSelect(value) {
+    return select(Object.keys(data.distributions).map(function(k) { return [k, data.distributions[k]]; }), value == null ? 5 : value);
+  }
+  function renderAttrs() {
+    document.getElementById('ed-attr-n').textContent = view.attributes.length;
+    var table = document.getElementById('ed-attrs');
+    table.replaceChildren();
+    var head = el('thead'), hr = el('tr');
+    var all = el('input', 'form-check-input');
+    all.type = 'checkbox';
+    all.setAttribute('aria-label', 'Select every attribute');
+    all.checked = view.attributes.length > 0 && view.attributes.every(function(a) { return picked[a.uuid]; });
+    all.addEventListener('change', function() { view.attributes.forEach(function(a) { picked[a.uuid] = all.checked; }); renderAttrs(); });
+    var th = el('th'); th.append(all); hr.append(th);
+    ['Category', 'Type', 'Value', 'Comment', 'IDS', 'Correlate', ''].forEach(function(t) { hr.append(el('th', '', t)); });
+    head.append(hr);
+    var body = el('tbody');
+    if (!view.attributes.length) {
+      var tr = el('tr'), td = el('td', 'text-muted', 'No attribute.');
+      td.colSpan = 8; tr.append(td); body.append(tr);
+    }
+    view.attributes.forEach(function(a) { body.append(editing.attr === a.uuid ? attrEdit(a) : attrRow(a)); });
+    table.append(head, body);
+    var bulk = document.getElementById('ed-bulk');
+    bulk.replaceChildren();
+    var chosen = view.attributes.filter(function(a) { return picked[a.uuid]; }).map(function(a) { return a.uuid; });
+    bulk.append(el('span', 'text-muted small', chosen.length + ' selected'));
+    [['to_ids_on', 'to_ids on', 'fa-toggle-on'], ['to_ids_off', 'to_ids off', 'fa-toggle-off'], ['delete', 'Delete', 'fa-trash']].forEach(function(b) {
+      var btn = button('zs-pill zs-pill-sm', b[1], function() {
+        if (b[0] === 'delete' && !window.confirm('Delete ' + chosen.length + ' attribute(s) from the draft?')) return;
+        api('attributes', {uuids: chosen, action: b[0]}, function() { picked = {}; });
+      }, b[2]);
+      btn.disabled = !chosen.length;
+      bulk.append(btn);
+    });
+    var open = button('btn btn-sm ' + (editing.addAttr ? 'btn-outline-secondary' : 'btn-outline-primary'),
+                      editing.addAttr ? 'Close' : 'Add attributes', function() {
+      editing.addAttr = !editing.addAttr;
+      renderAttrs();
+    }, editing.addAttr ? 'fa-xmark' : 'fa-plus');
+    bulk.append(open);
+    renderAttrAdd();
+  }
+  function attrRow(a) {
+    var tr = el('tr'), td = el('td'), box = el('input', 'form-check-input');
+    tr.id = 'a-' + a.uuid;
+    box.type = 'checkbox';
+    box.checked = !!picked[a.uuid];
+    box.setAttribute('aria-label', 'Select ' + a.value);
+    box.addEventListener('change', function() { picked[a.uuid] = box.checked; renderAttrs(); });
+    td.append(box);
+    var ids = el('input', 'form-check-input');
+    ids.type = 'checkbox';
+    ids.checked = !!a.to_ids;
+    ids.setAttribute('aria-label', 'to_ids of ' + a.value);
+    ids.addEventListener('change', function() {
+      api('attribute', {uuid: a.uuid, type: a.type, category: a.category, value: a.value, comment: a.comment,
+                        to_ids: ids.checked, correlation: a.correlation, distribution: a.distribution});
+    });
+    var idsTd = el('td'); idsTd.append(ids);
+    var acts = el('td', 'text-nowrap');
+    acts.append(iconButton('', 'Edit ' + a.value, 'fa-pen', function() { editing.attr = a.uuid; renderAttrs(); }),
+                iconButton('del', 'Delete ' + a.value, 'fa-trash', function() {
+                  if (window.confirm('Delete ' + a.value + ' from the draft?')) api('attribute', {uuid: a.uuid, delete: true});
+                }));
+    tr.append(td, el('td', '', a.category), el('td', '', a.type), el('td', 'val', a.value), el('td', 'small', a.comment),
+              idsTd, el('td', 'small text-muted', a.correlation ? 'yes' : 'no'), acts);
+    return tr;
+  }
+  function attrEdit(a) {
+    var tr = el('tr', 'is-edit');
+    var type = select(typeOptions(), a.type), category = categorySelect(a.type, a.category);
+    type.addEventListener('change', function() { var c = categorySelect(type.value); category.replaceWith(c); category = c; });
+    var value = input(a.value), comment = input(a.comment), ids = check('to_ids', a.to_ids), corr = check('correlate', a.correlation);
+    var dist = distSelect(a.distribution);
+    var acts = el('td', 'text-nowrap');
+    acts.append(button('btn btn-sm btn-primary py-0', 'Save', function() {
+      api('attribute', {uuid: a.uuid, type: type.value, category: category.value, value: value.value, comment: comment.value,
+                        to_ids: ids.box.checked, correlation: corr.box.checked, distribution: Number(dist.value)},
+          function() { editing.attr = ''; });
+    }), button('btn btn-sm btn-link py-0', 'Cancel', function() { editing.attr = ''; renderAttrs(); }));
+    var c1 = el('td'), c2 = el('td'), c3 = el('td'), c4 = el('td'), c5 = el('td'), c6 = el('td');
+    c1.append(category); c2.append(type); c3.append(value); c4.append(comment); c5.append(ids); c6.append(corr, dist);
+    tr.append(el('td'), c1, c2, c3, c4, c5, c6, acts);
+    return tr;
+  }
+  function renderAttrAdd() {
+    var box = document.getElementById('ed-attr-add');
+    box.replaceChildren();
+    box.hidden = !editing.addAttr;
+    if (!editing.addAttr) return;
+    var type = select(typeOptions(), 'domain'), category = categorySelect('domain');
+    type.addEventListener('change', function() { var c = categorySelect(type.value); category.replaceWith(c); category = c; });
+    var values = el('textarea', 'form-control form-control-sm');
+    values.rows = 2;
+    values.placeholder = 'One value per line. Defanged values are refanged.';
+    var comment = input(''), ids = check('to_ids', false), corr = check('correlate', true), dist = distSelect(5);
+    var add = button('btn btn-sm btn-primary', 'Add', function() {
+      api('attribute', {type: type.value, category: category.value, value: values.value, comment: comment.value,
+                        to_ids: ids.box.checked, correlation: corr.box.checked, distribution: Number(dist.value)},
+          function() { editing.addAttr = false; });
+    }, 'fa-plus');
+    var foot = el('div', 'wide d-flex justify-content-between align-items-center gap-3');
+    var switches = el('div', 'd-flex gap-3');
+    switches.append(ids, corr);
+    foot.append(switches, add);
+    box.append(field('Type', type), field('Category', category), field('Distribution', dist),
+               field('Value', values, 'wide'), field('Comment', comment, 'wide'), foot);
+  }
+
+  /* Objects: one line each, opened to see or change their fields and references. */
+  function targets(exceptUuid) {
+    var out = [];
+    view.objects.forEach(function(o) { if (o.uuid !== exceptUuid) out.push([o.uuid, o.name + ' ' + ((o.fields[0] || {}).value || '')]); });
+    view.attributes.forEach(function(a) { out.push([a.uuid, a.type + ' ' + a.value]); });
+    return out;
+  }
+  function renderObjects() {
+    document.getElementById('ed-obj-n').textContent = view.objects.length;
+    var add = document.getElementById('ed-obj-add');
+    add.replaceChildren(icon((editing.tplPicker ? 'fa-xmark' : 'fa-plus') + ' me-1'), document.createTextNode(editing.tplPicker ? 'Close' : 'Add object'));
+    add.onclick = function() { editing.tplPicker = !editing.tplPicker; newObject = null; renderObjects(); };
+    var box = document.getElementById('ed-objects');
+    box.replaceChildren();
+    if (editing.tplPicker && !newObject) box.append(templatePicker());
+    if (newObject) box.append(objectForm(null));
+    if (!view.objects.length && !newObject) box.append(el('p', 'text-muted small m-3', 'No object yet.'));
+    view.objects.forEach(function(o) { box.append(editing.obj === o.uuid ? objectForm(o) : objectRow(o)); });
+  }
+  function templatePicker() {
+    var picker = el('div', 'ed-tplpick');
+    var search = input(tplQuery);
+    search.placeholder = 'Find a template, such as file, domain-ip or malware';
+    search.setAttribute('aria-label', 'Find an object template');
+    var grid = el('div', 'tpl mt-2');
+    function fill() {
+      grid.replaceChildren();
+      var q = search.value.trim().toLowerCase();
+      tplQuery = search.value;
+      var list = q ? data.templates.filter(function(t) { return t.name.indexOf(q) !== -1 || (t.description || '').toLowerCase().indexOf(q) !== -1; })
+                   : COMMON.map(function(n) { return data.templates.filter(function(t) { return t.name === n; })[0]; }).filter(Boolean);
+      list.slice(0, 40).forEach(function(t) {
+        var b = el('button');
+        b.type = 'button';
+        b.append(el('b', '', t.name), el('small', '', t.description));
+        b.addEventListener('click', function() {
+          get('/template/' + encodeURIComponent(t.name)).then(function(r) { newObject = {template: r.template, fields: []}; renderObjects(); });
+        });
+        grid.append(b);
+      });
+    }
+    search.addEventListener('input', fill);
+    fill();
+    picker.append(search, grid);
+    return picker;
+  }
+  function objectRow(o) {
+    var open = !!editing.open[o.uuid];
+    var row = el('div', 'ed-obj' + (open ? ' open' : ''));
+    row.id = 'o-' + o.uuid;
+    var first = o.fields[0] || {};
+    var meta = o.fields.length + (o.fields.length === 1 ? ' field' : ' fields') + ' \u00b7 ' +
+               (o.references.length ? o.references.length + (o.references.length === 1 ? ' reference' : ' references') : 'no reference');
+    var acts = el('span', 'text-nowrap');
+    acts.append(iconButton('', (open ? 'Fold ' : 'Open ') + o.name + ' ' + (first.value || ''), open ? 'fa-chevron-up' : 'fa-chevron-down', function() {
+      editing.open[o.uuid] = !open;
+      renderObjects();
+    }), iconButton('', 'Edit the fields of ' + o.name, 'fa-pen', function() {
+      get('/template/' + encodeURIComponent(o.name)).then(function(r) { editing.obj = o.uuid; editing.tpl = r.template; renderObjects(); })
+        .catch(function(err) { say(err.message, true); });
+    }), iconButton('del', 'Delete ' + o.name + ' ' + (first.value || ''), 'fa-trash', function() {
+      if (window.confirm('Delete this ' + o.name + ' object from the draft?')) api('object', {uuid: o.uuid, delete: true});
+    }));
+    row.append(el('b', '', o.name), el('span', 'ed-obj-v', first.value || o.comment || ''), el('span', 'ed-obj-meta', meta), acts);
+    if (!open) return row;
+    var detail = el('div', 'ed-obj-detail');
+    o.fields.forEach(function(f) {
+      detail.append(el('span', 'text-muted', f.relation), el('code', '', f.value), el('span', 'small text-muted', f.to_ids ? 'to_ids' : ''));
+    });
+    if (o.comment) detail.append(el('span', 'text-muted', 'comment'), el('span', '', o.comment), el('span'));
+    o.references.forEach(function(r) {
+      var ref = el('span');
+      ref.append(el('span', 'rel-type', r.type), document.createTextNode(' ' + r.target_label));
+      detail.append(el('span', 'text-muted', 'reference'), ref,
+                    iconButton('del', 'Delete the reference', 'fa-xmark', function() { api('reference', {object: o.uuid, reference: r.uuid, delete: true}); }));
+    });
+    var choices = targets(o.uuid);
+    if (choices.length) {
+      var rtype = select(data.relationships.map(function(r) { return [r, r]; }), 'related-to');
+      var target = select(choices, '');
+      rtype.setAttribute('aria-label', 'Relationship'); target.setAttribute('aria-label', 'Referenced object or attribute');
+      var add = el('span', 'd-flex gap-2');
+      add.append(rtype, target);
+      detail.append(el('span', 'text-muted', 'add a reference'), add,
+                    iconButton('', 'Add the reference', 'fa-plus', function() { api('reference', {object: o.uuid, type: rtype.value, target: target.value}); }));
+    }
+    row.append(detail);
+    return row;
+  }
+  function objectForm(o) {
+    var tpl = o ? editing.tpl : newObject.template;
+    var card = el('div', 'me-obj is-edit m-2');
+    var h = el('div', 'me-obj-h');
+    h.append(el('span', '', (o ? 'Edit ' : 'New ') + tpl.name), el('span', '', tpl.description));
+    card.append(h);
+    var rows = o ? o.fields.map(function(f) { return {uuid: f.uuid, relation: f.relation, value: f.value, to_ids: f.to_ids}; })
+                 : newObject.fields;
+    if (!o && !rows.length) {
+      tpl.fields.slice(0, 3).forEach(function(f) { rows.push({uuid: '', relation: f.relation, value: '', to_ids: false}); });
+    }
+    var list = el('div');
+    function draw() {
+      list.replaceChildren();
+      rows.forEach(function(r, n) {
+        var row = el('div', 'oa');
+        var rel = select(tpl.fields.map(function(f) { return [f.relation, f.relation + ' (' + f.type + ')']; }), r.relation);
+        rel.addEventListener('change', function() { r.relation = rel.value; });
+        var val = input(r.value);
+        val.addEventListener('input', function() { r.value = val.value; });
+        var ids = check('to_ids', r.to_ids);
+        ids.box.addEventListener('change', function() { r.to_ids = ids.box.checked; });
+        rel.setAttribute('aria-label', 'Field'); val.setAttribute('aria-label', 'Value');
+        row.append(rel, val, ids, iconButton('del', 'Remove the field', 'fa-xmark', function() { rows.splice(n, 1); draw(); }));
+        list.append(row);
+      });
+    }
+    draw();
+    card.append(list);
+    var comment = input(o ? o.comment : '');
+    comment.placeholder = 'Comment';
+    comment.setAttribute('aria-label', 'Comment');
+    var foot = el('div', 'oa');
+    var required = (tpl.required || []).concat(tpl.required_one_of.length ? ['one of ' + tpl.required_one_of.join(', ')] : []);
+    foot.append(button('zs-pill zs-pill-sm', 'Add a field', function() { rows.push({uuid: '', relation: tpl.fields[0].relation, value: '', to_ids: false}); draw(); }, 'fa-plus'),
+                comment, button('btn btn-sm btn-primary py-0', 'Save', function() {
+                  var body = {fields: rows, comment: comment.value};
+                  if (o) body.uuid = o.uuid; else body.template = tpl.name;
+                  api('object', body, function() { editing.obj = ''; newObject = null; editing.tplPicker = false; });
+                }), button('btn btn-sm btn-link py-0', 'Cancel', function() { editing.obj = ''; newObject = null; renderObjects(); }));
+    card.append(foot);
+    if (required.length) card.append(el('div', 'me-ref', 'MISP needs: ' + required.join('; ')));
+    return card;
+  }
+
+  /* Event reports, one line each. The original article is kept as the scraper stored it. */
+  function renderReports() {
+    document.getElementById('ed-rep-n').textContent = view.reports.length;
+    document.getElementById('ed-rep-add').onclick = function() { editing.report = 'new'; renderReports(); };
+    var box = document.getElementById('ed-reports');
+    box.replaceChildren();
+    if (editing.report === 'new') {
+      var fresh = el('div', 'ed-rep');
+      fresh.append(reportForm(null));
+      box.append(fresh);
+    }
+    if (!view.reports.length && editing.report !== 'new') box.append(el('p', 'text-muted small m-3', 'No report.'));
+    view.reports.forEach(function(r) {
+      var row = el('div', 'ed-rep'), title = el('span');
+      var size = (r.content || '').length.toLocaleString('en-GB') + ' characters';
+      title.append(el('b', '', r.name), el('small', '', r.original ? size + ', as the scraper stored it. It can be removed, not edited.' : size));
+      var shown = editing.showReport === r.uuid;
+      var acts = el('span', 'text-nowrap');
+      acts.append(iconButton('', (shown ? 'Hide ' : 'Read ') + r.name, shown ? 'fa-eye-slash' : 'fa-eye', function() {
+        editing.showReport = shown ? '' : r.uuid;
+        renderReports();
+      }));
+      if (!r.original) acts.append(iconButton('', 'Edit ' + r.name, 'fa-pen', function() { editing.report = r.uuid; renderReports(); }));
+      acts.append(iconButton('del', 'Delete ' + r.name, 'fa-trash', function() {
+        if (window.confirm('Delete the report "' + r.name + '" from the draft?')) api('report', {uuid: r.uuid, delete: true});
+      }));
+      row.append(title, acts);
+      if (editing.report === r.uuid) {
+        row.append(reportForm(r));
+      } else if (shown) {
+        var md = el('div', 'report-md-body ed-rep-body');
+        zsazsaRenderMarkdown(md, r.content, '');
+        row.append(md);
+      }
+      box.append(row);
+    });
+  }
+  function reportForm(r) {
+    var form = el('div', 'd-grid gap-2 ed-rep-body');
+    var name = input(r ? r.name : ''), text = el('textarea', 'form-control form-control-sm');
+    name.placeholder = 'Name'; name.setAttribute('aria-label', 'Report name');
+    text.rows = 10; text.value = r ? r.content : ''; text.setAttribute('aria-label', 'Report text, in Markdown');
+    var foot = el('div', 'd-flex gap-2 justify-content-end');
+    foot.append(button('btn btn-sm btn-link', 'Cancel', function() { editing.report = ''; renderReports(); }),
+                button('btn btn-sm btn-primary', 'Save', function() {
+                  api('report', {uuid: r ? r.uuid : '', name: name.value, content: text.value}, function() { editing.report = ''; });
+                }));
+    form.append(name, text, foot);
+    return form;
+  }
+
+  /* The draft's state, what changed, the MISP JSON and the counts. */
+  function renderSide() {
+    document.getElementById('ed-state').textContent = view.state === 'pushed' ? 'Pushed; a change here goes out with the next push' : 'In review, not pushed yet';
+    var list = document.getElementById('ed-changes');
+    list.replaceChildren();
+    document.getElementById('ed-chg-n').textContent = view.changes.length;
+    if (!view.changes.length) list.append(el('li', 'text-muted', 'No change yet.'));
+    view.changes.forEach(function(c) {
+      var li = el('li', '', c.details || c.action);
+      li.append(el('small', '', c.action + ' \u00b7 ' + c.user + ' \u00b7 ' + c.at.replace('T', ' ')));
+      list.append(li);
+    });
+    var pre = document.getElementById('ed-json');
+    pre.replaceChildren();
+    var json = view.misp_json, re = /("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b/g, at = 0, m;
+    while ((m = re.exec(json))) {
+      if (m.index > at) pre.append(document.createTextNode(json.slice(at, m.index)));
+      pre.append(el('span', m[3] ? 'b' : m[2] ? 'k' : 's', m[0]));
+      at = re.lastIndex;
+    }
+    pre.append(document.createTextNode(json.slice(at)));
+    var c = view.counts;
+    document.getElementById('ed-counts').textContent = c.attributes + ' attributes \u00b7 ' + c.objects + ' objects \u00b7 ' +
+      c.galaxies + ' galaxies \u00b7 ' + c.tags + ' tags \u00b7 ' + c.references + ' references \u00b7 ' + c.reports + ' reports \u00b7 ' + c.to_ids + ' with to_ids';
+  }
+  ['changes', 'json'].forEach(function(name) {
+    document.getElementById('ed-tab-' + name).addEventListener('click', function() {
+      ['changes', 'json'].forEach(function(other) {
+        document.getElementById('ed-tab-' + other).setAttribute('aria-selected', other === name ? 'true' : 'false');
+        document.getElementById('ed-pane-' + other).hidden = other !== name;
+      });
+    });
+  });
+  function render() { renderEvent(); renderTags(); renderAttrs(); renderObjects(); renderReports(); renderSide(); }
+  render();
+  say(view.state === 'pushed' ? 'Pushed. A change here goes out with the next push.' : 'Not pushed yet');
+  var target = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+  if (target) target.scrollIntoView();
+})();
+</script>
+{% endblock %}

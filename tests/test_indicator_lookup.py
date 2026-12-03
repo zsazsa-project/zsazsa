@@ -392,7 +392,8 @@ class Pages(unittest.TestCase):
         reports = [{"name": "Article", "content": "Server at 45.227.254[.]43", "date": "", "tags": []}]
         with mock.patch.object(data_collection, "_find_source", return_value=src), \
              mock.patch.object(data_collection, "_event_with_reports", return_value=(event, reports, None)), \
-             mock.patch.object(data_collection, "_draft_briefings", return_value=[]):
+             mock.patch.object(data_collection, "_draft_briefings", return_value=[]), \
+             mock.patch.object(data_collection, "_extraction", return_value={"job": "", "has_article": True}):
             response = self.client.get(f"/collection/{UUID}?source={src['id']}")
         self.assertEqual(response.status_code, 200)
         return response.data.decode()

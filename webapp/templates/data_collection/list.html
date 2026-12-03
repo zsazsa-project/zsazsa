@@ -39,6 +39,10 @@
     <li><a class="dropdown-item create-product-item" href="#" data-product-action="detection-eng"><i class="fas fa-crosshairs me-2"></i>Detection engineering request</a></li>
     <li><hr class="dropdown-divider"></li>
     <li><a class="dropdown-item create-product-item" href="#" data-product-action="threat-landscape-report"><i class="fas fa-map me-2"></i>Add to threat landscape queue</a></li>
+    <li><hr class="dropdown-divider"></li>
+    <li><button type="button" class="dropdown-item" id="create-misp-event-item" data-url="{{ url_for('article_events.start') }}">
+      <i class="fas fa-diagram-project me-2"></i>Create a MISP event
+      <small class="text-muted" id="create-misp-event-hint" hidden>(one article at a time)</small></button></li>
   </ul>
 </div>
 {% endblock %}
@@ -270,11 +274,14 @@
 
 {% include "data_collection/_filter_panels.html" %}
 
+<div id="list-xr">{% include "data_collection/_extract_progress.html" %}</div>
+
 {% include "data_collection/_list_table.html" %}
 {% endblock %}
 
 {% block scripts %}
 {% include "_indicator_lookup.html" %}
+{% include "data_collection/_extract_js.html" %}
 {% include "data_collection/_list_js.html" %}
 <script>
 /* ── Toolbar behaviour: filter button states, preview, bulk reject ── */
