@@ -135,13 +135,13 @@ def save_review(uuid):
     data, err = json_body()
     if err:
         return err
-    _draft_or_404(uuid)
+    event = _draft_or_404(uuid)
     try:
         view = article_events.save_review(uuid, data, misp_session.current_user_email())
     except ExtractionError as exc:
         return _error(exc)
     except RuntimeError:
-        logger.exception("article extraction %s: the review could not be saved", uuid)
+        logger.exception("article extraction %s: the review could not be saved", event.uuid)
         return _error("MISP refused a change, so the review is saved up to that point. The log says why.", 502)
     return jsonify({"ok": True, "view": view})
 
@@ -188,13 +188,13 @@ def edit(uuid, kind):
     data, err = json_body()
     if err:
         return err
-    _draft_or_404(uuid)
+    event = _draft_or_404(uuid)
     try:
         change(uuid, data, misp_session.current_user_email())
     except ExtractionError as exc:
         return _error(exc)
     except RuntimeError:
-        logger.exception("article extraction %s: a %s change was refused", uuid, kind)
+        logger.exception("article extraction %s: %s was refused", event.uuid, change.__name__)
         return _error("MISP refused the change. The log says why.", 502)
     return jsonify({"ok": True, "view": _editor_data(article_events.get_draft(uuid))})
 
@@ -249,7 +249,7 @@ def push(uuid):
     data, err = json_body()
     if err:
         return err
-    _draft_or_404(uuid)
+    event = _draft_or_404(uuid)
     try:
         answer = article_events.push(uuid, data, misp_session.current_user_email(),
                                      misp_session.current_user_can_publish())
@@ -258,7 +258,7 @@ def push(uuid):
     except RuntimeError:
         # zsazsa's own MISP refused to read the draft or to record the push,
         # which may have gone out. Pushing again updates the event there.
-        logger.exception("article extraction %s: the push could not be done or recorded", uuid)
+        logger.exception("article extraction %s: the push could not be done or recorded", event.uuid)
         return _error("zsazsa's own MISP refused a change, so the push may not be recorded. Push again: an event "
                       "pushed before is updated there. The log says why.", 502)
     # The dialog closes on success and the page opens on the line that says

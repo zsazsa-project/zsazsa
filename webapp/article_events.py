@@ -258,10 +258,11 @@ def templates() -> list:
 
 def template(name: str) -> dict | None:
     """One template's fields: relation, attribute type, whether it may repeat."""
-    # Only a name PyMISP lists, so the name cannot point anywhere else.
-    if name not in os.listdir(_TEMPLATES):
+    # The path is the one of a template PyMISP lists, never built from the name.
+    path = {n: os.path.join(_TEMPLATES, n, "definition.json") for n in os.listdir(_TEMPLATES)}.get(name)
+    if path is None:
         return None
-    with open(os.path.join(_TEMPLATES, name, "definition.json")) as fh:
+    with open(path) as fh:
         d = json.load(fh)
     fields = [{"relation": rel, "type": a["misp-attribute"], "multiple": bool(a.get("multiple")),
                "priority": a.get("ui-priority", 0), "description": a.get("description", "")}
@@ -1494,10 +1495,10 @@ def push(uuid: str, data: dict, user: str, may_publish: bool) -> dict:
                 there = misp_store._check(misp.get_event(uuid, pythonify=True), "read the event there")
                 published = misp_store.publish_event(misp, there, f"the extracted event {uuid} on {target['label']}")
         except RuntimeError as exc:
-            logger.warning("article extraction %s: the push to %s failed: %s", uuid, target["label"], exc)
+            logger.warning("article extraction %s: the push to %s failed: %s", event.uuid, target["label"], exc)
             raise ExtractionError(f"{target['label']} refused the event. The log says why.") from None
         except _UNREACHABLE as exc:
-            logger.warning("article extraction %s: the push to %s failed: %s", uuid, target["label"], exc)
+            logger.warning("article extraction %s: the push to %s failed: %s", event.uuid, target["label"], exc)
             raise TargetUnreachable(f"{target['label']} stopped answering during the push. Push again; "
                                     f"the event there is updated.") from None
         own = misp_store._misp()
