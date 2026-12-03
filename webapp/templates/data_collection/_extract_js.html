@@ -2,15 +2,18 @@
 /* Extracting an article into a MISP event, or extracting it again from the
    review: start the job, follow its steps and open the review when it is done.
    The preview pane on Data collection hands the same button over for each event
-   it shows, so only the last one is followed. */
+   it shows, so each progress box follows only the last job handed to it. With
+   `now` the extraction starts at once, as "Create a MISP event" under Create
+   product does. */
 window.zsazsaExtraction = (function() {
   var csrf = document.querySelector('meta[name="csrf-token"]').content;
   var jobUrl = {{ url_for('dashboard.pipeline_job_status', job_id='JOB') | tojson }};
   var reviewUrl = {{ url_for('article_events.review', uuid='DRAFT') | tojson }};
   var icons = {pending: 'fa-circle', in_progress: 'fa-spinner fa-spin', completed: 'fa-circle-check', failed: 'fa-circle-xmark'};
-  var timer = null;
-  return function(button, box) {
-    clearInterval(timer);
+  var timers = new Map();
+  return function(button, box, now) {
+    function stop() { clearInterval(timers.get(box)); }
+    stop();
     var steps = box.querySelector('.xr-steps'), message = box.querySelector('.xr-message'), spin = box.querySelector('.xr-spin');
     box.hidden = true;
     spin.className = 'fas fa-spinner fa-spin text-muted xr-spin';
@@ -33,19 +36,19 @@ window.zsazsaExtraction = (function() {
     }
     function follow(id) {
       button.disabled = true;
-      timer = setInterval(function() {
+      timers.set(box, setInterval(function() {
         fetch(jobUrl.replace('JOB', encodeURIComponent(id)), {headers: {'Accept': 'application/json'}})
           .then(zsazsaReadJson)
           .then(function(reply) {
-            if (!reply.ok) { clearInterval(timer); fail(reply.error || 'The job is gone.'); return; }
+            if (!reply.ok) { stop(); fail(reply.error || 'The job is gone.'); return; }
             show(reply.job);
-            if (reply.job.status === 'failed') { clearInterval(timer); fail(reply.job.error || 'The extraction failed.'); }
-            if (reply.job.status === 'completed' && reply.job.result) { clearInterval(timer); window.location = reviewUrl.replace('DRAFT', encodeURIComponent(reply.job.result.uuid)); }
+            if (reply.job.status === 'failed') { stop(); fail(reply.job.error || 'The extraction failed.'); }
+            if (reply.job.status === 'completed' && reply.job.result) { stop(); window.location = reviewUrl.replace('DRAFT', encodeURIComponent(reply.job.result.uuid)); }
           })
           .catch(function() {});
-      }, 2000);
+      }, 2000));
     }
-    button.onclick = function() {
+    function start() {
       if (button.dataset.confirm && !window.confirm(button.dataset.confirm)) return;
       button.disabled = true;
       spin.className = 'fas fa-spinner fa-spin text-muted xr-spin';
@@ -56,7 +59,9 @@ window.zsazsaExtraction = (function() {
         .then(zsazsaReadJson)
         .then(function(reply) { if (!reply.ok) throw new Error(reply.error); follow(reply.job_id); })
         .catch(function(err) { fail(err.message || 'The extraction could not be started.'); });
-    };
+    }
+    if (now) { start(); return; }
+    button.onclick = start;
     if (button.dataset.job) { show({message: 'Extracting the article to a MISP event', steps: []}); follow(button.dataset.job); }
     else button.disabled = false;
   };

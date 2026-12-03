@@ -1387,6 +1387,26 @@
     });
   }
 
+  /* "Create a MISP event" extracts the one article selected, as the button on
+     its page does, and shows the progress above the list. An article that was
+     extracted before opens its review instead. */
+  var mispEventItem = document.getElementById('create-misp-event-item');
+  var mispEventHint = document.getElementById('create-misp-event-hint');
+  if (mispEventItem) {
+    mispEventItem.addEventListener('click', function() {
+      var picked = selectedRowCbs();
+      if (picked.length !== 1) return;
+      var cb = picked[0];
+      if (cb.dataset.xrUrl) { window.location = cb.dataset.xrUrl; return; }
+      mispEventItem.dataset.uuid = cb.value;
+      mispEventItem.dataset.source = cb.dataset.sourceId || '';
+      mispEventItem.dataset.title = cb.dataset.title || cb.value;
+      var box = document.querySelector('#list-xr .xr-progress');
+      zsazsaExtraction(mispEventItem, box, true);
+      box.scrollIntoView({block: 'nearest'});
+    });
+  }
+
   var createProductBtn = document.getElementById('create-product-btn');
   var selectedCountBadge = document.getElementById('selected-count-badge');
   var selectedCountEl = document.getElementById('selected-count');
@@ -1394,6 +1414,10 @@
     var count = selectedRowCbs().length;
     if (createProductBtn) {
       createProductBtn.disabled = !count; createProductBtn.classList.toggle('disabled', !count);
+    }
+    if (mispEventItem) {
+      mispEventItem.disabled = count !== 1;
+      mispEventHint.hidden = count === 1;
     }
     if (selectedCountEl) selectedCountEl.textContent = count;
     if (selectedCountBadge) selectedCountBadge.classList.toggle('d-none', !count);
@@ -1408,6 +1432,7 @@
   }
   document.querySelectorAll('.event-row-cb').forEach(function(cb) { cb.addEventListener('change', updateCreateProductBtn); });
   if (selectAllCb) selectAllCb.addEventListener('change', updateCreateProductBtn);
+  updateCreateProductBtn();
 
   /* ── Create AI summary ──
      A choice in the summary dropdown shows its progress on the icon next to it.

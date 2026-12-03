@@ -168,8 +168,10 @@
               data-has-vuln="{{ 1 if e.vulnerability_ids else 0 }}"
               data-flagged="{{ 'true' if e.uuid in flagged_uuids else 'false' }}">
             <td>
+              {% set xr = extractions.get(e.uuid) if extractions is defined else none %}
               <input type="checkbox" class="form-check-input event-row-cb" value="{{ e.uuid }}"
-                     data-source-id="{{ e.source_id }}">
+                     data-source-id="{{ e.source_id }}" data-title="{{ e.info or '' }}"
+                     {%- if xr %} data-xr-url="{{ url_for('article_events.review', uuid=xr.draft) }}"{% endif %}>
             </td>
             <td class="text-muted" style="white-space:nowrap;font-size:.72rem;">{{ e.date or '-' }}</td>
             <td style="white-space:nowrap;">
@@ -314,7 +316,6 @@
                 <button class="scope-btn" data-scope-type="threat_actors" data-uuid="{{ e.uuid }}" data-source-id="{{ e.source_id }}" title="Add threat actor scope"><i class="fas fa-user-secret"></i></button>
                 <button class="scope-btn" data-scope-type="mitre" data-uuid="{{ e.uuid }}" data-source-id="{{ e.source_id }}" title="Add MITRE ATT&amp;CK technique"><i class="fas fa-shield-halved"></i></button>
               </div>
-              {% set xr = extractions.get(e.uuid) if extractions is defined else none %}
               {% if e.vulnerability_ids or e.req_matches or xr %}
               <div class="req-match-badges mt-1">
                 {% if xr %}

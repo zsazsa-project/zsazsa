@@ -16,7 +16,8 @@ latter, and that a finished summary reloads the table keeping what the
 analyst had, and that Threat report has an arrow with a menu to all imported
 threat reports, also when no manual source allows a new one, that the
 preview pane of an event has the button that extracts its article into a MISP
-event, and an article that was has the MISP icon linking to the event, and that
+event, and an article that was has the MISP icon linking to the event, that
+Create product has "Create a MISP event" for the one article selected, and that
 Event properties can limit the list to events with more than a number of
 attributes, optionally those with to_ids only, or more than a number of
 indicators in its article, with the counts on every row for the script to
@@ -55,7 +56,9 @@ class TheToolbar(unittest.TestCase):
                  "orgc": "CIRCL", "date": "2026-10-01", "attribute_count": 12, "ids_attribute_count": 5,
                  "report_indicator_count": 3},
                 {"uuid": "b" * 36, "source_id": "scraper", "info": "Event without an org", "tags": [],
-                 "orgc": "", "date": "2026-10-02"}]
+                 "orgc": "", "date": "2026-10-02"},
+                {"uuid": "c" * 36, "source_id": "scraper", "info": "Article not extracted yet", "tags": [],
+                 "orgc": "", "date": "2026-10-03"}]
         for patcher in (
             mock.patch("requests.adapters.HTTPAdapter.send", no_network),
             mock.patch.object(config, "DB_FILE", str(Path(tmp.name) / "test.db"), create=True),
@@ -95,6 +98,27 @@ class TheToolbar(unittest.TestCase):
         button = self.page.find(id="event-preview-xr-start")
         self.assertEqual(button["data-url"], "/collection/extract/start")
         self.assertIn("zsazsaExtraction", self.html)
+
+    def test_create_product_can_create_a_misp_event(self):
+        """Extracting an article took opening it first. Selected on the list, it
+        is one item under Create product, which starts the same job."""
+        item = self.page.find(id="create-misp-event-item")
+        self.assertEqual(item.find_parent("ul").find_previous_sibling("button")["id"], "create-product-btn")
+        self.assertEqual(item.get_text(" ", strip=True), "Create a MISP event (one article at a time)")
+        self.assertEqual(item["data-url"], "/collection/extract/start")
+        self.assertNotIn("create-product-item", item["class"], "not handed to the product wizards")
+        progress = self.page.select_one("#list-xr .xr-progress")
+        self.assertIsNotNone(progress, "the progress shows on the list, not only in the preview")
+        self.assertIsNone(progress.find_parent(id="event-preview-xr"))
+
+    def test_a_selected_article_says_where_its_misp_event_is(self):
+        """An article extracted before opens its review rather than a second
+        extraction; the others are extracted under their own title."""
+        boxes = {cb["value"]: cb for cb in self.page.select("input.event-row-cb")}
+        self.assertEqual(boxes["a" * 36]["data-xr-url"], "/collection/extract/" + "d" * 36)
+        self.assertEqual(boxes["b" * 36]["data-xr-url"], "/collection/extract/" + "e" * 36)
+        self.assertNotIn("data-xr-url", boxes["c" * 36].attrs)
+        self.assertEqual(boxes["c" * 36]["data-title"], "Article not extracted yet")
 
     def test_the_source_buttons_are_styled_before_the_table(self):
         after_the_table = self.html[self.html.index('id="events-tbody"'):]
@@ -147,7 +171,7 @@ class TheToolbar(unittest.TestCase):
         self.assertIn("is-empty", chart["class"])
 
     def test_the_count_note_is_there_before_the_script_runs(self):
-        self.assertEqual(self.page.select_one("#total-count-note").get_text(strip=True), "of 2 matching")
+        self.assertEqual(self.page.select_one("#total-count-note").get_text(strip=True), "of 3 matching")
 
     def test_the_actions_column_has_no_gear(self):
         actions = self.page.select("thead th")[-1]
@@ -219,8 +243,8 @@ class TheToolbar(unittest.TestCase):
         self.assertIsNotNone(card.select_one(".panel-decor"))
         self.assertIsNotNone(card.select_one(".action-panel-head .hero-icon"))
         count = card.select_one(".panel-count")
-        self.assertEqual(count.select_one("b#visible-count").get_text(strip=True), "2")
-        self.assertEqual(count.get_text(" ", strip=True), "2 of 2 matching events")
+        self.assertEqual(count.select_one("b#visible-count").get_text(strip=True), "3")
+        self.assertEqual(count.get_text(" ", strip=True), "3 of 3 matching events")
         self.assertRegex(self.styles(), r"\.collection-panel \{[^}]*background: var\(--brand-gradient\)")
 
     def test_the_sources_are_in_a_panel_the_cards_colour_shows_through(self):
