@@ -29,8 +29,8 @@ FRANCE = 'misp-galaxy:country="france"'
 TODO = 'workflow:todo="review"'
 
 
-TARGET = {"id": "misp-intern", "label": "MISP-Intern", "url": "https://misp-intern.example", "own": False, "here": False}
-CHECK = {"target": {"id": "misp-intern", "label": "MISP-Intern", "own": False, "here": False}, "has_article": True,
+TARGET = {"id": "community-misp", "label": "Community MISP", "url": "https://community-misp.example", "own": False, "here": False}
+CHECK = {"target": {"id": "community-misp", "label": "Community MISP", "own": False, "here": False}, "has_article": True,
          "counts": {"attributes": 1, "objects": 0, "galaxies": 1, "references": 0, "reports": 0, "to_ids": 0},
          "pushed_before": False, "warninglists": {}, "unknown_tags": [], "tlp": "clear", "article_tlp": "clear",
          "global_tags": [], "local_tags": [], "own_tags": []}
@@ -48,11 +48,11 @@ class ThePickersInTheBrowser(unittest.TestCase):
 
     @classmethod
     def _push(cls, uuid, data, user, may_publish):
-        url = "https://misp-intern.example/events/view/" + uuid
-        cls.pushes.append({"label": "MISP-Intern", "at": "2026-11-30T10:00:00", "by": "a@b", "published": True,
+        url = "https://community-misp.example/events/view/" + uuid
+        cls.pushes.append({"label": "Community MISP", "at": "2026-11-30T10:00:00", "by": "a@b", "published": True,
                            "record": bool(data.get("record")), "url": url})
-        return {"ok": True, "published": True, "target": "MISP-Intern", "notes": [], "url": url,
-                "message": "Pushed to MISP-Intern and published"}
+        return {"ok": True, "published": True, "target": "Community MISP", "notes": [], "url": url,
+                "message": "Pushed to Community MISP and published"}
 
     @classmethod
     def setUpClass(cls):
@@ -142,7 +142,7 @@ class ThePickersInTheBrowser(unittest.TestCase):
         self.page.wait_for_url("**#pushed")
         line = self.page.locator("#pushed")
         line.wait_for()
-        self.assertIn("Pushed to MISP-Intern and published", line.inner_text())
+        self.assertIn("Pushed to Community MISP and published", line.inner_text())
         self.assertEqual(line.locator("a.btn").get_attribute("href"), self.pushes[0]["url"])
         self.assertFalse(self.page.locator("#xr-push-modal").is_visible())
 

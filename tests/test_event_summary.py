@@ -30,7 +30,7 @@ from core import ai_connector
 from webapp import collection_cache, create_app
 from webapp.routes import api, data_collection
 
-SERVER = {"id": "intern-misp", "kind": "misp", "label": "Intern", "url": "https://misp.intern.example",
+SERVER = {"id": "community-misp", "kind": "misp", "label": "Community", "url": "https://misp.community.example",
           "api_key": "k", "verify_tls": True, "allow_reports": True}
 PARTNER = {"id": "partner-misp", "kind": "misp", "label": "Partner", "url": "https://misp.partner.example",
            "api_key": "k", "verify_tls": True}
@@ -93,13 +93,13 @@ class ModuleCall(unittest.TestCase):
 class CachedReports(unittest.TestCase):
     def test_the_cache_tells_ai_summaries_from_the_reports_they_are_made_of(self):
         row = collection_cache._extract_row(
-            _event("Article", "[AI-Summary] Overlord", "[AI-Event-Summary] Overlord"), "intern-misp")
+            _event("Article", "[AI-Summary] Overlord", "[AI-Event-Summary] Overlord"), "community-misp")
         self.assertEqual((row["report_count"], row["source_report_count"]), (3, 1))
         self.assertTrue(row["has_ai_summary"])
         self.assertTrue(row["has_ai_event_summary"])
 
     def test_an_event_summary_is_not_the_summary_of_the_report(self):
-        row = collection_cache._extract_row(_event("[AI-Event-Summary] Overlord"), "intern-misp")
+        row = collection_cache._extract_row(_event("[AI-Event-Summary] Overlord"), "community-misp")
         self.assertEqual(row["source_report_count"], 0)
         self.assertFalse(row["has_ai_summary"])
 
@@ -113,7 +113,7 @@ class CachedReports(unittest.TestCase):
                              " DEFAULT 0, has_ai_summary INTEGER DEFAULT 0, PRIMARY KEY (source_id, uuid))")
                 conn.executemany("INSERT INTO events (source_id, uuid, report_count, has_ai_summary)"
                                  " VALUES (?, ?, ?, ?)",
-                                 [("intern-misp", "a", 2, 1), ("intern-misp", "b", 1, 0), ("intern-misp", "c", 0, 0)])
+                                 [("community-misp", "a", 2, 1), ("community-misp", "b", 1, 0), ("community-misp", "c", 0, 0)])
             collection_cache.init_db()
             with collection_cache._db() as conn:
                 counts = dict(conn.execute("SELECT uuid, source_report_count FROM events").fetchall())
@@ -137,11 +137,11 @@ class Buttons(unittest.TestCase):
             with app.test_request_context():
                 html = render_template(
                     "data_collection/_list_table.html", flagged_uuids=set(), events_being_summarised={},
-                    events=[{"uuid": UUID, "source_id": "intern-misp", "source_kind": "misp", "info": "Event",
+                    events=[{"uuid": UUID, "source_id": "community-misp", "source_kind": "misp", "info": "Event",
                              "tags": [], "report_count": row.get("source_report_count", 0),
                              "has_ai_summary": False, "has_ai_event_summary": False, **row}],
-                    summarisable_source_ids={"intern-misp"},
-                    event_summary_source_ids={"intern-misp"} if enabled else set())
+                    summarisable_source_ids={"community-misp"},
+                    event_summary_source_ids={"community-misp"} if enabled else set())
         page = BeautifulSoup(html, "html.parser")
         return [(b.get("data-mode"), b.i["class"][-1] if b.i else "item") + (("hidden",) if "d-none" in b["class"] else ())
                 for b in page.select(".create-summary-btn")]
@@ -190,14 +190,14 @@ class Route(unittest.TestCase):
     def test_the_mode_reaches_the_job(self):
         for mode in ("report", "both", "event"):
             with self.subTest(mode=mode):
-                reply, thread = self.post({"source": "intern-misp", "mode": mode})
+                reply, thread = self.post({"source": "community-misp", "mode": mode})
                 self.assertEqual(reply.status_code, 200)
                 self.assertEqual(thread["kwargs"], {"mode": mode})
 
     def test_an_event_summary_is_refused_where_it_is_not_offered(self):
         for body, enabled in (({"source": "scraper", "mode": "event"}, True),
-                              ({"source": "intern-misp", "mode": "both"}, False),
-                              ({"source": "intern-misp", "mode": "anything"}, True)):
+                              ({"source": "community-misp", "mode": "both"}, False),
+                              ({"source": "community-misp", "mode": "anything"}, True)):
             with self.subTest(body=body, enabled=enabled):
                 reply, thread = self.post(body, enabled)
                 self.assertEqual(reply.status_code, 400)
@@ -244,7 +244,7 @@ class Job(unittest.TestCase):
 
     def test_a_summary_the_event_already_has_is_not_made_again(self):
         """The page may be older than the summary, or the click a double one."""
-        cached = [{"uuid": UUID, "source_id": "intern-misp", "source_report_count": 1,
+        cached = [{"uuid": UUID, "source_id": "community-misp", "source_report_count": 1,
                    "has_ai_summary": True, "has_ai_event_summary": False}]
         result, report, event = self.run_job("both", cached)
         self.assertEqual((report.call_count, event.call_count), (0, 1))
@@ -254,7 +254,7 @@ class Job(unittest.TestCase):
         self.assertEqual(result["skipped"], 1)
 
     def test_the_same_event_cached_from_another_source_is_not_read_for_this_one(self):
-        cached = [{"uuid": UUID, "source_id": "intern-misp", "source_report_count": 1},
+        cached = [{"uuid": UUID, "source_id": "community-misp", "source_report_count": 1},
                   {"uuid": UUID, "source_id": "scraper", "source_report_count": 1, "has_ai_summary": True}]
         _result, report, _event = self.run_job("report", cached)
         report.assert_called_once()
@@ -271,7 +271,7 @@ class Job(unittest.TestCase):
         self.assertEqual(result["event_summaries"], 0)
 
     def test_an_event_without_a_report_still_gets_the_event_summary(self):
-        cached = [{"uuid": UUID, "source_id": "intern-misp", "source_report_count": 0}]
+        cached = [{"uuid": UUID, "source_id": "community-misp", "source_report_count": 0}]
         result, report, _event_summary = self.run_job("event", cached)
         self.assertEqual(result["event_summaries"], 1)
         report.assert_not_called()
@@ -287,7 +287,7 @@ class EventSummary(unittest.TestCase):
              mock.patch.object(data_collection.ai_connector, "settings", return_value=SETTINGS), \
              mock.patch.object(data_collection, "_refresh_cached_event"), \
              mock.patch.object(data_collection.audit, "record") as audit:
-            result = data_collection._generate_event_summary(misp, _event("Article"), event_json, "intern-misp")
+            result = data_collection._generate_event_summary(misp, _event("Article"), event_json, "community-misp")
         return result, misp, summarise, audit
 
     def test_the_summary_is_a_report_of_its_own_for_our_organisation(self):
@@ -334,7 +334,7 @@ class FirstReport(unittest.TestCase):
              mock.patch.object(data_collection.collection_cache, "mark_ai_summary"), \
              mock.patch.object(data_collection, "_refresh_cached_event"), \
              mock.patch.object(data_collection.audit, "record"):
-            data_collection._generate_ai_summary(misp, event, "intern-misp", kind="misp")
+            data_collection._generate_ai_summary(misp, event, "community-misp", kind="misp")
         self.assertEqual(llm.call_args.args[0], "The article")
 
 

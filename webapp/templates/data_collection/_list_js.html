@@ -1512,6 +1512,7 @@
   var previewLoading = document.getElementById('event-preview-loading');
   var previewDetailLink = document.getElementById('event-preview-detail-link');
   var previewCache = {};
+  var previewShowing = '';  // the previewCacheKey of the event the preview has open
   var previewXr = document.getElementById('event-preview-xr');
   var previewXrStart = document.getElementById('event-preview-xr-start');
   var previewXrDraft = document.getElementById('event-preview-xr-draft');
@@ -1572,7 +1573,7 @@
       html += '</div>';
     }
     if (data.reports && data.reports.length) {
-      html += '<div class="mb-3"><h6 class="small fw-semibold text-muted mb-2"><i class="fas fa-file-lines me-1"></i>Reports (' + data.reports.length + ')</h6>';
+      html += '<div class="mb-3"><h6 class="small fw-semibold text-muted mb-2"><i class="fas fa-file-lines me-1"></i>Reports (<span id="preview-reports-count">' + data.reports.length + '</span>)</h6>';
       html += '<div class="accordion" id="preview-reports-acc">';
       data.reports.forEach(function(r, i) {
         html += '<div class="accordion-item border-0 ' + (i>0?'border-top':'') + '">';
@@ -1620,6 +1621,7 @@
   function openPreview(uuid, sourceId) {
     if (!previewOffcanvas) return;
     var cacheKey = previewCacheKey(uuid, sourceId);
+    previewShowing = cacheKey;
     if (previewTitle) previewTitle.textContent = '…';
     if (previewMeta) previewMeta.textContent = '';
     if (previewContent) previewContent.innerHTML = '';
@@ -1651,6 +1653,31 @@
         if (previewContent) previewContent.innerHTML = '<p class="text-danger small">Request failed.</p>';
       });
   }
+
+  /* An indicator lookup added its answer to the event as a report. The row
+     counts it again from MISP, and an open preview of the event lists it last.
+     An event that had no reports gets the section when the preview opens again. */
+  function addPreviewReport(report) {
+    var reports = document.getElementById('preview-reports-acc');
+    if (!reports) return;
+    var item = document.getElementById('preview-report-template').content.firstElementChild.cloneNode(true);
+    var id = 'prev-rep-' + reports.children.length;
+    item.querySelector('.accordion-button').setAttribute('data-bs-target', '#' + id);
+    item.querySelector('.accordion-collapse').id = id;
+    item.querySelector('.report-name').textContent = report.name;
+    item.querySelector('.report-date').textContent = report.date;
+    reports.appendChild(item);
+    document.getElementById('preview-reports-count').textContent = reports.children.length;
+    zsazsaRenderMarkdown(item.querySelector('.report-md-body'), report.content, '<em class="text-muted">No content.</em>');
+  }
+
+  document.addEventListener('zsazsa:report-added', function(e) {
+    var d = e.detail;
+    if (previewShowing === previewCacheKey(d.uuid, d.source)) addPreviewReport(d.report);
+    refreshEventRowTags(d.uuid, d.source).catch(function() {
+      showFeedback('The report was added, but the row could not be refreshed. Reload the page to see it.', 'warning');
+    });
+  });
 
   document.querySelectorAll('.event-preview-link').forEach(function(a) {
     a.addEventListener('click', function(e) { e.preventDefault(); openPreview(a.dataset.uuid, a.dataset.sourceId); });

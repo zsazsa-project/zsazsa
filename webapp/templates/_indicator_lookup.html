@@ -14,7 +14,9 @@
    the answer marks that event and can be added to it as a report; a page
    that shows events one after another calls zsazsaLookupEvent(event). In the
    preview of a product's Markdown field the answer can be put into the text
-   instead, holding only what the product's TLP allows.
+   instead, holding only what the product's TLP allows. A report added to the
+   event is announced with a zsazsa:report-added event on the document, with
+   {uuid, source, report} as its detail, so the page can show it.
 
    Text from MISP, a report or Vulnerability-Lookup goes in with textContent
    and DOM methods only. #}
@@ -526,6 +528,8 @@
     if (data.markdown !== undefined) {
       insertInto(foot, mark, kind, value, server, data);
     } else if (event && event.writable) {
+      // The preview can move to another event before the answer comes back.
+      var target = event;
       var add = el('button', 'btn btn-sm btn-outline-primary py-0 ms-auto');
       add.type = 'button';
       add.append(icon('fas fa-file-circle-plus me-1'), 'Add to this event as a report');
@@ -534,11 +538,15 @@
         var spinner = el('span', 'spinner-border spinner-border-sm me-1');
         spinner.setAttribute('aria-hidden', 'true');
         add.replaceChildren(spinner, 'Adding it to the event…');
-        post(event.reportUrl, {source: event.source, kind: kind, value: value, server: server}).then(function (data) {
+        post(target.reportUrl, {source: target.source, kind: kind, value: value, server: server}).then(function (data) {
           var said = el('span', 'ms-auto ' + (data.ok ? 'text-success-emphasis' : 'text-danger-emphasis'));
           said.append(icon('fas fa-' + (data.ok ? 'circle-check' : 'triangle-exclamation') + ' me-1'),
             data.ok ? data.message : (data.error || 'The report was not added.'));
           add.replaceWith(said);
+          if (data.ok) {
+            document.dispatchEvent(new CustomEvent('zsazsa:report-added',
+              {detail: {uuid: target.uuid, source: target.source, report: data.report}}));
+          }
         });
       });
       foot.appendChild(add);

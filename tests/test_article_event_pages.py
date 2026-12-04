@@ -102,9 +102,9 @@ class Pages(unittest.TestCase):
         found = self.preview([article], listed={"draft": DRAFT, "pushed_to": "", "pushed_url": ""})
         self.assertEqual(found["review_url"], f"/collection/extract/{DRAFT}")
         self.assertEqual((found["draft"]["uuid"], found["draft"]["state"]), (DRAFT, "review"))
-        found = self.preview([article], listed={"draft": DRAFT, "pushed_to": "MISP-Intern",
-                                                "pushed_url": f"https://intern.example/events/view/{DRAFT}"})
-        self.assertEqual((found["draft"]["state"], found["draft"]["pushed_to"]), ("pushed", "MISP-Intern"))
+        found = self.preview([article], listed={"draft": DRAFT, "pushed_to": "Community MISP",
+                                                "pushed_url": f"https://community.example/events/view/{DRAFT}"})
+        self.assertEqual((found["draft"]["state"], found["draft"]["pushed_to"]), ("pushed", "Community MISP"))
 
     def test_a_rejection_note_is_no_article_to_extract(self):
         """The button was offered for an event whose only report was the
@@ -175,7 +175,7 @@ class Pages(unittest.TestCase):
 
     def test_the_review_says_a_push_was_in_utc(self):
         """The time of a push is UTC, and the page cut the "UTC" off."""
-        pushes = [{"label": "MISP-Intern", "at": "2026-12-02 10:15 UTC", "by": "a@b", "published": False,
+        pushes = [{"label": "Community MISP", "at": "2026-12-02 10:15 UTC", "by": "a@b", "published": False,
                    "record": False, "url": ""}]
         page = self.review_page(push_history=mock.Mock(return_value=pushes))
         self.assertIn("2026-12-02 10:15 UTC", page.find(id="pushed").get_text())
@@ -191,7 +191,7 @@ class Pages(unittest.TestCase):
         self.assertIsNotNone(page.find(class_="xr-progress"), "the steps of an extraction started here are shown")
 
     def test_a_server_that_does_not_answer_the_push_check_is_a_bad_gateway(self):
-        for error, status in ((article_events.TargetUnreachable("MISP-Intern did not answer."), 502),
+        for error, status in ((article_events.TargetUnreachable("Community MISP did not answer."), 502),
                               (article_events.ExtractionError("zsazsa may not push to that server."), 400)):
             with mock.patch.object(article_events, "get_draft", return_value=draft()), \
                  mock.patch.object(article_events, "push_check", side_effect=error):

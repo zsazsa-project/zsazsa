@@ -114,15 +114,15 @@ class Untag(unittest.TestCase):
         self.scraper.get_event.assert_not_called()
 
     def test_another_server_s_event_is_not_ours_to_change(self):
-        self.untag("misp-intern")
+        self.untag("community-misp")
         self.scraper.get_event.assert_not_called()
         self.webapp.get_event.assert_not_called()
         self.closed.assert_not_called()
 
     def test_another_server_s_event_turned_down_is_closed_in_zsazsa(self):
         """Or the next briefing would propose it again."""
-        self.untag("misp-intern", reject=True)
-        self.closed.assert_called_once_with("misp-intern", A, "Removed by an analyst from a vea")
+        self.untag("community-misp", reject=True)
+        self.closed.assert_called_once_with("community-misp", A, "Removed by an analyst from a vea")
         self.webapp.tag.assert_not_called()
         self.scraper.tag.assert_not_called()
 

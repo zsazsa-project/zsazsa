@@ -814,20 +814,20 @@ def lookup_report(uuid):
         event = misp.get_event(uuid, pythonify=True)
         if not event or isinstance(event, dict):
             return jsonify({"ok": False, "error": "Event not found"}), 404
-        title = f"{value} on {where}"
-        misp_store.add_own_report(misp, event.id, title, content, distribution=0,
-                                  prefix=collection_cache.LOOKUP_REPORT_PREFIX)
+        name = misp_store.add_own_report(misp, event.id, f"{value} on {where}", content, distribution=0,
+                                         prefix=collection_cache.LOOKUP_REPORT_PREFIX)
     except Exception as exc:
         logger.warning("Could not add the lookup of %r to %s: %s", value, uuid, exc)
         return jsonify({"ok": False, "error": "Could not add the report to the MISP event."}), 502
-    message = (f'Added to this event as the report "{collection_cache.LOOKUP_REPORT_PREFIX} {title}", '
-               "for your organisation only.")
+    message = f'Added to this event as the report "{name}", for your organisation only.'
     if src["kind"] == "misp" and not _publish_again(misp, event):
         message += _NOT_PUBLISHED_AGAIN
     _refresh_cached_event(uuid, source_id, misp, context="lookup report")
     audit.record("add-lookup-report", "misp-event", entity_id=uuid, entity_label=event.info or uuid,
                  details=f"Lookup of {value} on {where}")
-    return jsonify({"ok": True, "message": message})
+    # The page shows the report straight away, without a reload.
+    today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    return jsonify({"ok": True, "message": message, "report": {"name": name, "content": content, "date": today}})
 
 
 @bp.route("/<string:uuid>/preview")

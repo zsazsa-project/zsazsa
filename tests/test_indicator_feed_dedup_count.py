@@ -362,7 +362,7 @@ class CountIndicators(unittest.TestCase):
         analyst to the log for something the page could have said."""
         timed_out = mock.Mock()
         timed_out.search.side_effect = requests.exceptions.ReadTimeout(
-            "HTTPSConnectionPool(host='misp-intern'): Read timed out. (read timeout=30)")
+            "HTTPSConnectionPool(host='community-misp'): Read timed out. (read timeout=30)")
         self._servers(timed_out)
         with self.assertRaises(RuntimeError) as caught:
             misp_store.count_indicators({})

@@ -239,7 +239,7 @@ class AiSummaryReport(unittest.TestCase):
 _SCRAPER_SOURCE = {"id": "scraper", "kind": "scraper", "label": "MISP scraper"}
 _MANUAL_SOURCE = {"id": "manual-slack", "kind": "manual", "label": "Slack"}
 _EXTERNAL_SOURCE = {"id": "partner-misp", "kind": "misp", "label": "Partner"}
-_REPORTING_SOURCE = {"id": "intern-misp", "kind": "misp", "label": "Intern", "url": "https://misp.intern.example",
+_REPORTING_SOURCE = {"id": "community-misp", "kind": "misp", "label": "Community", "url": "https://misp.community.example",
                      "api_key": "k", "verify_tls": True, "allow_reports": True}
 _ALL_SOURCES = [_SCRAPER_SOURCE, _MANUAL_SOURCE, _EXTERNAL_SOURCE, _REPORTING_SOURCE]
 
@@ -260,16 +260,16 @@ class SummarisableSources(unittest.TestCase):
         self.assertNotIn("partner-misp", self._ids())
 
     def test_a_misp_server_that_allows_reports_is_summarised(self):
-        self.assertIn("intern-misp", self._ids())
+        self.assertIn("community-misp", self._ids())
 
     def test_the_setting_reaches_the_source_list(self):
-        servers = [{"id": "intern-misp", "label": "Intern", "url": "https://misp.intern.example",
+        servers = [{"id": "community-misp", "label": "Community", "url": "https://misp.community.example",
                     "allow_reports": True},
                    {"id": "partner-misp", "label": "Partner", "url": "https://misp.partner.example"}]
         with mock.patch.object(_config, "MISP_SERVERS", servers), \
              mock.patch.object(collection_cache, "scraper_enabled", return_value=False):
             sources = collection_cache._build_sources(with_manual=False)
-        self.assertEqual(self._ids(sources), {"intern-misp"})
+        self.assertEqual(self._ids(sources), {"community-misp"})
 
     def test_manual_events_are_read_from_the_webapp_misp(self):
         """They are created there, so the scraper connection would not find them."""
@@ -321,9 +321,9 @@ class SummariseRoute(unittest.TestCase):
         self.assertIsNone(args)
 
     def test_an_event_from_a_misp_server_that_allows_reports_starts_a_job(self):
-        reply, args = self.post({"source": "intern-misp"})
+        reply, args = self.post({"source": "community-misp"})
         self.assertEqual(reply.status_code, 200)
-        self.assertEqual(args[1], [{"uuid": "u" * 36, "sourceId": "intern-misp"}])
+        self.assertEqual(args[1], [{"uuid": "u" * 36, "sourceId": "community-misp"}])
 
 
 class EventsBeingSummarised(unittest.TestCase):
@@ -436,7 +436,7 @@ class BatchAcrossSources(unittest.TestCase):
                          ["scraper", "manual-slack"])
 
     def test_an_event_from_a_misp_server_is_loaded_from_that_server(self):
-        run = self._run([{"uuid": "d" * 36, "sourceId": "intern-misp"}])
+        run = self._run([{"uuid": "d" * 36, "sourceId": "community-misp"}])
         self.assertEqual(run.server_misp.get_event.call_args[0][0], "d" * 36)
         self.assertEqual(run.generate.call_args.kwargs["kind"], "misp")
 
@@ -667,7 +667,7 @@ class SummaryOnAnotherMispServer(unittest.TestCase):
              mock.patch.object(data_collection.collection_cache, "mark_ai_summary"), \
              mock.patch.object(data_collection, "_refresh_cached_event"), \
              mock.patch.object(data_collection.audit, "record"):
-            result = data_collection._generate_ai_summary(misp, event, "intern-misp", kind=kind)
+            result = data_collection._generate_ai_summary(misp, event, "community-misp", kind=kind)
         return result, misp, workflow, scope
 
     def test_the_report_is_for_our_organisation_only(self):
@@ -713,10 +713,10 @@ class SummaryButton(unittest.TestCase):
             with app.test_request_context():
                 html = render_template("data_collection/_list_table.html", events=list(events),
                                        flagged_uuids=set(), events_being_summarised={},
-                                       summarisable_source_ids={"intern-misp"}, event_summary_source_ids=set())
+                                       summarisable_source_ids={"community-misp"}, event_summary_source_ids=set())
         return [b["data-uuid"] for b in BeautifulSoup(html, "html.parser").select(".create-summary-btn")]
 
-    def row(self, uuid, source_id="intern-misp", report_count=1, has_ai_summary=False):
+    def row(self, uuid, source_id="community-misp", report_count=1, has_ai_summary=False):
         return {"uuid": uuid, "source_id": source_id, "source_kind": "misp", "info": "Event", "tags": [],
                 "report_count": report_count, "source_report_count": report_count, "has_ai_summary": has_ai_summary}
 

@@ -131,6 +131,7 @@ class RemovedManualSource(unittest.TestCase):
                                           return_value={"events": 0, "new": 0, "error": ""}),
                         mock.patch.object(collection_cache, "scraper_enabled", return_value=True),
                         mock.patch.object(collection_cache, "refresh_indicator_stats"),
+                        mock.patch.object(collection_cache, "refresh_extractions"),
                         mock.patch.object(collection_cache, "locate_ips")):
             patcher.start()
             self.addCleanup(patcher.stop)

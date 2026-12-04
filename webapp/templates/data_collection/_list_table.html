@@ -93,6 +93,19 @@
       <i class="fas fa-spinner fa-spin fa-2x text-muted"></i>
     </div>
     <div id="event-preview-content" class="p-3"></div>
+    {# A report an indicator lookup adds to the event while the preview is open. #}
+    <template id="preview-report-template">
+      <div class="accordion-item border-0 border-top">
+        <h2 class="accordion-header">
+          <button class="accordion-button collapsed py-2 small" type="button" data-bs-toggle="collapse"
+                  aria-expanded="false"><span class="report-name"></span><span class="report-date text-muted ms-2"
+                  style="font-size:.72rem;" title="Report last updated in MISP"></span></button>
+        </h2>
+        <div class="accordion-collapse collapse" data-bs-parent="#preview-reports-acc">
+          <div class="accordion-body pt-1 pb-2"><div class="report-md-body small"></div></div>
+        </div>
+      </div>
+    </template>
   </div>
 </div>
 

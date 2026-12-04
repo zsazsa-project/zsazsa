@@ -201,7 +201,7 @@ class SameArticle(unittest.TestCase):
 
     def test_references_of_other_sources_and_a_pushed_event_are_left_to_the_model(self):
         advisory = "https://vendor.example/advisory/123"
-        existing = [{"title": "From a partner", "content": "", "source_url": advisory, "source_id": "misp-intern"}]
+        existing = [{"title": "From a partner", "content": "", "source_url": advisory, "source_id": "community-misp"}]
         events = [self.event("a", [advisory]), self.event("b", [advisory]), self.event("c", [advisory])]
         kept, dropped, _saved = self.without_overlaps(events, existing, kinds={"a" * 36: "misp", "b" * 36: "manual"},
                                                       pushed={"c" * 36})

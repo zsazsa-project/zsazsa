@@ -71,8 +71,8 @@ class TheToolbar(unittest.TestCase):
             mock.patch.object(collection_cache, "interval_s", return_value=300),
             mock.patch.object(collection_cache, "get_flagged_uuids", return_value=set()),
             mock.patch.object(collection_cache, "get_extractions", return_value={
-                "a" * 36: {"draft": "d" * 36, "pushed_to": "MISP-Intern",
-                           "pushed_url": "https://misp-intern.example/events/view/" + "d" * 36},
+                "a" * 36: {"draft": "d" * 36, "pushed_to": "Community MISP",
+                           "pushed_url": "https://community-misp.example/events/view/" + "d" * 36},
                 "b" * 36: {"draft": "e" * 36, "pushed_to": "", "pushed_url": ""}}),
             mock.patch.object(misp_store, "list_collection_sources", return_value=[]),
             mock.patch.object(misp_store, "list_briefings", return_value=[]),
@@ -86,8 +86,8 @@ class TheToolbar(unittest.TestCase):
     def test_an_extracted_article_has_the_misp_icon_linking_to_its_event(self):
         """Nothing on the row said an article had been made into a MISP event."""
         pushed = self.page.select_one('tr[data-uuid="' + "a" * 36 + '"] .chip-misp-event')
-        self.assertEqual(pushed["href"], "https://misp-intern.example/events/view/" + "d" * 36)
-        self.assertIn("MISP-Intern", pushed["title"])
+        self.assertEqual(pushed["href"], "https://community-misp.example/events/view/" + "d" * 36)
+        self.assertIn("Community MISP", pushed["title"])
         self.assertEqual(pushed.img["src"], "/static/misp-logo.png")
         draft = self.page.select_one('tr[data-uuid="' + "b" * 36 + '"] .chip-misp-event')
         self.assertEqual(draft["href"], "/collection/extract/" + "e" * 36, "a draft in review opens its review")

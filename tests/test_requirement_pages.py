@@ -72,6 +72,7 @@ class _Pages(unittest.TestCase):
                         mock.patch.object(misp_store, "list_pirs", return_value=[]),
                         mock.patch.object(misp_store, "list_girs", return_value=[]),
                         mock.patch.object(misp_store, "list_product_feedback", return_value=[]),
+                        mock.patch.object(misp_store, "list_collection_sources", return_value=[]),
                         mock.patch.multiple(misp_store, **galaxies)):
             patcher.start()
             self.addCleanup(patcher.stop)

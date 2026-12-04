@@ -124,7 +124,8 @@
   <!-- Left: reports + attributes + objects -->
   <div class="col-lg-8">
 
-    <!-- Reports -->
+    <!-- Reports, and those a lookup adds below them -->
+    <div id="event-reports">
     {% if reports %}
     {% if reports | length == 1 %}
     <div class="card content-card mb-3">
@@ -184,12 +185,21 @@
     </div>
     {% endif %}
     {% else %}
-    <div class="card content-card mb-3">
+    <div class="card content-card mb-3" id="no-event-reports">
       <div class="card-body">
         <p class="text-muted mb-0 small"><em>No MISP reports attached to this event.</em></p>
       </div>
     </div>
     {% endif %}
+    </div>
+    <template id="report-template">
+      <div class="card content-card mb-3">
+        <div class="card-header"><i class="fas fa-file-lines me-2"></i><span class="report-name"></span><span
+             class="report-date text-muted fw-normal ms-2" style="font-size:.72rem;"
+             title="Report last updated in MISP"></span></div>
+        <div class="card-body"><div class="report-md-body"></div></div>
+      </div>
+    </template>
 
     <!-- Attributes -->
     {% if event.attributes %}
@@ -443,6 +453,18 @@
   var button = document.getElementById('xr-start');
   if (button) zsazsaExtraction(button, document.querySelector('.xr-progress'));
 })();
+// An indicator lookup added its answer to this event as a report.
+document.addEventListener('zsazsa:report-added', function(e) {
+  if (e.detail.uuid !== {{ event.uuid | tojson }}) return;
+  var card = document.getElementById('report-template').content.firstElementChild.cloneNode(true);
+  card.querySelector('.report-name').textContent = e.detail.report.name;
+  card.querySelector('.report-date').textContent = e.detail.report.date;
+  var none = document.getElementById('no-event-reports');
+  if (none) none.remove();
+  document.getElementById('event-reports').appendChild(card);
+  zsazsaRenderMarkdown(card.querySelector('.report-md-body'), e.detail.report.content,
+                       '<em class="text-muted">No content.</em>');
+});
 (function() {
   var select = document.getElementById('add-to-existing-briefing-select');
   var form = document.getElementById('add-to-existing-briefing-form');

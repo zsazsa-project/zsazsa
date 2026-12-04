@@ -24,9 +24,9 @@ import config
 from webapp import collection_cache, collection_plan, create_app, matching, misp_store
 
 TODAY = date(2026, 11, 20)
-SERVERS = [{"id": "misp-intern", "label": "MISP intern", "url": "https://misp.example"}]
+SERVERS = [{"id": "community-misp", "label": "Community MISP", "url": "https://misp.example"}]
 PIR = SimpleNamespace(uuid="pir-1", pir_id="PIR-003", question="Who targets the grid?",
-                      collection_sources=["misp-scraper", "MISP intern", "ISAC feed", "Gmail/IT-ISAC"])
+                      collection_sources=["misp-scraper", "Community MISP", "ISAC feed", "Gmail/IT-ISAC"])
 GIR = SimpleNamespace(uuid="gir-1", gir_id="GIR-002", topic="Phishing against our brand", collection_sources=[])
 EVENTS = [{"uuid": "e1", "source_id": "scraper", "date": "2026-11-10"},
           {"uuid": "e2", "source_id": "scraper", "date": "2026-09-03"},
@@ -70,12 +70,12 @@ class Plan(unittest.TestCase):
     def test_a_planned_source_is_found_by_the_name_the_requirement_gives_it(self):
         with mock.patch.object(config, "MISP_SERVERS", SERVERS, create=True):
             self.assertEqual([collection_plan._planned_source_id(n) for n in PIR.collection_sources],
-                             ["scraper", "misp-intern", "manual-isac-feed", None])
+                             ["scraper", "community-misp", "manual-isac-feed", None])
 
     def test_each_planned_source_with_what_it_delivered(self):
         pir = self.rows["PIR-003"]
         self.assertEqual([(p["name"], p["traced"], p["events"]) for p in pir["planned"]],
-                         [("misp-scraper", True, 2), ("MISP intern", True, 0), ("ISAC feed", True, 0),
+                         [("misp-scraper", True, 2), ("Community MISP", True, 0), ("ISAC feed", True, 0),
                           ("Gmail/IT-ISAC", False, 0)])
         self.assertEqual(pir["unplanned"], [("newsletter", 1)])
         self.assertEqual(self.data["silent_sources"], 2)
@@ -123,7 +123,7 @@ class Page(unittest.TestCase):
         rows = {r.select_one("a").get_text(): r for r in self.page.select("table.plan-table tbody tr")}
         pir = rows["PIR-003"]
         self.assertEqual(pir.select_one("a")["href"], "/pirs/pir-1")
-        self.assertEqual([s.get_text(" ", strip=True) for s in pir.select(".plan-source.silent")], ["MISP intern 0", "ISAC feed 0"])
+        self.assertEqual([s.get_text(" ", strip=True) for s in pir.select(".plan-source.silent")], ["Community MISP 0", "ISAC feed 0"])
         self.assertEqual(pir.select_one(".plan-source.delivered").get_text(" ", strip=True), "misp-scraper 2")
         self.assertTrue(pir.select_one(".plan-source.untraced"))
         self.assertIn("RFI-007", pir.get_text())

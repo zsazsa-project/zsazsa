@@ -8,8 +8,9 @@ and a server zsazsa knows. The answer can be added to the event of a Data
 collection page as a report, for our organisation only, where an AI summary
 may be: the lookup runs again for it, the event on another MISP server is
 published again, and nothing from MISP in it reads as Markdown or HTML. Such a
-report is zsazsa's own, never the article. The event page marks the attribute
-values that can be looked up, and the pages that show reports have the lookup.
+report is zsazsa's own, never the article, and the answer has it for the
+page to show without a reload. The event page marks the attribute values that
+can be looked up, and the pages that show reports have the lookup.
 
 MISP is an autospec of PyMISP; the databases and log are temporary.
 
@@ -31,7 +32,7 @@ from webapp.routes import api, data_collection
 
 UUID = "3947bfb3-0115-45a2-b757-ad66a7d9f629"
 OTHER = "6cb94c67-172c-436e-bf15-8bf6bee32566"
-SERVERS = [{"id": "misp-intern", "label": "MISP-Intern", "url": "https://intern.example", "api_key": "k"},
+SERVERS = [{"id": "community-misp", "label": "Community MISP", "url": "https://community.example", "api_key": "k"},
            {"id": "scraper", "label": "MISP scraper", "url": "https://scraper.example", "api_key": "k"}]
 
 
@@ -54,8 +55,8 @@ class Lookup(unittest.TestCase):
         self.clients[url].search.return_value = list(attributes)
 
     def test_to_ids_attributes_of_published_events_with_that_value(self):
-        misp_store.lookup_indicator("45.227.254.43", "misp-intern")
-        kwargs = self.clients["https://intern.example"].search.call_args.kwargs
+        misp_store.lookup_indicator("45.227.254.43", "community-misp")
+        kwargs = self.clients["https://community.example"].search.call_args.kwargs
         self.assertEqual({k: kwargs[k] for k in ("controller", "value", "to_ids", "published", "limit")},
                          {"controller": "attributes", "value": "45.227.254.43", "to_ids": 1, "published": True,
                           "limit": misp_store.LOOKUP_LIMIT})
@@ -63,21 +64,21 @@ class Lookup(unittest.TestCase):
         self.clients["https://scraper.example"].search.assert_not_called()
 
     def test_every_server_and_each_event_linked_on_its_own(self):
-        self.answers("https://intern.example", _attribute(UUID, "INC and The Gentlemen", 1761049000))
+        self.answers("https://community.example", _attribute(UUID, "INC and The Gentlemen", 1761049000))
         self.answers("https://scraper.example", _attribute(OTHER, "CTM360 Collection", 1763801640),
                      _attribute(UUID, "INC and The Gentlemen", 1761049000))
         rows, more, failures = misp_store.lookup_indicator("45.227.254.43")
         self.assertEqual([(r["event_title"], r["server_label"], r["event_url"]) for r in rows], [
             ("CTM360 Collection", "MISP scraper", f"https://scraper.example/events/view/{OTHER}"),
-            ("INC and The Gentlemen", "MISP-Intern", f"https://intern.example/events/view/{UUID}")])
+            ("INC and The Gentlemen", "Community MISP", f"https://community.example/events/view/{UUID}")])
         self.assertEqual((more, failures), (False, []))
 
     def test_each_row_has_its_events_tlp(self):
         """What decides whether it may go into a product's text: the strictest
         TLP tag, amber when there is none, red for one that names no level."""
-        self.answers("https://intern.example", _attribute(UUID, "a", 3, ["tlp:clear"]),
+        self.answers("https://community.example", _attribute(UUID, "a", 3, ["tlp:clear"]),
                      _attribute(OTHER, "b", 2), _attribute("00000000-0000-4000-8000-000000000001", "c", 1, ["tlp:ex:chr"]))
-        rows = misp_store.lookup_indicator("45.227.254.43", "misp-intern")[0]
+        rows = misp_store.lookup_indicator("45.227.254.43", "community-misp")[0]
         self.assertEqual([r["tlp"] for r in rows], ["clear", "amber", "red"])
 
     def test_an_attribute_tlp_does_not_lower_its_events(self):
@@ -85,23 +86,23 @@ class Lookup(unittest.TestCase):
         on a TLP:RED event put the event's title into a TLP:CLEAR product."""
         row = _attribute(UUID, "a", 3, ["tlp:red"])
         row["Tag"] = [{"name": "tlp:clear"}]
-        self.answers("https://intern.example", row)
-        self.assertEqual(misp_store.lookup_indicator("45.227.254.43", "misp-intern")[0][0]["tlp"], "red")
+        self.answers("https://community.example", row)
+        self.assertEqual(misp_store.lookup_indicator("45.227.254.43", "community-misp")[0][0]["tlp"], "red")
 
     def test_an_event_without_a_tlp_tag_is_amber_and_says_it_has_none(self):
         """Read as amber, it was held out of a TLP:CLEAR text as coming from an
         event with a stricter TLP, which it does not have."""
-        self.answers("https://intern.example", _attribute(UUID, "a", 2, ["tlp:amber"]), _attribute(OTHER, "b", 1))
-        rows = misp_store.lookup_indicator("45.227.254.43", "misp-intern")[0]
+        self.answers("https://community.example", _attribute(UUID, "a", 2, ["tlp:amber"]), _attribute(OTHER, "b", 1))
+        rows = misp_store.lookup_indicator("45.227.254.43", "community-misp")[0]
         self.assertEqual([(r["tlp"], r["tlp_tagged"]) for r in rows], [("amber", True), ("amber", False)])
 
     def test_zsazsa_own_records_are_left_out(self):
-        self.answers("https://intern.example", _attribute(OTHER, "FIA-00042", 1, ['zsazsa:ctiproduct="flash-intel"']))
-        self.assertEqual(misp_store.lookup_indicator("45.227.254.43", "misp-intern")[0], [])
+        self.answers("https://community.example", _attribute(OTHER, "FIA-00042", 1, ['zsazsa:ctiproduct="flash-intel"']))
+        self.assertEqual(misp_store.lookup_indicator("45.227.254.43", "community-misp")[0], [])
 
     def test_a_server_that_does_not_answer_is_named(self):
         self.clients["https://scraper.example"].search.side_effect = ConnectionError("refused")
-        self.answers("https://intern.example", _attribute(UUID, "INC and The Gentlemen", 1))
+        self.answers("https://community.example", _attribute(UUID, "INC and The Gentlemen", 1))
         rows, _more, failures = misp_store.lookup_indicator("45.227.254.43")
         self.assertEqual(len(rows), 1)
         self.assertEqual(failures, ["MISP scraper could not be reached"])
@@ -109,13 +110,13 @@ class Lookup(unittest.TestCase):
     def test_nobody_answering_is_not_an_empty_answer(self):
         for client in self.clients.values():
             client.search.side_effect = ConnectionError("refused")
-        with self.assertRaisesRegex(RuntimeError, "MISP-Intern could not be reached"):
+        with self.assertRaisesRegex(RuntimeError, "Community MISP could not be reached"):
             misp_store.lookup_indicator("45.227.254.43")
 
     def test_an_answer_at_the_limit_says_there_are_more(self):
-        self.answers("https://intern.example",
+        self.answers("https://community.example",
                      *[_attribute(f"{i:08d}-0000-4000-8000-000000000000", "e", i) for i in range(misp_store.LOOKUP_LIMIT)])
-        self.assertTrue(misp_store.lookup_indicator("45.227.254.43", "misp-intern")[1])
+        self.assertTrue(misp_store.lookup_indicator("45.227.254.43", "community-misp")[1])
 
 
 class Api(unittest.TestCase):
@@ -125,25 +126,25 @@ class Api(unittest.TestCase):
         self.client = app.test_client()
         self.enterContext(mock.patch.object(misp_store, "lookup_servers", return_value=[
             {"id": s["id"], "label": s["label"], "url": s["url"]} for s in SERVERS]))
-        row = {"event_id": "334426", "event_uuid": UUID, "event_url": f"https://intern.example/events/view/{UUID}",
+        row = {"event_id": "334426", "event_uuid": UUID, "event_url": f"https://community.example/events/view/{UUID}",
                "event_title": "INC", "creator_org": "CERT.be_3091", "value": "45.227.254.43", "event_date": "2026-10-21",
-               "attribute_timestamp": "2026-10-21 12:16", "type": "ip-dst", "server_label": "MISP-Intern",
+               "attribute_timestamp": "2026-10-21 12:16", "type": "ip-dst", "server_label": "Community MISP",
                "tags": ["tlp:clear"], "tlp": "clear", "tlp_tagged": True, "_ts": 1, "attribute_id": "1", "to_ids": True,
-               "server_id": "misp-intern"}
+               "server_id": "community-misp"}
         self.lookup = self.enterContext(mock.patch.object(misp_store, "lookup_indicator", return_value=([row], False, [])))
 
     def ask(self, **body):
         return self.client.post("/api/indicator-lookup", json={"kind": "ip", "value": "45.227.254[.]43",
-                                                               "server": "misp-intern", **body})
+                                                               "server": "community-misp", **body})
 
     def test_a_lookup_answers_with_the_rows_the_table_shows(self):
         response = self.ask()
         self.assertEqual(response.status_code, 200)
         data = response.get_json()
-        self.assertEqual((data["value"], data["server"]), ("45.227.254.43", "MISP-Intern"))
+        self.assertEqual((data["value"], data["server"]), ("45.227.254.43", "Community MISP"))
         self.assertNotIn("tags", data["rows"][0])
         self.assertIs(data["rows"][0]["tlp_tagged"], True)
-        self.lookup.assert_called_once_with("45.227.254.43", "misp-intern")
+        self.lookup.assert_called_once_with("45.227.254.43", "community-misp")
 
     def test_every_server(self):
         self.assertEqual(self.ask(server="all").get_json()["server"], "every server")
@@ -198,13 +199,13 @@ class Api(unittest.TestCase):
         self.assertIn("- **CVSS:** 9.1 CRITICAL", edited["results"][0]["markdown"])
 
     def test_no_server_answering_says_so(self):
-        self.lookup.side_effect = RuntimeError("MISP-Intern could not be reached")
+        self.lookup.side_effect = RuntimeError("Community MISP could not be reached")
         response = self.ask()
-        self.assertEqual((response.status_code, response.get_json()["error"]), (502, "MISP-Intern could not be reached"))
+        self.assertEqual((response.status_code, response.get_json()["error"]), (502, "Community MISP could not be reached"))
 
 
 class AddedAsReport(unittest.TestCase):
-    SOURCE = "misp-intern"
+    SOURCE = "community-misp"
 
     def setUp(self):
         tmp = self.enterContext(tempfile.TemporaryDirectory())
@@ -217,17 +218,17 @@ class AddedAsReport(unittest.TestCase):
         self.event.uuid, self.event.id, self.event.info, self.event.date = UUID, 334426, "INC and The Gentlemen", "2026-10-21"
         self.misp.get_event.return_value = self.event
         collection_cache.insert_event(collection_cache._extract_row(self.event, self.SOURCE))
-        self.src = {"id": self.SOURCE, "kind": "misp", "label": "MISP-Intern", "url": "https://intern.example",
+        self.src = {"id": self.SOURCE, "kind": "misp", "label": "Community MISP", "url": "https://community.example",
                     "allow_reports": True}
         self.enterContext(mock.patch.object(data_collection, "_find_source", side_effect=lambda sid: self.src))
         self.enterContext(mock.patch.object(data_collection, "_connect_source", return_value=(self.misp, None)))
         self.enterContext(mock.patch.object(misp_store, "lookup_servers", return_value=[
             {"id": s["id"], "label": s["label"], "url": s["url"]} for s in SERVERS]))
         self.audit = self.enterContext(mock.patch.object(data_collection.audit, "record"))
-        row = {"event_id": "342392", "event_uuid": OTHER, "event_url": f"https://intern.example/events/view/{OTHER}",
+        row = {"event_id": "342392", "event_uuid": OTHER, "event_url": f"https://community.example/events/view/{OTHER}",
                "event_title": "CTM360 <img src=x onerror=alert(1)> | [x](javascript:alert(1))",
                "creator_org": "CTM360_6493", "value": "45.227.254.43", "event_date": "2026-07-15",
-               "attribute_timestamp": "2026-11-22 08:54", "type": "ip-dst", "server_label": "MISP-Intern"}
+               "attribute_timestamp": "2026-11-22 08:54", "type": "ip-dst", "server_label": "Community MISP"}
         self.lookup = self.enterContext(mock.patch.object(misp_store, "lookup_indicator", return_value=([row], False, [])))
         app = Flask(__name__)
         app.register_blueprint(data_collection.bp)
@@ -236,7 +237,7 @@ class AddedAsReport(unittest.TestCase):
     def add(self, **body):
         return self.client.post(f"/collection/{UUID}/lookup-report",
                                 json={"source": self.SOURCE, "kind": "ip", "value": "45.227.254[.]43",
-                                      "server": "misp-intern", **body})
+                                      "server": "community-misp", **body})
 
     def report(self):
         event_id, report = self.misp.add_event_report.call_args.args
@@ -247,11 +248,27 @@ class AddedAsReport(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.get_json())
         event_id, report = self.report()
         self.assertEqual((event_id, report.distribution), (334426, 0))
-        self.assertEqual(report.name, "[zsazsa-lookup] 45.227.254.43 on MISP-Intern")
-        self.assertIn(f"[342392](https://intern.example/events/view/{OTHER})", report.content)
-        self.lookup.assert_called_once_with("45.227.254.43", "misp-intern")
+        self.assertEqual(report.name, "[zsazsa-lookup] 45.227.254.43 on Community MISP")
+        self.assertIn(f"[342392](https://community.example/events/view/{OTHER})", report.content)
+        self.lookup.assert_called_once_with("45.227.254.43", "community-misp")
         self.audit.assert_called_once()
         self.assertIn("for your organisation only", response.get_json()["message"])
+
+    def test_the_report_comes_back_for_the_page_to_show(self):
+        """The page shows the new report and the list counts it, without a
+        reload or a cache refresh."""
+        answer = self.add().get_json()
+        stored = self.report()[1]
+        self.assertEqual((answer["report"]["name"], answer["report"]["content"]), (stored.name, stored.content))
+        self.assertRegex(answer["report"]["date"], r"^\d{4}-\d{2}-\d{2}$")
+        self.assertIn(f'the report "{stored.name}"', answer["message"])
+
+    def test_a_report_misp_refused_is_not_shown(self):
+        self.misp.add_event_report.return_value = {"errors": ["Event report could not be saved."]}
+        response = self.add()
+        self.assertEqual(response.status_code, 502)
+        self.assertNotIn("report", response.get_json())
+        self.audit.assert_not_called()
 
     def test_nothing_from_misp_reads_as_markdown_or_html(self):
         self.add()
@@ -303,7 +320,7 @@ class AddedAsReport(unittest.TestCase):
     def test_the_event_shows_a_report_that_is_not_the_article(self):
         """A report zsazsa added has to stay out of what it summarises and what
         the analyser reads as the article, as an AI summary does."""
-        names = ["[zsazsa-lookup] 45.227.254.43 on MISP-Intern"]
+        names = ["[zsazsa-lookup] 45.227.254.43 on Community MISP"]
         self.assertTrue(collection_cache.is_own_report(names[0]))
         lookup, article = MISPEventReport(), MISPEventReport()
         lookup.name, lookup.content = names[0], "| table |"
@@ -317,7 +334,7 @@ class NotTheEventsText(unittest.TestCase):
     """A lookup report lists other events. Their titles must not reach the AI
     as this event's source text, nor match a correlation search on it."""
 
-    REPORTS = [{"name": "[zsazsa-lookup] 45.227.254.43 on MISP-Intern", "content": "| CTM360 Collection |"},
+    REPORTS = [{"name": "[zsazsa-lookup] 45.227.254.43 on Community MISP", "content": "| CTM360 Collection |"},
                {"name": "Article", "content": "The investigation began"},
                {"name": "[AI-Summary] INC and The Gentlemen", "content": "Summary"}]
 
@@ -361,9 +378,9 @@ class ReportContent(unittest.TestCase):
 
     def test_where_a_lookup_looked(self):
         with mock.patch.object(misp_store, "lookup_servers", return_value=[
-                {"id": "misp-intern", "label": "MISP-Intern", "url": "https://intern.example"}]):
-            self.assertEqual([misp_store.lookup_server_label(s) for s in ("misp-intern", "all", "elsewhere", None)],
-                             ["MISP-Intern", "every server", None, None])
+                {"id": "community-misp", "label": "Community MISP", "url": "https://community.example"}]):
+            self.assertEqual([misp_store.lookup_server_label(s) for s in ("community-misp", "all", "elsewhere", None)],
+                             ["Community MISP", "every server", None, None])
 
 
 class Pages(unittest.TestCase):
@@ -399,18 +416,18 @@ class Pages(unittest.TestCase):
         return response.data.decode()
 
     def test_the_event_page_knows_its_event_and_marks_the_attribute_values(self):
-        html = self.event_page({"id": "misp-intern", "kind": "misp", "label": "MISP-Intern",
-                                "url": "https://intern.example/", "allow_reports": True})
+        html = self.event_page({"id": "community-misp", "kind": "misp", "label": "Community MISP",
+                                "url": "https://community.example/", "allow_reports": True})
         marks = BeautifulSoup(html, "html.parser").select("span.ioc")
         self.assertEqual([(m["data-ioc-kind"], m["data-ioc-value"]) for m in marks], [("ip", "45.227.254.43")])
         self.assertIn(f'"uuid": "{UUID}"', html)
-        self.assertIn('"server": "misp-intern"', html)
+        self.assertIn('"server": "community-misp"', html)
         self.assertIn('"writable": true', html)
         self.assertIn(f'"reportUrl": "/collection/{UUID}/lookup-report"', html)
 
     def test_where_reports_may_not_be_added_the_page_does_not_offer_it(self):
-        html = self.event_page({"id": "misp-intern", "kind": "misp", "label": "MISP-Intern",
-                                "url": "https://intern.example", "allow_reports": False})
+        html = self.event_page({"id": "community-misp", "kind": "misp", "label": "Community MISP",
+                                "url": "https://community.example", "allow_reports": False})
         self.assertIn('"writable": false', html)
 
     def test_the_pages_that_show_reports_and_the_product_forms_have_the_lookup(self):
@@ -443,7 +460,7 @@ class Servers(unittest.TestCase):
         """zsazsa's own store is not a server to look an indicator up on. Here
         the scraper writes to the store, as it often does: it is offered as
         the scraper, and the pipeline counts that server once, as the store."""
-        servers = [{"id": "misp-intern", "label": "MISP-Intern", "url": "https://intern.example/", "api_key": "k"},
+        servers = [{"id": "community-misp", "label": "Community MISP", "url": "https://community.example/", "api_key": "k"},
                    {"id": "off", "label": "Off", "url": "https://off.example", "api_key": "k", "enabled": False},
                    {"id": "nokey", "label": "No key", "url": "https://nokey.example", "api_key": ""},
                    {"id": "again", "label": "Again", "url": "https://scraper.example", "api_key": "k"}]
@@ -454,9 +471,9 @@ class Servers(unittest.TestCase):
             counted = [s["id"] for s in misp_store.indicator_stat_servers()]
         self.assertEqual(found, [
             {"id": "scraper", "label": "MISP scraper", "url": "https://scraper.example"},
-            {"id": "misp-intern", "label": "MISP-Intern", "url": "https://intern.example"}])
+            {"id": "community-misp", "label": "Community MISP", "url": "https://community.example"}])
         self.assertNotIn("api_key", str(found))
-        self.assertEqual(counted, ["zsazsa-store", "misp-intern"])
+        self.assertEqual(counted, ["zsazsa-store", "community-misp"])
 
 
 if __name__ == "__main__":

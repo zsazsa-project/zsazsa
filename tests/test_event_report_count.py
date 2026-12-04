@@ -36,8 +36,8 @@ class EventReportCount(unittest.TestCase):
                                                _report("[AI-Summary] Event"),
                                                _report("Removed", deleted=True)])
         with mock.patch.object(api.misp_store, "resolve_source_event",
-                               return_value=(event, None, "misp-intern")):
-            reply = self.post(event_uuid="u", source_id="misp-intern")
+                               return_value=(event, None, "community-misp")):
+            reply = self.post(event_uuid="u", source_id="community-misp")
         self.assertEqual(reply.status_code, 200)
         self.assertEqual(reply.get_json(), {"count": 2, "error": None})
 

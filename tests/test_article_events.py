@@ -183,7 +183,7 @@ class Portable(unittest.TestCase):
 class Push(unittest.TestCase):
     TARGETS = [{"id": "zsazsa-store", "label": "MISP webapp store", "url": "https://own", "api_key": "k",
                 "verify_tls": True, "own": True, "here": True},
-               {"id": "misp-intern", "label": "MISP-Intern", "url": "https://intern", "api_key": "k",
+               {"id": "community-misp", "label": "Community MISP", "url": "https://community.example", "api_key": "k",
                 "verify_tls": True, "own": False, "here": False}]
 
     def setUp(self):
@@ -209,7 +209,7 @@ class Push(unittest.TestCase):
             self.enterContext(patch)
 
     def push(self, may_publish=True, **data):
-        return ae.push(DRAFT, {"target": "misp-intern", "distribution": 1, **data}, "a@b", may_publish)
+        return ae.push(DRAFT, {"target": "community-misp", "distribution": 1, **data}, "a@b", may_publish)
 
     def test_tlp_red_goes_only_to_zsazsas_own_misp(self):
         with mock.patch.object(ae, "event_tlp", return_value="red"), \
@@ -247,10 +247,10 @@ class Push(unittest.TestCase):
         with mock.patch.object(ae, "_client", CLIENT), \
              mock.patch.object(ae.pymisp, "PyMISP", side_effect=PyMISPError("Unable to connect to MISP")), \
              self.assertLogs(ae.logger, "WARNING"):
-            with self.assertRaisesRegex(ae.ExtractionError, "MISP-Intern did not answer"):
+            with self.assertRaisesRegex(ae.ExtractionError, "Community MISP did not answer"):
                 self.push()
-            with self.assertRaisesRegex(ae.ExtractionError, "MISP-Intern did not answer"):
-                ae.push_check(DRAFT, "misp-intern")
+            with self.assertRaisesRegex(ae.ExtractionError, "Community MISP did not answer"):
+                ae.push_check(DRAFT, "community-misp")
         self.there.event_exists.side_effect = requests.ConnectionError("reset")
         with self.assertRaisesRegex(ae.ExtractionError, "stopped answering"), self.assertLogs(ae.logger, "WARNING"):
             self.push()
@@ -268,7 +268,7 @@ class Push(unittest.TestCase):
         self.assertEqual(self.there.add_event_report.call_count, 0, "the draft has no report")
         self.own.tag.assert_any_call(DRAFT, ae.TAG_PUSHED, local=True)
         pushes = ae.save_state.call_args.args[2]["pushes"]
-        self.assertEqual((pushes[-1]["target"], pushes[-1]["published"]), ("misp-intern", False))
+        self.assertEqual((pushes[-1]["target"], pushes[-1]["published"]), ("community-misp", False))
 
     def test_zsazsas_record_goes_along_only_when_asked(self):
         """For ordinary sharing the extraction object and the two JSON files stay behind."""
@@ -290,9 +290,9 @@ class Push(unittest.TestCase):
 
     def test_the_push_keeps_where_the_event_is_and_data_collection_links_it(self):
         answer = self.push()
-        self.assertEqual(answer["url"], "https://intern/events/view/" + DRAFT)
+        self.assertEqual(answer["url"], "https://community.example/events/view/" + DRAFT)
         self.assertEqual(ae.save_state.call_args.args[2]["pushes"][-1]["url"], answer["url"])
-        ae.collection_cache.set_extraction.assert_called_once_with(SOURCE, DRAFT, "MISP-Intern", answer["url"])
+        ae.collection_cache.set_extraction.assert_called_once_with(SOURCE, DRAFT, "Community MISP", answer["url"])
 
     def test_published_there_with_the_permission(self):
         self.there.publish.return_value = {"message": "ok"}
@@ -362,14 +362,14 @@ class Index(unittest.TestCase):
 
     def test_the_drafts_on_zsazsas_misp_make_the_list(self):
         self.misp.search.return_value = [draft()]
-        pushed = state(pushes=[{"target": "misp-intern", "label": "MISP-Intern", "at": "now", "by": "a@b",
+        pushed = state(pushes=[{"target": "community-misp", "label": "Community MISP", "at": "now", "by": "a@b",
                                 "published": False, "distribution": 1, "tlp": "clear", "uuids": []}])
         with mock.patch.object(ae.collection_cache, "get_extractions", return_value={}), \
              mock.patch.object(ae, "load_state", return_value=pushed):
             ae.sync_extraction_index()
         ae.collection_cache.replace_extractions.assert_called_once_with([
-            {"source_uuid": SOURCE, "draft_uuid": DRAFT, "pushed_to": "MISP-Intern",
-             "pushed_url": "https://intern/events/view/" + DRAFT}])
+            {"source_uuid": SOURCE, "draft_uuid": DRAFT, "pushed_to": "Community MISP",
+             "pushed_url": "https://community.example/events/view/" + DRAFT}])
 
     def test_a_draft_the_list_has_is_not_read_again_and_a_failed_search_changes_nothing(self):
         self.misp.search.return_value = [draft()]
@@ -388,7 +388,7 @@ class Index(unittest.TestCase):
 
 class Targets(unittest.TestCase):
     def test_only_servers_that_allow_pushing_and_the_scraper_once(self):
-        servers = [{"id": "intern", "label": "MISP-Intern", "url": "https://intern", "api_key": "k", "allow_push": True},
+        servers = [{"id": "community", "label": "Community MISP", "url": "https://community.example", "api_key": "k", "allow_push": True},
                    {"id": "partner", "label": "Partner", "url": "https://partner", "api_key": "k", "allow_reports": True},
                    {"id": "off", "label": "Off", "url": "https://off", "api_key": "k", "allow_push": True,
                     "enabled": False}]
@@ -400,7 +400,7 @@ class Targets(unittest.TestCase):
             targets = ae.public_targets()
         self.assertEqual([(t["id"], t["label"], t["own"]) for t in targets],
                          [("zsazsa-store", "MISP webapp store, also the MISP scraper", True),
-                          ("intern", "MISP-Intern", False)])
+                          ("community", "Community MISP", False)])
         self.assertNotIn("api_key", targets[0])
 
 

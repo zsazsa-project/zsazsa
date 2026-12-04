@@ -113,7 +113,7 @@ class Earlier(unittest.TestCase):
         alert = SimpleNamespace(fia_id="FIA-1", title="T", summary="", what_happened=[], threat_actors=[],
                                 review_state="approved", created_at=now,
                                 source_event_uuids=["s" * 36, "m" * 36, "o" * 36],
-                                source_event_hints={"s" * 36: "scraper", "m" * 36: "misp-intern"})
+                                source_event_hints={"s" * 36: "scraper", "m" * 36: "community-misp"})
         other = SimpleNamespace(**{**vars(alert), "fia_id": "FIA-2", "source_event_uuids": ["m" * 36]})
         with mock.patch.object(similarity.misp_store, "list_fias", return_value=[alert, other]):
             found = similarity.recent_alerts()
@@ -140,7 +140,7 @@ class Earlier(unittest.TestCase):
         MISP server can be a page many events link, such as the NVD's."""
         nvd = "https://nvd.nist.gov/vuln/detail/CVE-2026-1234"
         stories = [SimpleNamespace(title=source or "old", content="", source_url=nvd, source_id=source)
-                   for source in ("scraper", "", "misp-intern", "webapp")]
+                   for source in ("scraper", "", "community-misp", "webapp")]
         briefing = SimpleNamespace(uuid="p" * 36, date=datetime.now().date().isoformat(), review_state="published",
                                    stories=stories)
         with mock.patch.object(similarity.misp_store, "list_briefings", return_value=[briefing]):

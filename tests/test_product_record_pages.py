@@ -114,6 +114,7 @@ class Pages(unittest.TestCase):
                                 list_stakeholders=mock.Mock(return_value=[]), list_pirs=mock.Mock(return_value=[]),
                                 galaxy_sectors=mock.Mock(return_value=[]),
                                 galaxy_geography=mock.Mock(return_value=[]),
+                                galaxy_threat_actors=mock.Mock(return_value=[]),
                                 list_briefings=mock.Mock(return_value=[])),
             mock.patch.object(threat_landscape, "_queued_events", return_value=[]),
         ):

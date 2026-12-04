@@ -4797,16 +4797,18 @@ def _fill_manual_collection_event(misp, created, data: dict, info: str) -> None:
 
 
 def add_own_report(misp, event_id, title: str, content: str, distribution: int = 5,
-                   prefix: str = AI_SUMMARY_PREFIX) -> None:
+                   prefix: str = AI_SUMMARY_PREFIX) -> str:
     """Add a report zsazsa wrote to an event, named by ``prefix``, which is how
     the collection page and the briefing tell it from the article: an AI
-    summary, or with LOOKUP_REPORT_PREFIX an indicator lookup."""
+    summary, or with LOOKUP_REPORT_PREFIX an indicator lookup. Returns the
+    report's name."""
     from pymisp import MISPEventReport
     report = MISPEventReport()
     report.name = f"{prefix} {title[:80]}"
     report.content = content
     report.distribution = distribution
     _check(misp.add_event_report(event_id, report), f"add {prefix} report")
+    return report.name
 
 
 NEWSLETTER_PENDING_TAG = 'zsazsa:newsletter-status="pending-review"'

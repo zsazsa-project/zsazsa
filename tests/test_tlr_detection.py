@@ -48,7 +48,7 @@ def _der(n, technique, **fields):
 
 ENTRIES = [_entry(1, techniques=["Phishing - T1566", "T1566"], incident="ev-1"),
            _entry(2, techniques=["T1566"], incident="ev-1"),
-           _entry(3, techniques=["T1566", "T1190"], source_id="misp-intern"),
+           _entry(3, techniques=["T1566", "T1190"], source_id="community-misp"),
            _entry(4, techniques=["T1486"]),
            _entry(5, techniques=["T1078"], excluded=True)]
 
@@ -63,7 +63,7 @@ class Coverage(unittest.TestCase):
         self.assertEqual(list(rows), ["T1566", "T1190", "T1486"], "a left-out event's technique is not one")
         phishing = rows["T1566"]
         self.assertEqual((phishing["incidents"], phishing["name"], phishing["state"]), (2, "Phishing - T1566", "gap"))
-        self.assertEqual(phishing["events"], ["ev-3|misp-intern", "ev-1|scraper"])
+        self.assertEqual(phishing["events"], ["ev-3|community-misp", "ev-1|scraper"])
 
     def test_what_the_requests_come_to(self):
         rows = self.coverage([_der(1, ["Phishing - T1566"], status="Active"),
@@ -139,7 +139,7 @@ class Pages(unittest.TestCase):
         self.assertEqual(form["action"], "/products/detection-eng/new")
         self.assertEqual(form.select_one("[name=prefill_only]")["value"], "1")
         self.assertEqual(form.select_one("[name=technique]")["value"], "Phishing - T1566")
-        self.assertEqual([i["value"] for i in form.select("[name=source]")], ["ev-3|misp-intern", "ev-1|scraper"])
+        self.assertEqual([i["value"] for i in form.select("[name=source]")], ["ev-3|community-misp", "ev-1|scraper"])
         self.assertIsNone(rows["T1190"].select_one("form"), "in progress already")
         self.assertEqual(rows["T1190"].select_one("a")["href"], "/products/detection-eng/der-1")
 
