@@ -1319,6 +1319,13 @@
                 {% if cfg.OPENAI_API_KEY %}{{ remove_secret('OPENAI_API_KEY', 'Remove the stored key') }}{% endif %}
               </div>
               {{ token_usage(cfg.llm_usage) }}
+              <div class="alert alert-info small py-2 mb-3">
+                <i class="fas fa-circle-info me-1"></i>
+                To have OpenAI enforce a limit as well, set a monthly spend limit on this
+                <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">API key</a>, or on its project,
+                in the OpenAI dashboard, with <em>Enforce a hard limit</em> on. A call OpenAI refuses for that limit is
+                asked of the local LLM instead.
+              </div>
               <div class="border-top pt-3">
                 <div class="row g-3">
                   <div class="col-md-6">
