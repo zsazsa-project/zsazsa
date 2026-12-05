@@ -18,7 +18,7 @@ from core import ai_connector, asset_inventory, flowintel_client
 from core.atomic_write import write_atomically
 from webapp import audit, misp_session, misp_store, newsletter_parsers, report_stories
 from webapp.collection_cache import _split_tags, filter_events_by_org, partner_tag_filter
-from webapp.models import FOCUS_POINT_SETTINGS
+from webapp.models import FOCUS_POINT_SETTINGS, TLP_LEVELS
 from webapp.rate_limit import rate_limited
 from webapp.routes import setup_wizard
 from webapp.utils import (
@@ -234,6 +234,7 @@ def _read() -> dict:
         "MISP_WEBAPP_KEY": _config.MISP_WEBAPP_KEY,
         "MISP_WEBAPP_VERIFYCERT": _config.MISP_WEBAPP_VERIFYCERT,
         "MISP_EVENT_DISTRIBUTION": getattr(_config, "MISP_EVENT_DISTRIBUTION", 0),
+        "MCP_MAX_TLP": getattr(_config, "MCP_MAX_TLP", "amber"),
         "OPENAI_API_KEY": openai_api_key,
         "OPENAI_MODEL": openai_model,
         "OPENAI_ENABLED": bool(getattr(_config, "OPENAI_ENABLED", True)),
@@ -583,6 +584,11 @@ MISP_WEBAPP_VERIFYCERT = {bool(values['MISP_WEBAPP_VERIFYCERT'])}
 # 1 = this community, 2 = connected communities, 3 = all communities.
 MISP_EVENT_DISTRIBUTION = {int(values.get('MISP_EVENT_DISTRIBUTION') or 0)}
 
+# The most restrictive TLP the MCP server (run_mcp.py) hands out: clear, green,
+# amber, amber+strict or red. Whatever it returns can reach the model the
+# analyst's AI client uses.
+MCP_MAX_TLP = {values.get('MCP_MAX_TLP', 'amber')!r}
+
 # LLM providers. LLM_DEFAULT_PROVIDER is the provider used by features that do
 # not pick one themselves: 'openai' or 'local'.
 LLM_DEFAULT_PROVIDER = {values.get('LLM_DEFAULT_PROVIDER', 'openai')!r}
@@ -906,6 +912,7 @@ def index():
             "MISP_WEBAPP_KEY": _form_secret("MISP_WEBAPP_KEY", "MISP_WEBAPP_URL"),
             "MISP_WEBAPP_VERIFYCERT": _form_bool("MISP_WEBAPP_VERIFYCERT"),
             "MISP_EVENT_DISTRIBUTION": _form_int("MISP_EVENT_DISTRIBUTION", 0),
+            "MCP_MAX_TLP": _form_str("MCP_MAX_TLP").lower() or "amber",
             # LLM provider settings live on the AI tab and are saved over AJAX.
             "OPENAI_API_KEY": getattr(_config, "OPENAI_API_KEY", getattr(_config, "ANTHROPIC_API_KEY", "")),
             "OPENAI_MODEL": getattr(_config, "OPENAI_MODEL", getattr(_config, "ANTHROPIC_MODEL", "")),
@@ -1007,6 +1014,8 @@ def index():
         }
         if values["THEME"] not in ("default", "uibeta", "overmind"):
             values["THEME"] = "overmind"
+        if values["MCP_MAX_TLP"] not in TLP_LEVELS:
+            values["MCP_MAX_TLP"] = "amber"
         active_tab = request.form.get("active_tab", "tab-connections")
         if active_tab not in _CONFIG_TABS:
             active_tab = "tab-connections"

@@ -6,6 +6,7 @@
 
 - An article on Data collection can be extracted into a MISP event.
 - Filter for events or reports with minimal number of attributes/indicators in data collection.
+- An MCP server, `run_mcp.py`, lets an analyst's AI client search zsazsa's products and collected stories, rejected and dismissed ones included, and get an overview of a period (#98). It is read-only, checks the analyst's own MISP authkey on every call, and hands out nothing above the TLP set under Settings, System, MCP server.
 
 ### Changed
 
@@ -20,6 +21,7 @@
 - "Allow pushing extracted events" is a new setting for each MISP server, off by default.
 - `flash_intel_generate.md` and `analyser_relevance.md` changed. Copy them into the Docker volumes if you run zsazsa in Docker.
 - The collection cache gets two columns on start. Nothing needs doing; the new filters see an event once its source has been refreshed.
+- The MCP server needs the new dependency `mcp`: run `venv/bin/pip install -r requirements.txt`. A Docker installation gets it when the image is rebuilt. The new setting `MCP_MAX_TLP` defaults to `amber` when it is not in your configuration. Nothing else needs doing unless you want the MCP server; see "MCP server" in README.md for setting up a client.
 
 ## 1.0.11
 

@@ -27,3 +27,5 @@ beautifulsoup4>=4.12,<5
 pymupdf>=1.24.3,<2      # reads the reports imported on Data collection. The
                         # module is pymupdf, not fitz, from 1.24.3. 2.0 pulls
                         # in a layout model, onnxruntime and numpy, unused here
+mcp>=2.3,<3             # the MCP server, run_mcp.py. 2.x renamed FastMCP to
+                        # MCPServer, so 1.x does not run it
