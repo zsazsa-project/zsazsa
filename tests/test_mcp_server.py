@@ -1,21 +1,26 @@
 """The MCP server (run_mcp.py, mcp_server/): who may ask, what it hands out,
 and how it finds products and stories.
 
-A caller is the MISP user of the authkey in ZSAZSA_MISP_AUTHKEY, asked of the
-webapp MISP on every call; without a key MISP accepts, a tool answers nothing
-and does no work. MCP_MAX_TLP caps what leaves the server: records above it
-are only counted, also in the scope counts of a period, and an event without a
-TLP tag counts as amber. Article text is found through MISP's event report
-index, with the longest word in the request body and the other words checked
-here, and the events of the reports read by id. Another MISP server is only
+A switched off server, or one whose configuration cannot be read, answers
+nothing, and the switch is read again on every call. A caller is the MISP user
+of the authkey in ZSAZSA_MISP_AUTHKEY, asked of the webapp MISP on every call;
+without a key MISP accepts, a tool answers nothing and does no work.
+MCP_MAX_TLP caps what leaves the server: records above it are only counted,
+also in the scope counts of a period, and an event without a TLP tag counts as
+amber. Article text is found through MISP's event report index, with the
+longest word in the request body and the other words checked here, and the
+events of the reports read by id. A query word must start a word and a quoted
+phrase is kept whole. Every alias of a threat actor is searched, a word once,
+and a CVE or a name only matches as a whole word. Another MISP server is only
 searched when its "Analyse its events" is on, the consent to its text going to
-a model. A story's status is what zsazsa recorded about it, and a product names
-the stories it used. A product's private fields, such as a feed token, never
-leave, and get_record returns products and collected stories only, never
-another zsazsa record such as a PIR. A record above the ceiling is counted
-once, however often it comes up. A failing source is named in the coverage,
-and the audit entry of a call has its arguments and number of results, not its
-content.
+a model. A story's status is what zsazsa recorded about it, a story record
+says why it was set aside, from the analyser's note or the audit log, and a
+product names the stories it used. A product's private fields, such as a feed
+token, never leave, and get_record returns products and collected stories
+only, never another zsazsa record such as a PIR. A record above the ceiling is
+counted once, however often it comes up. A failing source is named in the
+coverage, and the audit entry of a call has its arguments and number of
+results, not its content.
 
 MISP is an autospec of PyMISP, the database is temporary, and nothing is sent
 over the network.
@@ -37,7 +42,7 @@ import config
 from analyser import event_state
 from core import db
 from mcp_server import access, search, server
-from webapp import collection_cache, misp_store
+from webapp import audit, collection_cache, misp_store
 
 STORY = "11111111-1111-4111-8111-111111111111"
 OTHER_STORY = "22222222-2222-4222-8222-222222222222"
@@ -74,7 +79,8 @@ def _client(events, report_rows=()):
             return []
         found = list(events)
         if "eventinfo" in kwargs:
-            found = [e for e in found if kwargs["eventinfo"].strip("%").lower() in e.info.lower()]
+            words = kwargs["eventinfo"] if isinstance(kwargs["eventinfo"], list) else [kwargs["eventinfo"]]
+            found = [e for e in found if any(w.strip("%").lower() in e.info.lower() for w in words)]
         if "eventid" in kwargs:
             found = [e for e in found if str(e.id) in kwargs["eventid"]]
         if "uuid" in kwargs:
@@ -156,14 +162,16 @@ class TlpCeiling(unittest.TestCase):
                 with self.subTest(tlp):
                     self.assertIs(access.allowed(tlp), allowed)
 
-    def test_a_ceiling_that_names_no_level_fails_closed(self):
+    def test_a_ceiling_that_names_no_level_fails_closed_and_is_logged_once_a_call(self):
         with mock.patch.object(config, "MCP_MAX_TLP", "purple", create=True), \
-                self.assertLogs("mcp_server.access", "WARNING"):
-            self.assertEqual(access.ceiling(), "clear")
-            self.assertFalse(access.allowed("green"))
-
-    def test_an_untagged_story_counts_as_amber(self):
-        self.assertEqual(access.story_tlp([config.SCRAPER_MARKER_TAG]), "amber")
+                mock.patch.object(config, "MCP_ENABLED", True, create=True), \
+                mock.patch.object(access.importlib, "reload"):
+            with self.assertLogs("mcp_server.access", "WARNING") as logged:
+                access.check_enabled()
+            self.assertEqual(len(logged.records), 1)
+            with self.assertNoLogs("mcp_server.access"):
+                self.assertEqual(access.ceiling(), "clear")
+                self.assertFalse(access.allowed("green"))
 
     def test_a_product_counts_at_the_strictest_of_its_tag_and_field(self):
         self.assertEqual(access.product_tlp(["tlp:green"], "red"), "red")
@@ -194,6 +202,12 @@ class StorySearch(_Base):
         self.clients["scraper"] = _client([rejected])
         self.assertEqual(search.search_stories(query="ransomware")["stories"][0]["status"]["summary"], "rejected")
         self.assertEqual(search.search_stories(query="ransomware", include_rejected=False)["stories"], [])
+
+    def test_an_untagged_story_counts_as_amber(self):
+        self.enterContext(mock.patch.object(config, "MCP_MAX_TLP", "green"))
+        self.clients["scraper"] = _client([_story(STORY, "Ransomware wave")])
+        result = search.search_stories(query="ransomware")
+        self.assertEqual((result["stories"], result["coverage"]["withheld_above_tlp_ceiling"]), ([], 1))
 
     def test_a_red_story_is_counted_not_shown(self):
         self.clients["scraper"] = _client([_story(STORY, "Ransomware wave", ["tlp:red"])])
@@ -234,16 +248,66 @@ class StorySearch(_Base):
         with self.assertRaises(ValueError):
             search.get_record("12; DROP")
 
-    def test_an_alias_from_the_galaxy_finds_the_article(self):
+    def galaxy(self, *synonyms):
+        """The webapp MISP knows APT28 with these synonyms."""
         self.products.direct_call.side_effect = lambda url, data=None, *a, **k: (
             [{"GalaxyCluster": {"uuid": "c1", "type": "threat-actor", "value": "APT28",
                                 "tag_name": 'misp-galaxy:threat-actor="APT28"',
-                                "GalaxyElement": [{"key": "synonyms", "value": "Fancy Bear"}]}}]
+                                "GalaxyElement": [{"key": "synonyms", "value": s} for s in synonyms]}}]
             if data == {"value": "APT28"} else [])
+
+    def test_an_alias_from_the_galaxy_finds_the_article(self):
+        self.galaxy("Forest Blizzard")
         story = _story(STORY, "Phishing in Ukraine", eid="7")
-        self.clients["scraper"] = _client([story], [(story, "article", "Attributed to Fancy\nBear.")])
+        self.clients["scraper"] = _client([story], [(story, "article", "Attributed to Forest\nBlizzard.")])
         result = search.search_stories(threat_actor="APT28")
-        self.assertEqual(result["stories"][0]["matched_on"], ["threat_actor: article text, as Fancy Bear"])
+        self.assertEqual(result["stories"][0]["matched_on"], ["threat_actor: article text, as Forest Blizzard"])
+
+    def test_every_alias_is_searched_not_only_the_first_ten(self):
+        self.galaxy(*[f"Alias{n:02}" for n in range(1, 12)], "Fighting Ursa")
+        story = _story(STORY, "Phishing in Ukraine", eid="7")
+        self.clients["scraper"] = _client([story], [(story, "article", "Attributed to Fighting Ursa.")])
+        result = search.search_stories(threat_actor="APT28")
+        self.assertEqual(result["stories"][0]["matched_on"], ["threat_actor: article text, as Fighting Ursa"])
+        self.assertEqual(result["coverage"]["notes"], [])
+
+    def test_the_aliases_are_asked_of_misp_as_few_times_as_will_do(self):
+        self.galaxy("Group-4127", "Threat Group-4127", "APT 28", "Group 74")
+        self.clients["scraper"] = client = _client([])
+        search.search_stories(threat_actor="APT28")
+        asked = [c.args[1]["value"] for c in client.direct_call.call_args_list]
+        # "group-4127" covers "threat group-4127", and names of short words are asked whole.
+        self.assertEqual(sorted(asked), ["apt 28", "apt28", "group 74", "group-4127"])
+        titles = [c.kwargs["eventinfo"] for c in client.search.call_args_list if "eventinfo" in c.kwargs]
+        self.assertEqual(titles, [["%apt28%", "%apt 28%", "%group 74%", "%group-4127%"]])
+
+    def test_names_past_the_limit_are_named_in_the_coverage(self):
+        self.galaxy("Sofacy", "BlueDelta", "TA422")
+        self.enterContext(mock.patch.object(search, "_NAMES_SEARCHED", 2))
+        self.clients["scraper"] = _client([])
+        notes = search.search_stories(threat_actor="APT28")["coverage"]["notes"]
+        self.assertEqual(notes, ["APT28 has 4 names; the stories were searched for the first 2, not for "
+                                 "BlueDelta, TA422."])
+
+    def test_a_product_naming_any_alias_is_found(self):
+        self.galaxy(*[f"Alias{n:02}" for n in range(1, 60)], "Fighting Ursa")
+        product = _event(PRODUCT, "[zsazsa:fia] Phishing wave", ['zsazsa:ctiproduct="flash-intel"'],
+                         reports=[("alert", "Attributed to Fighting Ursa.")])
+        self.products.search.side_effect = None
+        self.products.search.return_value = [product]
+        result = search.search_products(threat_actor="APT28")
+        self.assertEqual(result["products"][0]["matched_on"], ["APT28: in text, as Fighting Ursa"])
+
+    def test_a_query_word_starts_a_word_and_a_quoted_phrase_is_kept_whole(self):
+        scam = _story(STORY, "Fake merger scams", eid="7")
+        ransom = _story(OTHER_STORY, "Healthcare hit", eid="8")
+        self.clients["scraper"] = _client([scam, ransom], [
+            (scam, "article", "Fighting fraud: costs are reimbursable. Ursa Major is a constellation."),
+            (ransom, "article", "A ransomware gang hit a hospital.")])
+        found = {q: [s["uuid"] for s in search.search_stories(query=q)["stories"]]
+                 for q in ("fighting ursa", '"Fighting Ursa"', "fighting reimburs", "ransom hospital", "ware")}
+        self.assertEqual(found, {"fighting ursa": [STORY], '"Fighting Ursa"': [], "fighting reimburs": [STORY],
+                                 "ransom hospital": [OTHER_STORY], "ware": []})
 
     def test_dates_must_be_dates(self):
         with self.assertRaises(ValueError):
@@ -312,12 +376,55 @@ class StoryStatus(_Base):
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(config, "DB_FILE", os.path.join(tmp, "test.db")):
             db.init_db()
+            audit.init()
             db.log_event(STORY, "Ransomware wave", "feed", "declined", "not relevant", "scraper")
             db.log_event(OTHER_STORY, "Other", "feed", "made", "", "scraper")
             record = search.get_record(STORY, "scraper")["record"]
         self.assertEqual(record["article"], {"text": "The article text.", "cut_short": False})
         self.assertEqual(record["analyser_rejection_note"], "Not relevant to any PIR.")
+        self.assertEqual(record["why_set_aside"], "")
         self.assertEqual([(h["outcome"], h["detail"]) for h in record["history"]], [("declined", "not relevant")])
+
+    def why(self, tags, audited=(), reports=()):
+        """why_set_aside and analyst_actions of a story with these tags and
+        audit entries, as (user, action, details)."""
+        self.clients["scraper"] = _client([_story(STORY, "Merger scams", tags, eid="7", reports=reports)])
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(config, "DB_FILE", os.path.join(tmp, "test.db")):
+            db.init_db()
+            audit.init()
+            for user, action, details in audited:
+                audit.record(action, "misp-event", entity_id=STORY, details=details, user=user)
+            audit.record("reject", "misp-event", entity_id=OTHER_STORY, details="", user="someone@example.org")
+            record = search.get_record(STORY, "scraper")["record"]
+        return record["why_set_aside"], [(a["by"], a["action"]) for a in record["analyst_actions"]]
+
+    def test_a_story_rejected_by_hand_says_who_and_that_no_reason_is_asked(self):
+        why, actions = self.why([collection_cache.WORKFLOW_REJECTED_TAG],
+                                [("ana@example.org", "tag", 'cti:source="reliable"'),
+                                 ("bob@example.org", "reject", "applied " + collection_cache.WORKFLOW_REJECTED_TAG)])
+        self.assertRegex(why, r"^Rejected by hand by bob@example.org on \d{4}-\d{2}-\d{2}\. zsazsa does not ask")
+        self.assertEqual(actions, [("ana@example.org", "tag"), ("bob@example.org", "reject")])
+
+    def test_a_story_rejected_for_its_title_says_so(self):
+        why, _actions = self.why([collection_cache.WORKFLOW_REJECTED_TAG],
+                                 [("bob@example.org", "tag", collection_cache.WORKFLOW_REJECTED_TAG)])
+        self.assertIn("title matches one of the daily briefing title exclusions", why)
+
+    def test_a_dismissed_story_says_who_dismissed_it(self):
+        why, _actions = self.why([collection_cache.dismissed_tag()],
+                                 [("bob@example.org", "dismiss", "applied " + collection_cache.dismissed_tag())])
+        self.assertTrue(why.startswith("Dismissed by hand by bob@example.org"), why)
+
+    def test_the_analysers_note_comes_before_the_audit_log(self):
+        why, _actions = self.why([collection_cache.WORKFLOW_REJECTED_TAG], [("bob@example.org", "reject", "")],
+                                 reports=[(collection_cache.REJECTION_PREFIX, "No product wants it.")])
+        self.assertEqual(why, "Rejected by the analyser; its reasons are in analyser_rejection_note.")
+
+    def test_a_rejection_nobody_recorded_says_there_is_no_reason(self):
+        why, actions = self.why([collection_cache.WORKFLOW_REJECTED_TAG])
+        self.assertTrue(why.startswith("No reason recorded"), why)
+        self.assertEqual(actions, [])
 
     def test_recorded_decisions_are_read_for_a_batch(self):
         with tempfile.TemporaryDirectory() as tmp, \
@@ -377,6 +484,14 @@ class Products(_Base):
         self.assertIsNone(answer["record"])
         self.assertEqual(answer["coverage"]["sources_searched"], ["webapp MISP (products)", "manual-desk"])
 
+    def test_a_query_word_starts_a_word_in_a_product_too(self):
+        alert = _event(PRODUCT, "[zsazsa:fia] Merger scams", ['zsazsa:ctiproduct="flash-intel"'],
+                       reports=[("alert", "Costs are reimbursable. Fighting\nUrsa was not involved.")])
+        self.products.search.side_effect = None
+        self.products.search.return_value = [alert]
+        totals = {q: search.search_products(query=q)["total"] for q in ("ursa", "imbursable", '"fighting ursa"')}
+        self.assertEqual(totals, {"ursa": 1, "imbursable": 0, '"fighting ursa"': 1})
+
     def test_a_cve_does_not_match_a_longer_one(self):
         advisory = _event(PRODUCT, "[zsazsa:vea] Patch now", ['zsazsa:ctiproduct="vea"'],
                           reports=[("advisory", "Patch CVE-2026-12345 now.")])
@@ -397,6 +512,27 @@ class Products(_Base):
 class Tools(unittest.TestCase):
     def setUp(self):
         self.record = self.enterContext(mock.patch.object(server.audit, "record"))
+        self.enterContext(mock.patch.object(config, "MCP_ENABLED", True, create=True))
+        self.reload = self.enterContext(mock.patch.object(access.importlib, "reload"))
+
+    def test_a_switched_off_server_answers_nothing_and_asks_no_one(self):
+        self.reload.side_effect = lambda module: setattr(module, "MCP_ENABLED", False)
+        with mock.patch.object(server.access, "caller_email") as caller, \
+                mock.patch.object(server.search, "search_products") as work, \
+                self.assertLogs("mcp_server.server", "WARNING"), self.assertRaises(ToolError) as raised:
+            server.search_products(query="ransomware")
+        self.assertIn("switched off", str(raised.exception))
+        self.reload.assert_called_once_with(config)
+        caller.assert_not_called()
+        work.assert_not_called()
+        self.record.assert_not_called()
+
+    def test_a_configuration_that_cannot_be_read_refuses(self):
+        self.reload.side_effect = SyntaxError("half written")
+        with mock.patch.object(server.search, "resolve_entity") as work, \
+                self.assertLogs("mcp_server", "ERROR"), self.assertRaises(ToolError):
+            server.resolve_entity("APT28")
+        work.assert_not_called()
 
     def test_a_refused_caller_gets_an_error_and_nothing_is_searched(self):
         with mock.patch.object(server.access, "caller_email", side_effect=access.AccessDenied("No MISP authkey")), \
@@ -425,11 +561,20 @@ class Tools(unittest.TestCase):
         self.assertIs(json.loads(self.record.call_args.kwargs["details"])["arguments"]["include_rejected"], False)
 
     def test_an_unexpected_failure_is_logged_and_not_passed_on(self):
+        for failure in (RuntimeError("key abc123 leaked"), ValueError("key abc123 leaked")):
+            with self.subTest(type(failure).__name__), \
+                    mock.patch.object(server.access, "caller_email", return_value="analyst@example.org"), \
+                    mock.patch.object(server.search, "period_overview", side_effect=failure), \
+                    self.assertLogs("mcp_server.server", "ERROR"), self.assertRaises(ToolError) as raised:
+                server.period_overview()
+            self.assertNotIn("abc123", str(raised.exception))
+
+    def test_a_refused_request_tells_the_client_why(self):
         with mock.patch.object(server.access, "caller_email", return_value="analyst@example.org"), \
-                mock.patch.object(server.search, "period_overview", side_effect=RuntimeError("key abc123 leaked")), \
-                self.assertLogs("mcp_server.server", "ERROR"), self.assertRaises(ToolError) as raised:
-            server.period_overview()
-        self.assertNotIn("abc123", str(raised.exception))
+                self.assertRaises(ToolError) as raised:
+            server.search_stories(cve="CVE-26-1")
+        self.assertIn("cve must look like CVE-2026-12345", str(raised.exception))
+        self.record.assert_not_called()
 
     def test_every_tool_is_registered_read_only(self):
         import asyncio

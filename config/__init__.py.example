@@ -20,9 +20,10 @@ MISP_WEBAPP_VERIFYCERT = True
 # 1 = this community, 2 = connected communities, 3 = all communities.
 MISP_EVENT_DISTRIBUTION = 0
 
-# The most restrictive TLP the MCP server (run_mcp.py) hands out: clear, green,
-# amber, amber+strict or red. Whatever it returns can reach the model the
-# analyst's AI client uses.
+# The MCP server (run_mcp.py), off until it is switched on, and the most
+# restrictive TLP it hands out: clear, green, amber, amber+strict or red.
+# Whatever it returns can reach the model the analyst's AI client uses.
+MCP_ENABLED = False
 MCP_MAX_TLP = 'amber'
 
 # LLM providers. LLM_DEFAULT_PROVIDER is the provider used by features that do

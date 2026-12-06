@@ -8,9 +8,8 @@ collection page, without its time window. Another MISP server is only read
 when its "Analyse its events" is on: that is the administrator's consent to
 its text going to a model, which is where an MCP client sends it. The TLP
 ceiling is applied here, before a record goes into an answer, and every
-answer has a coverage block
-saying which sources were searched, which failed, how many records were
-withheld and whether the list was cut short.
+answer has a coverage block saying which sources were searched, which failed,
+how many records were withheld and whether the list was cut short.
 
 Article text is found through MISP's event report index: an event search does
 not look inside event reports. The index matches one literal string, returns
@@ -21,6 +20,7 @@ searched on its longest word and the other words are checked here.
 import datetime as _dt
 import logging
 import re
+from collections import Counter
 from functools import lru_cache
 
 import config
@@ -28,9 +28,10 @@ from pymisp import PyMISP
 
 from analyser import event_state
 from core import db
+from core.vuln_lookup import CVE_RE
 from mcp_server import access
-from webapp import collection_cache, misp_store
-from webapp.utils import PRODUCT_TAG_PREFIX, product_detail_url, product_type_label, record_title
+from webapp import audit, collection_cache, misp_store
+from webapp.utils import PRODUCT_TAG_PREFIX, iso_day, product_detail_url, product_type_label, record_title
 
 logger = logging.getLogger(__name__)
 
@@ -42,11 +43,15 @@ _PAGE = 1000
 _SCAN = 5000
 # The product events one search reads, every type together.
 _PRODUCT_SCAN = 1000
-# How many names of an entity are searched for in titles and article text: the
-# name asked for, then the galaxy values and synonyms MISP has for it.
-_NAMES_SEARCHED = 10
+# How many names of an entity are searched for in the titles and article text
+# of stories: the name asked for, then the galaxy values and synonyms MISP has
+# for it. Each costs a report search on every server, so a galaxy with more
+# than this is cut short, and the answer names the ones left out.
+_NAMES_SEARCHED = 50
 # Galaxies whose clusters are citations, not actors or malware.
 _SKIPPED_GALAXIES = {"references"}
+# A word shorter than this is too common to search a name on by itself.
+_SHORT_WORD = 6
 _EXCERPT_CHARS = 300
 _FULL_TEXT_CHARS = 60000
 _DEFAULT_PERIOD_DAYS = 30
@@ -54,8 +59,7 @@ _PERIOD_STORIES = 250
 _PERIOD_SUMMARIES = 100
 _TOP_SCOPE_VALUES = 15
 _EVENT_ID_CHUNK = 200
-_UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE)
-_CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,}$", re.IGNORECASE)
+_PRODUCTS = "webapp MISP (products)"
 _WORKFLOW_PREFIX = "workflow:state="
 _PRODUCT_SOURCE_PREFIX = 'zsazsa:product="'
 # Object fields that are never handed out: an indicator feed's token opens its
@@ -68,19 +72,21 @@ _STORY_REPORT_PREFIX = "[story-"
 
 # ── Input ────────────────────────────────────────────────────────────────────
 
+class InvalidRequest(ValueError):
+    """A request the tools refuse, with a message for the client."""
+
+
 def _day(value: str, name: str) -> str:
-    if not value:
-        return ""
-    try:
-        return _dt.date.fromisoformat(str(value).strip()).isoformat()
-    except ValueError:
-        raise ValueError(f"{name} must be a date written as YYYY-MM-DD, not {value!r}") from None
+    day = iso_day(str(value or "").strip())
+    if value and not day:
+        raise InvalidRequest(f"{name} must be a date written as YYYY-MM-DD, not {value!r}")
+    return day
 
 
 def _period(date_from: str, date_to: str) -> tuple[str, str]:
     date_from, date_to = _day(date_from, "date_from"), _day(date_to, "date_to")
     if date_from and date_to and date_from > date_to:
-        raise ValueError("date_from is after date_to")
+        raise InvalidRequest("date_from is after date_to")
     return date_from, date_to
 
 
@@ -88,32 +94,33 @@ def _limit(value) -> int:
     try:
         wanted = int(value or DEFAULT_LIMIT)
     except (TypeError, ValueError):
-        raise ValueError(f"limit must be a number, not {value!r}") from None
+        raise InvalidRequest(f"limit must be a number, not {value!r}") from None
     return max(1, min(wanted, MAX_LIMIT))
 
 
 def _terms(text: str) -> list[str]:
-    """The lower-case words of a query, each once, in order."""
+    """The lower-case terms of a query, each once, in order: its words, and
+    each phrase in double quotes as one term."""
     seen = []
-    for word in (text or "").lower().split():
-        word = word.strip("\"'.,;:()[]")
-        if word and word not in seen:
-            seen.append(word)
+    for phrase, word in re.findall(r'"([^"]*)"|(\S+)', text or ""):
+        term = " ".join(phrase.lower().split()) if phrase else word.lower().strip("\"'.,;:()[]")
+        if term and term not in seen:
+            seen.append(term)
     return seen
 
 
 def _cve(value: str) -> str:
     cve = (value or "").strip().upper()
-    if cve and not _CVE_RE.match(cve):
-        raise ValueError(f"cve must look like CVE-2026-12345, not {value!r}")
+    if cve and not CVE_RE.fullmatch(cve):
+        raise InvalidRequest(f"cve must look like CVE-2026-12345, not {value!r}")
     return cve
 
 
 def _uuid(value: str) -> str:
-    found = _UUID_RE.fullmatch((value or "").strip())
-    if not found:
-        raise ValueError(f"uuid must be a MISP event UUID, not {value!r}")
-    return found.group(0).lower()
+    uuid = (value or "").strip().lower()
+    if not misp_store._UUID_RE.fullmatch(uuid):
+        raise InvalidRequest(f"uuid must be a MISP event UUID, not {value!r}")
+    return uuid
 
 
 def _as_list(value) -> list[str]:
@@ -180,17 +187,18 @@ def _capped(text: str) -> dict:
 
 
 def _names_in(text_lower: str, names) -> str:
-    """The first of these names that is in the text as a whole word, or ""."""
+    """The first of these names that is in the text as a whole word, or "", so
+    that CVE-2026-1234 is not found in CVE-2026-12345."""
     for name in names:
         if re.search(rf"(?<!\w){re.escape(name.lower())}(?!\w)", text_lower):
             return name
     return ""
 
 
-def _phrase_in(text_lower: str, terms: list, whole: bool) -> bool:
-    """Whether the text has every one of the words, or with ``whole`` the one
-    phrase as a whole word, so that CVE-2026-1234 is not found in CVE-2026-12345."""
-    return bool(_names_in(text_lower, terms)) if whole else all(t in text_lower for t in terms)
+def _words_in(text_lower: str, terms) -> bool:
+    """Whether every term starts a word in the text, so that "ransom" finds
+    ransomware but "ursa" not reimbursable."""
+    return all(re.search(rf"(?<!\w){re.escape(term)}", text_lower) for term in terms)
 
 
 @lru_cache(maxsize=1)
@@ -239,7 +247,7 @@ def _story_sources(wanted, cov: dict) -> list[dict]:
         unknown = wanted - {s["id"].lower() for s in chosen} - {(s.get("label") or "").lower() for s in chosen}
         if unknown:
             known = ", ".join(s["id"] for s in sources) or "none"
-            raise ValueError(f"No collection source {', '.join(sorted(unknown))}. The sources are: {known}")
+            raise InvalidRequest(f"No collection source {', '.join(sorted(unknown))}. The sources are: {known}")
     held = [s["id"] for s in chosen if s["kind"] == "misp" and not s.get("analyse")]
     if held:
         cov["sources_not_shared"] = held
@@ -360,7 +368,7 @@ def _events_by_id(client, cov: dict, label: str, ids, **kwargs) -> list:
     return events
 
 
-def _text_matches(client, group: list, phrases, dates: dict, cov: dict, whole: bool = False) -> dict:
+def _text_matches(client, group: list, phrases: list, dates: dict, cov: dict, whole: bool = False) -> dict:
     """The events of a group of sources whose title, or title and article, have
     every word of one of the phrases, or the phrase as it is when ``whole``, as
     for a name: {uuid: (event, where, excerpt, phrase)}, by the first phrase
@@ -368,23 +376,38 @@ def _text_matches(client, group: list, phrases, dates: dict, cov: dict, whole: b
 
     MISP is asked for the longest word of each phrase, as a phrase may be broken
     over lines in an article, and the phrase is checked here with its spacing
-    evened out. The events of all the reports found are read in one go.
+    evened out. A name whose words are all short, as "APT 28", is asked for
+    whole: "apt" alone is in hundreds of articles. The events of all the
+    reports found are read in one go.
     """
     label = _group_label(group)
-    wanted, reports, events = [], {}, {}
-    for phrase in [phrases] if isinstance(phrases, str) else phrases:
+    has = _names_in if whole else _words_in
+    wanted = []
+    for phrase in phrases:
         terms = _terms(phrase)
         if not terms:
             continue
-        key = max(terms, key=len)
-        wanted.append((phrase, [" ".join(phrase.lower().split())] if whole else terms, key))
+        key = max((word for term in terms for word in term.split()), key=len)
+        if whole:
+            terms = [" ".join(phrase.lower().split())]
+            if len(key) < _SHORT_WORD:
+                key = terms[0]
+        wanted.append((phrase, terms, key))
+    if not wanted:
+        return {}
+    # MISP matches part of a word, so a search for "group" also finds
+    # "group-4127": a word that has a shorter one in it is not asked for again.
+    keys = []
+    for key in sorted({key for _phrase, _terms, key in wanted}, key=len):
+        if not any(shorter in key for shorter in keys):
+            keys.append(key)
+    reports = {}
+    for key in keys:
         for event_id, texts in _report_hits(client, key).items():
             known = reports.setdefault(event_id, [])
             known.extend(t for t in texts if t not in known)
-        for event in _search(client, cov, label, eventinfo=f"%{key}%", **dates):
-            events.setdefault(event.uuid, event)
-    if not wanted:
-        return {}
+    # The report index takes one string, a title search a list of them.
+    events = {e.uuid: e for e in _search(client, cov, label, eventinfo=[f"%{key}%" for key in keys], **dates)}
     unread = {event_id for event_id in reports} - {str(e.id) for e in events.values()}
     for event in _events_by_id(client, cov, label, unread, **dates):
         events.setdefault(event.uuid, event)
@@ -395,9 +418,9 @@ def _text_matches(client, group: list, phrases, dates: dict, cov: dict, whole: b
         title = " ".join((event.info or "").lower().split())
         article = " ".join(" ".join(text.split()) for _name, text in reports.get(str(event.id), []))
         for phrase, terms, key in wanted:
-            if _phrase_in(title, terms, whole):
+            if has(title, terms):
                 found[event.uuid] = (event, "title", "", phrase)
-            elif _phrase_in(f"{title} {article.lower()}", terms, whole):
+            elif has(f"{title} {article.lower()}", terms):
                 found[event.uuid] = (event, "article text", _excerpt(article, key), phrase)
             else:
                 continue
@@ -445,7 +468,7 @@ def resolve_entity(name: str) -> dict:
     tags and synonyms, and the names a search for it then looks for."""
     name = (name or "").strip()
     if not name:
-        raise ValueError("Give the name of a threat actor, a malware family or a tool.")
+        raise InvalidRequest("Give the name of a threat actor, a malware family or a tool.")
     clusters, seen = [], set()
     for payload in ({"value": name}, {"elements": {"synonyms": name}}):
         for gc in _galaxy_clusters(payload):
@@ -462,20 +485,20 @@ def resolve_entity(name: str) -> dict:
                 "synonyms": synonyms,
                 "description": (gc.get("description") or "")[:_EXCERPT_CHARS],
             })
-    names = [name]
+    names, known = [name], {name.lower()}
     for candidate in [c["value"] for c in clusters] + [s for c in clusters for s in c["synonyms"]]:
         # MITRE's values add an id ("APT28 - G0007"), and some galaxies put two
         # names in one value: each part is a name of its own.
         for part in (candidate or "").split(" - "):
             part = part.strip()
-            if len(part) > 2 and part.lower() not in {n.lower() for n in names}:
+            if len(part) > 2 and part.lower() not in known:
                 names.append(part)
+                known.add(part.lower())
     return {
         "name": name,
         "clusters": clusters,
         "tags": sorted({c["tag"] for c in clusters if c["tag"]}),
         "names": names,
-        "names_searched": names[:_NAMES_SEARCHED],
         "note": "" if clusters else "MISP has no galaxy cluster with this name or synonym; only the name itself is searched.",
     }
 
@@ -488,8 +511,11 @@ def _entity_matches(client, group: list, entity: dict, dates: dict, cov: dict) -
         for event in _search(client, cov, _group_label(group), tags=entity["tags"], **dates):
             if _owner(event, group) is not None:
                 found[event.uuid] = (event, "galaxy tag", "")
-    for uuid, (event, where, excerpt, alias) in _text_matches(client, group, entity["names_searched"], dates, cov,
-                                                              whole=True).items():
+    names = entity["names"][:_NAMES_SEARCHED]
+    if len(entity["names"]) > _NAMES_SEARCHED:
+        _note(cov, f"{entity['name']} has {len(entity['names'])} names; the stories were searched for the first "
+                   f"{_NAMES_SEARCHED}, not for {', '.join(entity['names'][_NAMES_SEARCHED:])}.")
+    for uuid, (event, where, excerpt, alias) in _text_matches(client, group, names, dates, cov, whole=True).items():
         if uuid not in found:
             as_alias = "" if alias.lower() == entity["name"].lower() else f", as {alias}"
             found[uuid] = (event, where + as_alias, excerpt)
@@ -501,12 +527,17 @@ def _cve_matches(client, group: list, cve: str, dates: dict, cov: dict) -> dict:
     for event in _search(client, cov, _group_label(group), type_attribute="vulnerability", value=cve, **dates):
         if _owner(event, group) is not None:
             found[event.uuid] = (event, "vulnerability attribute", "")
-    for uuid, (event, where, excerpt, _phrase) in _text_matches(client, group, cve, dates, cov, whole=True).items():
+    for uuid, (event, where, excerpt, _phrase) in _text_matches(client, group, [cve], dates, cov, whole=True).items():
         found.setdefault(uuid, (event, where, excerpt))
     return found
 
 
 # ── Products ─────────────────────────────────────────────────────────────────
+
+def _products_failed(cov: dict, exc: Exception) -> None:
+    logger.warning("MCP: reading the products failed: %s", exc)
+    cov["sources_failed"].append({"source": _PRODUCTS, "error": str(exc)})
+
 
 def _product_events(dates: dict, cov: dict) -> list:
     """Every product event on the webapp MISP, of every type, newest first."""
@@ -558,16 +589,20 @@ def _product_reports(event) -> list:
             if not (r.name or "").startswith(("feedback", _STORY_REPORT_PREFIX))]
 
 
+def _workflow_state(tags) -> str:
+    return next((t.split("=", 1)[1].strip('"') for t in tags if t.startswith(_WORKFLOW_PREFIX)), "")
+
+
 def _product_state(fields: dict, tags) -> str:
     state = fields.get("review-state") or fields.get("status")
     if isinstance(state, list):
         state = state[0]
-    return state or next((t.split("=", 1)[1].strip('"') for t in tags if t.startswith(_WORKFLOW_PREFIX)), "")
+    return state or _workflow_state(tags)
 
 
-def _product_summary(event) -> dict:
+def _product_summary(event, fields: dict | None = None) -> dict:
     tags = _tag_names(event)
-    fields = _product_fields(event)
+    fields = _product_fields(event) if fields is None else fields
     stored_tlp = fields.get("tlp") if isinstance(fields.get("tlp"), str) else ""
     product_type = _product_type(tags)
     return {
@@ -591,11 +626,11 @@ def _referenced_uuids(event) -> dict:
     obj = _product_object(event)
     for attr in getattr(obj, "attributes", []) or []:
         role = "also seen" if attr.object_relation == "also-seen" else "source"
-        for uuid in _UUID_RE.findall(str(attr.value)):
+        for uuid in misp_store._UUID_RE.findall(str(attr.value)):
             found.setdefault(uuid.lower(), role)
     for report in misp_store.live_reports(event):
         if (report.name or "").startswith(_STORY_REPORT_PREFIX):
-            for uuid in _UUID_RE.findall(report.content or ""):
+            for uuid in misp_store._UUID_RE.findall(report.content or ""):
                 found.setdefault(uuid.lower(), "source")
     found.pop(event.uuid.lower(), None)
     return found
@@ -625,36 +660,37 @@ def search_products(query: str = "", product_types=None, threat_actor: str = "",
     date_from, date_to = _period(date_from, date_to)
     cve, limit = _cve(cve), _limit(limit)
     types = {product_type_label(t).lower() for t in _as_list(product_types)}
+    state = (state or "").strip().lower()
     cov = _coverage(date_from, date_to)
     entities = [resolve_entity(name) for name in (threat_actor, malware) if (name or "").strip()]
     terms = _terms(query)
     try:
         events = _product_events(_date_kwargs(date_from, date_to), cov)
     except Exception as exc:
-        logger.warning("MCP: product search failed: %s", exc)
-        cov["sources_failed"].append({"source": "webapp MISP (products)", "error": str(exc)})
+        _products_failed(cov, exc)
         return {"total": 0, "products": [], "coverage": _done(cov)}
-    cov["sources_searched"].append("webapp MISP (products)")
+    cov["sources_searched"].append(_PRODUCTS)
 
     matched = []
     for event in events:
-        tags = _tag_names(event)
         fields = _product_fields(event)
-        summary = _product_summary(event)
+        summary = _product_summary(event, fields)
         if types and summary["type"].lower() not in types:
             continue
-        if state and summary["state"].lower() != state.strip().lower():
+        if state and summary["state"].lower() != state:
             continue
         text = _product_text(event, fields)
-        lowered, title = text.lower(), (event.info or "").lower()
+        lowered, title = " ".join(text.lower().split()), " ".join((event.info or "").lower().split())
         reasons, excerpt = [], ""
         if terms:
-            if not all(t in lowered for t in terms):
+            if not _words_in(lowered, terms):
                 continue
-            reasons.append("query in title" if all(t in title for t in terms) else "query in text")
+            reasons.append("query in title" if _words_in(title, terms) else "query in text")
             excerpt = _excerpt(text, max(terms, key=len))
-        if not _entities_match(entities, tags, lowered, reasons):
+        named = _entity_reasons(entities, _tag_names(event), lowered)
+        if named is None:
             continue
+        reasons.extend(named)
         if cve:
             if not _names_in(lowered, [cve]):
                 continue
@@ -666,18 +702,19 @@ def search_products(query: str = "", product_types=None, threat_actor: str = "",
     return _limited("products", matched, limit, cov)
 
 
-def _entities_match(entities: list, tags, text_lower: str, reasons: list) -> bool:
-    """Whether every entity is on the record, as a galaxy tag or by name; the
-    reasons get how."""
+def _entity_reasons(entities: list, tags, text_lower: str) -> list | None:
+    """How each entity is on a product, as a galaxy tag or by one of its names,
+    or None when one of them is not."""
+    reasons = []
     for entity in entities:
         if set(entity["tags"]) & set(tags):
             reasons.append(f"{entity['name']}: galaxy tag")
             continue
         name = _names_in(text_lower, entity["names"])
         if not name:
-            return False
+            return None
         reasons.append(f"{entity['name']}: in text" + ("" if name.lower() == entity["name"].lower() else f", as {name}"))
-    return True
+    return reasons
 
 
 def _limited(key: str, records: list, limit: int, cov: dict) -> dict:
@@ -691,7 +728,8 @@ def _limited(key: str, records: list, limit: int, cov: dict) -> dict:
 # ── Stories ──────────────────────────────────────────────────────────────────
 
 def _story_status(tags, decision: dict | None, products: list, cov: dict, full: bool = False) -> dict:
-    """What zsazsa recorded about a story, as it recorded it."""
+    """What zsazsa recorded about a story: its workflow and dismiss tags, the
+    products it went into, and what the analyser decided about it."""
     product_tags = sorted({t[len(_PRODUCT_SOURCE_PREFIX):-1] for t in tags if t.startswith(_PRODUCT_SOURCE_PREFIX)})
     listed = []
     for summary, role in products:
@@ -701,7 +739,7 @@ def _story_status(tags, decision: dict | None, products: list, cov: dict, full: 
         else:
             _withhold(cov, summary["uuid"])
     status = {
-        "workflow_state": next((t.split("=", 1)[1].strip('"') for t in tags if t.startswith(_WORKFLOW_PREFIX)), ""),
+        "workflow_state": _workflow_state(tags),
         "rejected": collection_cache.WORKFLOW_REJECTED_TAG in tags,
         "dismissed": collection_cache.dismissed_tag() in tags,
         "follow_up": collection_cache.followup_tag() in tags,
@@ -744,7 +782,7 @@ def _story_summary(event, src: dict, decision, products: list, cov: dict, full: 
         "source_label": src.get("label") or src["id"],
         "title": event.info or "",
         "date": str(event.date or ""),
-        "tlp": access.story_tlp(tags).upper(),
+        "tlp": collection_cache.event_tlp(tags).upper(),
         "status": _story_status(tags, decision, products, cov, full),
         "misp_url": f"{_source_url(src)}/events/view/{event.uuid}",
         "zsazsa_path": _story_path(event.uuid, src["id"]),
@@ -766,7 +804,7 @@ def _matching_stories(client, group: list, filters: list, dates: dict, cov: dict
     per_filter = []
     for label, kind, value in filters:
         if kind == "query":
-            hits = {uuid: hit[:3] for uuid, hit in _text_matches(client, group, value, dates, cov).items()}
+            hits = {uuid: hit[:3] for uuid, hit in _text_matches(client, group, [value], dates, cov).items()}
         elif kind == "entity":
             hits = _entity_matches(client, group, value, dates, cov)
         else:
@@ -835,17 +873,22 @@ def _with_decisions(group: list, matches: dict) -> list:
     return found
 
 
+def _story_products(cov: dict) -> dict:
+    """{story uuid: [(product summary, role)]} over every product, or {} with a
+    note when the products cannot be read."""
+    try:
+        return _products_by_story(_product_events({}, cov))
+    except Exception as exc:
+        logger.warning("MCP: could not read the products to link stories to: %s", exc)
+        _note(cov, f"The products could not be read, so stories are not linked to them: {exc}")
+        return {}
+
+
 def _story_answer(found: list, include_rejected: bool, limit: int, cov: dict) -> dict:
-    by_story = {}
-    if found:
-        try:
-            by_story = _products_by_story(_product_events({}, cov))
-        except Exception as exc:
-            logger.warning("MCP: could not read the products to link stories to: %s", exc)
-            _note(cov, f"The products could not be read, so stories are not linked to them: {exc}")
+    by_story = _story_products(cov) if found else {}
     stories = []
     for src, event, reasons, excerpt, decision in found:
-        if not access.allowed(access.story_tlp(_tag_names(event))):
+        if not access.allowed(collection_cache.event_tlp(_tag_names(event))):
             _withhold(cov, f"{src['id']}:{event.uuid}")
             continue
         story = _story_summary(event, src, decision, by_story.get(event.uuid.lower(), []), cov)
@@ -865,11 +908,10 @@ def get_record(uuid: str, source: str = "") -> dict:
     try:
         product = _product_event(uuid)
     except Exception as exc:
-        logger.warning("MCP: could not look for product %s: %s", uuid, exc)
-        cov["sources_failed"].append({"source": "webapp MISP (products)", "error": str(exc)})
+        _products_failed(cov, exc)
         product = None
     else:
-        cov["sources_searched"].append("webapp MISP (products)")
+        cov["sources_searched"].append(_PRODUCTS)
     if product is not None:
         return _gated(_product_record(product), cov)
 
@@ -894,7 +936,7 @@ def get_record(uuid: str, source: str = "") -> dict:
 def _gated(record: dict, cov: dict) -> dict:
     if not access.allowed(record["tlp"]):
         _withhold(cov, record["uuid"])
-        return {"record": None, "coverage": _done(cov)}
+        record = None
     return {"record": record, "coverage": _done(cov)}
 
 
@@ -908,20 +950,16 @@ def _product_event(uuid: str):
 
 
 def _product_record(event) -> dict:
-    record = _product_summary(event)
-    record["fields"] = _product_fields(event)
+    fields = _product_fields(event)
+    record = _product_summary(event, fields)
+    record["fields"] = fields
     record["reports"] = [{"name": r.name, **_capped(r.content)} for r in _product_reports(event)]
     record["references"] = [{"uuid": uuid, "role": role} for uuid, role in _referenced_uuids(event).items()]
     return record
 
 
 def _story_record(event, src: dict, cov: dict) -> dict:
-    try:
-        by_story = _products_by_story(_product_events({}, cov))
-    except Exception as exc:
-        logger.warning("MCP: could not read the products to link a story to: %s", exc)
-        _note(cov, f"The products could not be read, so the story is not linked to them: {exc}")
-        by_story = {}
+    by_story = _story_products(cov)
     decision = _decisions(src["id"], [event.uuid]).get(event.uuid)
     record = _story_summary(event, src, decision, by_story.get(event.uuid.lower(), []), cov, full=True)
     try:
@@ -933,6 +971,8 @@ def _story_record(event, src: dict, cov: dict) -> dict:
     reports = misp_store.live_reports(event)
     article = collection_cache.article_report(reports)
     rejection = next((r for r in reports if (r.name or "").startswith(collection_cache.REJECTION_PREFIX)), None)
+    note = (rejection.content or "") if rejection else ""
+    actions = _analyst_actions(event.uuid)
     record.update({
         "article_url": misp_store.extract_source_url(event),
         "scope": misp_store.context_from_tags(tags),
@@ -940,10 +980,47 @@ def _story_record(event, src: dict, cov: dict) -> dict:
         "imported_from_report": misp_store.report_of(tags),
         "article": _capped(article.content) if article else None,
         "ai_summary": collection_cache.ai_summary(reports),
-        "analyser_rejection_note": (rejection.content or "") if rejection else "",
+        "analyser_rejection_note": note,
+        "why_set_aside": _why_set_aside(record["status"], note, actions),
+        "analyst_actions": actions,
         "history": history,
     })
     return record
+
+
+def _analyst_actions(uuid: str) -> list:
+    """What analysts did to an event in zsazsa, oldest first, from the audit
+    log, as Reporting > Logs shows it: who rejected, dismissed or tagged it,
+    and when."""
+    try:
+        rows = audit.for_entity("misp-event", uuid)
+    except Exception as exc:
+        logger.warning("MCP: could not read the audit log for %s: %s", uuid, exc)
+        return []
+    return [{"at": row["timestamp"], "by": row["user"], "action": row["action"], "details": row["details"] or ""}
+            for row in reversed(rows)]
+
+
+def _why_set_aside(status: dict, note: str, actions: list) -> str:
+    """Why a rejected or dismissed story was set aside, as far as zsazsa
+    recorded it. A story rejected by hand has no reason: zsazsa does not ask
+    for one."""
+    if status["summary"] not in ("rejected", "dismissed"):
+        return ""
+    if note:
+        return "Rejected by the analyser; its reasons are in analyser_rejection_note."
+    analyser = status.get("analyser") or {}
+    if analyser.get("closed_on_other_server"):
+        return f"Closed by the analyser: {analyser['reason'] or 'it recorded no reason'}."
+    for entry in reversed(actions):
+        on = f"by {entry['by']} on {entry['at'][:10]}"
+        if entry["action"] == "tag" and entry["details"] == collection_cache.WORKFLOW_REJECTED_TAG:
+            return f"Rejected {on} with the other stories whose title matches one of the daily briefing title exclusions."
+        if entry["action"] in ("reject", "dismiss"):
+            done = "Rejected" if entry["action"] == "reject" else "Dismissed"
+            return f"{done} by hand {on}. zsazsa does not ask for a reason when a story is {done.lower()} by hand."
+    return ("No reason recorded: the analyser left no note and the audit log has no entry for it. It may have been "
+            "set aside in MISP itself, or before the audit log's retention period.")
 
 
 # ── A period ─────────────────────────────────────────────────────────────────
@@ -951,21 +1028,17 @@ def _story_record(event, src: dict, cov: dict) -> dict:
 def period_overview(date_from: str = "", date_to: str = "", sources=None) -> dict:
     """What was collected and produced in a period: counts by source, status
     and scope, the products, and the stories with their summaries."""
-    date_from, date_to = _period(date_from, date_to)
-    date_to = date_to or _dt.date.today().isoformat()
+    date_from, date_to = _period(date_from, date_to or _dt.date.today().isoformat())
     date_from = date_from or (_dt.date.fromisoformat(date_to) - _dt.timedelta(days=_DEFAULT_PERIOD_DAYS)).isoformat()
-    if date_from > date_to:
-        raise ValueError("date_from is after date_to")
     cov = _coverage(date_from, date_to)
     chosen = _story_sources(sources, cov)
     dates = _date_kwargs(date_from, date_to)
 
     try:
         products = _product_events(dates, cov)
-        cov["sources_searched"].append("webapp MISP (products)")
+        cov["sources_searched"].append(_PRODUCTS)
     except Exception as exc:
-        logger.warning("MCP: product search failed: %s", exc)
-        cov["sources_failed"].append({"source": "webapp MISP (products)", "error": str(exc)})
+        _products_failed(cov, exc)
         products = []
     by_story = _products_by_story(products)
 
@@ -980,7 +1053,7 @@ def period_overview(date_from: str = "", date_to: str = "", sources=None) -> dic
         cov["sources_searched"].extend(src["id"] for src in group)
         clients.update((src["id"], client) for src in group)
         for src, event, _reasons, _excerpt, decision in _with_decisions(group, {e.uuid: (e, [], "") for e in events}):
-            if not access.allowed(access.story_tlp(_tag_names(event))):
+            if not access.allowed(collection_cache.event_tlp(_tag_names(event))):
                 _withhold(cov, f"{src['id']}:{event.uuid}")
                 continue
             story = _story_summary(event, src, decision, by_story.get(event.uuid.lower(), []), cov)
@@ -1011,9 +1084,8 @@ def period_overview(date_from: str = "", date_to: str = "", sources=None) -> dic
 
 
 def _top(values) -> list:
-    counts = {}
-    for value in values:
-        counts[value] = counts.get(value, 0) + 1
+    """Each value with how often it came up, the most frequent first."""
+    counts = Counter(values)
     return [{"value": v, "count": n} for v, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
 
 

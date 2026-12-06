@@ -6,10 +6,13 @@ working at once, and the answer gives the email address for the audit log. The
 key does not narrow what the analyst sees: the records are read with zsazsa's
 own keys, so the server shows what the web interface shows.
 
-MCP_MAX_TLP caps what leaves the server, because anything it returns can reach
-the model the analyst's client uses.
+MCP_ENABLED switches the server on, and MCP_MAX_TLP caps what leaves it,
+because anything it returns can reach the model the analyst's client uses.
+Both are read again on every call: the server runs as long as the client keeps
+it, and the Settings page changes them in another process.
 """
 
+import importlib
 import logging
 import os
 
@@ -17,7 +20,6 @@ import config
 import requests
 
 from webapp import misp_store
-from webapp.collection_cache import event_tlp
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +29,20 @@ _TIMEOUT_S = 10
 
 class AccessDenied(Exception):
     """The caller could not be established, so nothing is returned."""
+
+
+def check_enabled() -> None:
+    """Read the configuration again, and refuse while the server is switched
+    off or the configuration cannot be read."""
+    try:
+        importlib.reload(config)
+    except Exception as exc:
+        logger.error("MCP: could not read the configuration: %s", exc)
+        raise AccessDenied("zsazsa could not read its configuration.") from None
+    if not getattr(config, "MCP_ENABLED", False):
+        raise AccessDenied("The MCP server is switched off in zsazsa, under Settings, System, MCP server.")
+    if misp_store._tlp_level(getattr(config, "MCP_MAX_TLP", "amber")) is None:
+        logger.warning("MCP_MAX_TLP %r names no TLP level; handing out TLP:CLEAR only", config.MCP_MAX_TLP)
 
 
 def caller_email(authkey: str | None = None) -> str:
@@ -67,23 +83,13 @@ def ceiling() -> str:
 
     A value that names no TLP level fails closed, to clear.
     """
-    raw = getattr(config, "MCP_MAX_TLP", "amber")
-    level = misp_store._tlp_level(raw)
-    if level is None:
-        logger.warning("MCP_MAX_TLP %r names no TLP level; handing out TLP:CLEAR only", raw)
-        return "clear"
-    return level
+    return misp_store._tlp_level(getattr(config, "MCP_MAX_TLP", "amber")) or "clear"
 
 
 def allowed(tlp: str) -> bool:
     """Whether a record of this TLP may be handed out. A value that names no
     level counts as red."""
     return misp_store._tlp_cleared(ceiling(), tlp)
-
-
-def story_tlp(tag_names) -> str:
-    """A collected event's TLP: its strictest TLP tag, amber when it has none."""
-    return event_tlp(list(tag_names))
 
 
 def product_tlp(tag_names, stored: str = "") -> str:

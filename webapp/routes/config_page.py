@@ -234,6 +234,7 @@ def _read() -> dict:
         "MISP_WEBAPP_KEY": _config.MISP_WEBAPP_KEY,
         "MISP_WEBAPP_VERIFYCERT": _config.MISP_WEBAPP_VERIFYCERT,
         "MISP_EVENT_DISTRIBUTION": getattr(_config, "MISP_EVENT_DISTRIBUTION", 0),
+        "MCP_ENABLED": bool(getattr(_config, "MCP_ENABLED", False)),
         "MCP_MAX_TLP": getattr(_config, "MCP_MAX_TLP", "amber"),
         "OPENAI_API_KEY": openai_api_key,
         "OPENAI_MODEL": openai_model,
@@ -584,9 +585,10 @@ MISP_WEBAPP_VERIFYCERT = {bool(values['MISP_WEBAPP_VERIFYCERT'])}
 # 1 = this community, 2 = connected communities, 3 = all communities.
 MISP_EVENT_DISTRIBUTION = {int(values.get('MISP_EVENT_DISTRIBUTION') or 0)}
 
-# The most restrictive TLP the MCP server (run_mcp.py) hands out: clear, green,
-# amber, amber+strict or red. Whatever it returns can reach the model the
-# analyst's AI client uses.
+# The MCP server (run_mcp.py), off until it is switched on, and the most
+# restrictive TLP it hands out: clear, green, amber, amber+strict or red.
+# Whatever it returns can reach the model the analyst's AI client uses.
+MCP_ENABLED = {bool(values.get('MCP_ENABLED'))}
 MCP_MAX_TLP = {values.get('MCP_MAX_TLP', 'amber')!r}
 
 # LLM providers. LLM_DEFAULT_PROVIDER is the provider used by features that do
@@ -912,6 +914,7 @@ def index():
             "MISP_WEBAPP_KEY": _form_secret("MISP_WEBAPP_KEY", "MISP_WEBAPP_URL"),
             "MISP_WEBAPP_VERIFYCERT": _form_bool("MISP_WEBAPP_VERIFYCERT"),
             "MISP_EVENT_DISTRIBUTION": _form_int("MISP_EVENT_DISTRIBUTION", 0),
+            "MCP_ENABLED": _form_bool("MCP_ENABLED"),
             "MCP_MAX_TLP": _form_str("MCP_MAX_TLP").lower() or "amber",
             # LLM provider settings live on the AI tab and are saved over AJAX.
             "OPENAI_API_KEY": getattr(_config, "OPENAI_API_KEY", getattr(_config, "ANTHROPIC_API_KEY", "")),
@@ -1072,7 +1075,7 @@ def index():
     return render_template("config_page.html", cfg=cfg, active_tab=active_tab, migrations=MIGRATIONS,
                            key_shortcomings=key_shortcomings, asset_count=asset_count, asset_error=asset_error,
                            analyser_settings=analyser_settings, focus_choices=focus_choices,
-                           focus_missing=focus_missing, focus_lists=setup_wizard.FOCUS_LISTS)
+                           focus_missing=focus_missing, focus_lists=setup_wizard.FOCUS_LISTS, tlp_levels=TLP_LEVELS)
 
 
 def _add_focus_point(category, name):

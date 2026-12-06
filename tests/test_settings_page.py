@@ -4,7 +4,8 @@ The Analyser tab holds every setting of the analyser, the schedule and the
 analyser's logs, laid out by section; none is left on the System tab, which
 keeps the audit log's retention. Every other tab but Prompts is laid out the
 same way, with a menu of its sections, and the asset database is on
-Connections. The focus point lists offer the names of their MISP galaxy to pick
+Connections. The MCP server's card on System has its switch and offers every
+TLP level as its ceiling. The focus point lists offer the names of their MISP galaxy to pick
 from, and mark a name the galaxy does not have, unless the galaxy could not be
 read. The threat landscape threat types are a list as the product types are,
 ENISA's prime threats while none is set.
@@ -24,6 +25,7 @@ from bs4 import BeautifulSoup
 import config
 from analyser import settings
 from webapp import collection_cache, create_app, misp_store
+from webapp.models import TLP_LEVELS
 from webapp.routes import config_page
 
 
@@ -107,6 +109,12 @@ class TabLayout(unittest.TestCase):
             with self.subTest(key):
                 self.assertTrue(connections.find_all(attrs={"name": key}))
                 self.assertEqual(products.find_all(attrs={"name": key}), [])
+
+    def test_the_mcp_server_has_its_switch_and_every_tlp_level(self):
+        card = self.page.find(id="tab-system").find(id="system-mcp")
+        self.assertTrue(card.find("input", attrs={"name": "MCP_ENABLED", "type": "checkbox"}))
+        options = card.find("select", attrs={"name": "MCP_MAX_TLP"}).find_all("option")
+        self.assertEqual([o["value"] for o in options], TLP_LEVELS)
 
 
 class NamedLists(unittest.TestCase):

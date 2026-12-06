@@ -472,7 +472,7 @@ It runs on the zsazsa host, because it reads the zsazsa configuration with the k
 |---|---|
 | `search_products` | Products of every type, drafts and rejected ones included, by words in their text, threat actor, malware, CVE, type, review state and date |
 | `search_stories` | Collected stories from the collection sources, across all of history, by words in the title or article, threat actor, malware, CVE, source and date. Each story says what zsazsa recorded about it: rejected, dismissed, followed up, used in which product, the analyser's outcome per product and its reason for closing it |
-| `get_record` | One product with its fields and text, or one story with its article, AI summary, scope, the analyser's verdict, any rejection note, and the event log of what was decided about it (kept for `EVENT_LOG_RETENTION_DAYS`) |
+| `get_record` | One product with its fields and text, or one story with its article, AI summary, scope, the analyser's verdict, any rejection note, the event log of what was decided about it (kept for `EVENT_LOG_RETENTION_DAYS`), what analysts did to it according to the audit log, and why it was rejected or dismissed as far as zsazsa recorded it. A story rejected by hand has no reason, as zsazsa does not ask for one, only who did it and when |
 | `period_overview` | What was collected and produced in a period: counts by source, status, threat actor, sector, technique and geography, the products, and the stories with their AI summaries |
 | `resolve_entity` | The MISP galaxy clusters a name is the value or a synonym of, with their synonyms |
 
@@ -492,7 +492,7 @@ Article text is written by others and an article can contain text meant to steer
 
 ### Setting up a client
 
-Install the dependencies (`venv/bin/pip install -r requirements.txt`), then add the server to the client. Replace `/opt/zsazsa` with the zsazsa directory and the authkey with your own, from your profile in MISP.
+Switch the server on under Settings, System, MCP server: it is off until you do, and refuses every question while it is off. Install the dependencies (`venv/bin/pip install -r requirements.txt`), then add the server to the client. Replace `/opt/zsazsa` with the zsazsa directory and the authkey with your own, from your profile in MISP.
 
 For Claude Code:
 
@@ -538,8 +538,9 @@ Once the client lists the zsazsa tools, ask it in plain language. These exercise
 - "Do we have any products about APT28? Include drafts and rejected ones." (`search_products`, with the aliases of APT28)
 - "Which stories did we collect about APT28 in the last three months, and which of them did we reject, and why?" (`search_stories` and the status of each story)
 - "Have we written anything about CVE-2026-12345, as a product or in the collected stories?" (both searches, with the CVE)
-- "Find collected stories that mention ransomware and healthcare since 1 October, including dismissed ones." (two words that must both be in the article)
+- "Find collected stories that mention ransomware and healthcare since 1 October, including dismissed ones." (two words that must both be in the article, each at the start of a word, so "ransom" also finds ransomware)
 - "Summarise what we collected and published in November 2026. Which threat actors and sectors came up most, and what did we turn into products?" (`period_overview`)
+- 'Find collected stories that mention "Pawn Storm" as a phrase.' (a phrase in double quotes must be there as written)
 - "What are the other names of Sofacy in MISP?" (`resolve_entity`)
 - "Show me the full text of the first advisory you found." (`get_record`)
 
@@ -638,11 +639,12 @@ The Analyser tab has the settings in the order the analyser works (see [The anal
 
 ### System
 
-**MISP event distribution** sets the distribution of every event zsazsa creates. **MCP server** sets the most restrictive TLP the [MCP server](#mcp-server) hands out. **Logging** sets the log level and how long the audit log under Reporting > Logs is kept; a product's delivery badge comes from the audit log and goes with it. **Web server** covers the built-in server, and the largest PDF a threat report can be. zsazsa listens on `0.0.0.0` unless `ZSAZSA_BIND` in its environment names another address, and `ZSAZSA_PORT` there replaces `PORT`; the Docker setup sets both. Restart after changing the port or TLS settings. **Single sign-on** has its own section below.
+**MISP event distribution** sets the distribution of every event zsazsa creates. **MCP server** switches the [MCP server](#mcp-server) on and sets the most restrictive TLP it hands out. **Logging** sets the log level and how long the audit log under Reporting > Logs is kept; a product's delivery badge comes from the audit log and goes with it. **Web server** covers the built-in server, and the largest PDF a threat report can be. zsazsa listens on `0.0.0.0` unless `ZSAZSA_BIND` in its environment names another address, and `ZSAZSA_PORT` there replaces `PORT`; the Docker setup sets both. Restart after changing the port or TLS settings. **Single sign-on** has its own section below.
 
 | Setting | Description |
 |---|---|
 | `MISP_EVENT_DISTRIBUTION` | Distribution of events zsazsa creates: 0 your organisation, 1 this community, 2 connected communities, 3 all communities |
+| `MCP_ENABLED` | Whether the [MCP server](#mcp-server) answers (off). It is read on every call, so switching it off also stops a client that is connected |
 | `MCP_MAX_TLP` | The most restrictive TLP the [MCP server](#mcp-server) hands out: `clear`, `green`, `amber` (default), `amber+strict` or `red` |
 | `AUDIT_LOG_RETENTION_DAYS` | Days the audit log is kept (365, 0 keeps it for good) |
 | `LOG_LEVEL` | Logging verbosity |

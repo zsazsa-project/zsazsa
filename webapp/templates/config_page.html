@@ -960,6 +960,7 @@
                 {% endfor %}
               </div>
               <div class="d-flex flex-wrap gap-2 mt-2">
+                <a class="settings-chip" href="#system-mcp"><i class="fas fa-plug"></i>MCP server {{ ('on, up to TLP:' ~ (cfg.MCP_MAX_TLP | upper)) if cfg.MCP_ENABLED else 'off' }}</a>
                 <a class="settings-chip" href="#system-logging"><i class="fas fa-file-lines"></i>Log level {{ cfg.LOG_LEVEL }}</a>
                 <a class="settings-chip" href="#system-logging"><i class="fas fa-clock-rotate-left"></i>Audit log kept {{ ('%d days' | format(cfg.AUDIT_LOG_RETENTION_DAYS)) if cfg.AUDIT_LOG_RETENTION_DAYS else 'for good' }}</a>
                 <a class="settings-chip" href="#system-migration"><i class="fas fa-database"></i>{{ migrations | length }} migration{{ '' if migrations | length == 1 else 's' }}</a>
@@ -995,18 +996,19 @@
           <div class="card content-card mb-4" id="system-mcp">
             <div class="card-header d-flex justify-content-between align-items-center">
               <span><i class="fas fa-plug me-2"></i>MCP server</span>
-              <span class="settings-state">Up to TLP:{{ cfg.MCP_MAX_TLP | upper }}</span>
+              {{ header_switch('MCP_ENABLED', 'Enabled') }}
             </div>
             <div class="card-body">
               <label class="form-label" for="mcp-max-tlp">Most restrictive TLP the MCP server hands out</label>
               <select name="MCP_MAX_TLP" id="mcp-max-tlp" class="form-select">
-                {% for level in ['clear', 'green', 'amber', 'amber+strict', 'red'] %}
+                {% for level in tlp_levels %}
                 <option value="{{ level }}" {{ 'selected' if cfg.MCP_MAX_TLP == level }}>TLP:{{ level | upper }}{{ ' (default)' if level == 'amber' }}</option>
                 {% endfor %}
               </select>
               <div class="form-text">
                 The MCP server (<code>run_mcp.py</code>) lets an analyst's AI client search zsazsa's products and
-                collected stories. Records above this level are left out of its answers and only counted. Whatever
+                collected stories. Switched off, it refuses every question, also from a client that is already
+                connected. Records above this level are left out of its answers and only counted. Whatever
                 it does return can reach the model the analyst's client uses, so set this to what your
                 organisation allows to go to that model. An event without a TLP tag counts as TLP:AMBER.
               </div>

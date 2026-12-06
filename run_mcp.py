@@ -21,6 +21,7 @@ import urllib3
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
+import config
 from core.db import init_db
 from core.logging_setup import setup_logging
 from mcp_server.server import build_server
@@ -37,6 +38,8 @@ def main() -> None:
     init_db()
     audit.init()
     logger.info("MCP server starting over stdio")
+    if not getattr(config, "MCP_ENABLED", False):
+        logger.info("The MCP server is switched off under Settings, System, MCP server: every call is refused")
     server.run("stdio")
 
 
