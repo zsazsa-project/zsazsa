@@ -81,6 +81,17 @@ class ConfigSave(unittest.TestCase):
             self.client.post("/config", data={})
         self.assertIs(self.saved()["ANALYSER_FLASH_INTEL"], True)
 
+    def test_the_mcp_server_is_switched_on_and_off(self):
+        form = self.full_form()
+        for posted, saved in (("true", True), ("false", False)):
+            form["MCP_ENABLED"] = posted
+            self.client.post("/config", data=form)
+            self.assertIs(self.saved()["MCP_ENABLED"], saved)
+
+    def test_a_tlp_ceiling_that_names_no_level_is_saved_as_amber(self):
+        self.client.post("/config", data={**self.full_form(), "MCP_MAX_TLP": "purple"})
+        self.assertEqual(self.saved()["MCP_MAX_TLP"], "amber")
+
     def test_a_post_missing_the_credentials_keeps_them(self):
         before = self.saved()
         form = self.full_form()

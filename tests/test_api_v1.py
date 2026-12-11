@@ -30,7 +30,7 @@ import requests
 from pymisp import MISPEvent, PyMISP
 
 import config
-from webapp import audit, collection_cache, create_app, job_store, misp_store
+from webapp import audit, collection_cache, create_app, job_store, misp_session, misp_store
 from webapp.models import TLP_LEVELS
 from webapp.routes import api_v1
 
@@ -123,8 +123,8 @@ class Api(unittest.TestCase):
                                 MISP_WEBAPP_VERIFYCERT=True, API_ENABLED=True,
                                 MISP_SESSION_REDIRECT_TO_LOGIN=False, MISP_SESSION_COOKIE_NAME=""),
             mock.patch.object(collection_cache, "start_worker"),
-            mock.patch.dict(api_v1._records_org, clear=True),
-            mock.patch.object(api_v1.requests, "get", side_effect=_view_me),
+            mock.patch.dict(misp_session._records_org, clear=True),
+            mock.patch.object(misp_session.requests, "get", side_effect=_view_me),
             mock.patch.object(api_v1, "PyMISP", side_effect=self.client_for),
             mock.patch.object(misp_store, "_zsazsa_event", side_effect=lambda uuid, *_: self.stored.get(uuid)),
             mock.patch.object(misp_store, "_der_ns", side_effect=lambda der: der),
@@ -212,24 +212,40 @@ class WhoIsLetIn(Api):
             self.assertError(self.call("GET", "-typo"), 404)
             self.assertError(self.call("DELETE", f"/{UUID}"), 405)
 
-    def test_a_disabled_user_or_an_answer_that_is_not_json_is_refused(self):
+    def test_a_disabled_user_or_an_answer_that_is_not_a_json_object_is_refused(self):
         disabled = {"User": {**USERS["caller-key"]["User"], "disabled": True}, "Role": WRITER}
         for reply in (SimpleNamespace(status_code=200, json=lambda: disabled),
+                      SimpleNamespace(status_code=200, json=lambda: ["not", "an", "object"]),
                       SimpleNamespace(status_code=200, json=mock.Mock(side_effect=ValueError))):
-            with self.subTest(reply), mock.patch.object(api_v1.requests, "get", return_value=reply):
+            with self.subTest(reply), mock.patch.object(misp_session.requests, "get", return_value=reply):
                 self.assertError(self.call("GET"), 401)
         self.assertEqual(self.clients, [])
 
+    def test_disabled_as_zero_is_an_active_account(self):
+        """Only true, 1 or "1" disable it, as the MCP server has always read
+        the flag: "0" is not empty, and was taken for a disabled account."""
+        USERS["caller-key"]["User"]["disabled"] = "0"
+        self.addCleanup(USERS["caller-key"]["User"].pop, "disabled")
+        self.assertEqual(self.call("GET").status_code, 200)
+
     def test_misp_failing_to_answer_who_a_key_is_is_a_503(self):
-        with mock.patch.object(api_v1.requests, "get", return_value=SimpleNamespace(status_code=502)):
-            self.assertError(self.call("GET"), 503, "502")
+        with mock.patch.object(misp_session.requests, "get", return_value=SimpleNamespace(status_code=502)), \
+             self.assertLogs("webapp.routes.api_v1", "WARNING") as logs:
+            self.assertError(self.call("GET"), 503)
+        self.assertIn("502", logs.output[0])
+
+    def test_misp_refusing_zsazsas_own_key_is_a_503(self):
+        """The caller's organisation cannot be checked then, which is no fault of the caller's."""
+        with mock.patch.dict(USERS, {"service-key": None}), self.assertLogs("webapp.misp_session", "ERROR"):
+            self.assertError(self.call("GET"), 503, "organisation")
+        misp_store.list_ders.assert_not_called()
 
     def test_a_user_of_another_organisation_is_refused(self):
         self.assertError(self.call("GET", key="other-org-key"), 403, "organisation")
         misp_store.list_ders.assert_not_called()
 
     def test_misp_out_of_reach_is_a_503(self):
-        with mock.patch.object(api_v1.requests, "get", side_effect=requests.ConnectionError("refused")), \
+        with mock.patch.object(misp_session.requests, "get", side_effect=requests.ConnectionError("refused")), \
              self.assertLogs("webapp.routes.api_v1", "WARNING"):
             self.assertError(self.call("GET"), 503)
 

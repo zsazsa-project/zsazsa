@@ -226,6 +226,15 @@ def log_event(event_uuid: str, event_info: str, source_feed: str, outcome: str, 
         logger.error("DB write failed for %s: %s", event_uuid, e)
 
 
+def event_history(event_uuid: str) -> list[dict]:
+    """What was logged about an event, oldest first: each analyser decision and
+    product it went into, for as long as EVENT_LOG_RETENTION_DAYS keeps it."""
+    with row_connection() as conn:
+        rows = conn.execute("SELECT processed_at, source_id, outcome, detail FROM event_log"
+                            " WHERE event_uuid = ? ORDER BY id", (event_uuid,)).fetchall()
+    return [dict(row) for row in rows]
+
+
 def log_pipeline_run_start(action: str, triggered_by: str = "dashboard") -> int:
     try:
         with _connect() as conn:

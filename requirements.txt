@@ -5,7 +5,15 @@ annotated-types==0.8.0
 anyio==4.15.1
     # via
     #   httpx
+    #   httpx2
+    #   mcp
     #   openai
+    #   sse-starlette
+    #   starlette
+attrs==26.1.0
+    # via
+    #   jsonschema
+    #   referencing
 beautifulsoup4==4.15.0
     # via
     #   -r requirements.in
@@ -25,14 +33,19 @@ certifi==2026.10.19
 cffi==2.1.1
     # via
     #   brotlicffi
+    #   cryptography
     #   curl-cffi
     #   weasyprint
 charset-normalizer==3.5.2
     # via requests
 click==8.5.0
-    # via flask
+    # via
+    #   flask
+    #   uvicorn
 colorama==0.4.6 ; sys_platform == 'win32'
     # via tqdm
+cryptography==51.0.1
+    # via pyjwt
 cssselect2==0.10.1
     # via weasyprint
 curl-cffi==0.16.3
@@ -48,15 +61,25 @@ flask==3.1.3
 fonttools==4.66.1
     # via weasyprint
 h11==0.16.0
-    # via httpcore
+    # via
+    #   httpcore
+    #   httpcore2
+    #   uvicorn
 httpcore==1.0.9
     # via httpx
+httpcore2==2.18.0 ; sys_platform != 'emscripten'
+    # via httpx2
 httpx==0.28.1
     # via openai
+httpx2==2.18.0
+    # via mcp
+httpx2-jsfetch==1.0 ; python_full_version >= '3.12' and sys_platform == 'emscripten'
+    # via httpx2
 idna==3.20
     # via
     #   anyio
     #   httpx
+    #   httpx2
     #   requests
 itsdangerous==2.2.0
     # via flask
@@ -64,6 +87,10 @@ jinja2==3.1.6
     # via flask
 jiter==0.17.0
     # via openai
+jsonschema==4.26.0
+    # via mcp
+jsonschema-specifications==2025.9.1
+    # via jsonschema
 markdown-it-py==4.2.0
     # via -r requirements.in
 markdownify==1.2.3
@@ -74,10 +101,16 @@ markupsafe==3.0.4
     #   flask
     #   jinja2
     #   werkzeug
+mcp==2.3.0
+    # via -r requirements.in
+mcp-types==2.3.0
+    # via mcp
 mdurl==0.1.2
     # via markdown-it-py
 openai==2.54.0
     # via -r requirements.in
+opentelemetry-api==1.46.1
+    # via mcp
 pillow==13.0.0
     # via
     #   -r requirements.in
@@ -85,11 +118,16 @@ pillow==13.0.0
 pycparser==3.11 ; implementation_name != 'PyPy'
     # via cffi
 pydantic==2.14.1
-    # via openai
+    # via
+    #   mcp
+    #   mcp-types
+    #   openai
 pydantic-core==2.50.1
     # via pydantic
 pydyf==0.12.1
     # via weasyprint
+pyjwt==2.15.1
+    # via mcp
 pymisp==2.5.34.4
     # via -r requirements.in
 pymupdf==1.28.2
@@ -98,10 +136,22 @@ pyphen==0.18.1
     # via weasyprint
 python-dateutil==2.9.0.post0
     # via pymisp
+python-multipart==0.0.34
+    # via mcp
+pywin32==312 ; sys_platform == 'win32'
+    # via mcp
+referencing==0.37.0
+    # via
+    #   jsonschema
+    #   jsonschema-specifications
 requests==2.34.2
     # via
     #   -r requirements.in
     #   pymisp
+rpds-py==2026.9.1
+    # via
+    #   jsonschema
+    #   referencing
 six==1.17.0
     # via
     #   markdownify
@@ -112,6 +162,12 @@ soupsieve==2.10 ; python_full_version < '3.11.5'
     # via beautifulsoup4
 soupsieve==4.1 ; python_full_version >= '3.11.5'
     # via beautifulsoup4
+sse-starlette==3.7.1
+    # via mcp
+starlette==1.10.0
+    # via
+    #   mcp
+    #   sse-starlette
 tinycss2==1.5.1
     # via
     #   cssselect2
@@ -120,20 +176,34 @@ tinyhtml5==2.1.0
     # via weasyprint
 tqdm==4.70.1
     # via openai
+truststore==0.10.5 ; sys_platform != 'emscripten'
+    # via
+    #   httpcore2
+    #   httpx2
 typing-extensions==4.16.0
     # via
     #   anyio
     #   beautifulsoup4
+    #   httpx2
+    #   mcp
+    #   mcp-types
     #   openai
+    #   opentelemetry-api
     #   pydantic
     #   pydantic-core
+    #   referencing
+    #   starlette
     #   typing-inspection
 typing-inspection==0.4.4
-    # via pydantic
+    # via
+    #   mcp
+    #   pydantic
 urllib3==2.8.0
     # via
     #   -r requirements.in
     #   requests
+uvicorn==0.55.0 ; sys_platform != 'emscripten'
+    # via mcp
 weasyprint==70.0
     # via -r requirements.in
 webencodings==0.6.1

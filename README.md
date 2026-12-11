@@ -18,7 +18,7 @@ This README has two parts. The first describes what zsazsa does and how analysts
 
 **Using zsazsa:** [Intelligence flow](#intelligence-flow) · [Intelligence products](#intelligence-products) · [Reviewing and publishing](#reviewing-and-publishing) · [Distribution](#notification-and-distribution-flow) · [What the analyser does](#what-the-analyser-does) · [Newsletters](#importing-newsletters-and-mailboxes)
 
-**Reference:** [The analyser in detail](#the-analyser-in-detail) · [Indicator feed URLs and caching](#indicator-feed-urls-and-caching) · [Newsletter import in detail](#newsletter-import-in-detail) · [Configuration](#configuration) · [MISP model](#misp-model-and-tagging-approach)
+**Reference:** [The analyser in detail](#the-analyser-in-detail) · [Indicator feed URLs and caching](#indicator-feed-urls-and-caching) · [Newsletter import in detail](#newsletter-import-in-detail) · [MCP server](#mcp-server) · [Configuration](#configuration) · [MISP model](#misp-model-and-tagging-approach)
 
 zsazsa is developed with the support of AI.
 
@@ -235,6 +235,10 @@ zsazsa works with **OpenAI** and with a **local LLM** behind an OpenAI-compatibl
 ![docs/8-ai.png](docs/8-ai.png)
 
 The AI summarises reports, judges relevance for the analyser, writes briefing stories, drafts threat actor profiles, threat landscape reports and advisories, and checks alerts and advisories against their sources. MISP's [ai-connector](https://github.com/cudeso/ai-connector) module can summarise events on another MISP server. See [AI](#ai) under Configuration.
+
+### Asking zsazsa from an AI client
+
+zsazsa has an **MCP server** that an AI client such as Claude Desktop, Claude Code or VS Code can use to search what zsazsa holds. An analyst can ask whether there are products on a threat actor, a malware family or a CVE, which stories were collected about it, including the ones that were rejected or dismissed and why, and what was collected and produced in a given month. The client's own model writes the answer; zsazsa only retrieves. The server is read-only and hands out nothing above the TLP set for it. See [MCP server](#mcp-server).
 
 ### Detection rules from Rulezet
 
@@ -457,6 +461,92 @@ Press **Save** on the source itself, not only on the mailbox.
 
 Match on the subject here. IT-ISAC sends through FIRST's `first-news` list, so `From` is `first-news@lists.first.org` and `it-isac.org` is only in `Reply-To`, which the match does not read. `lists.first.org` would catch every other message from that list too.
 
+## MCP server
+
+`run_mcp.py` is an [MCP](https://modelcontextprotocol.io) server over stdio. An analyst's AI client starts it and asks it questions; the server answers with records from zsazsa and the client's model writes the answer. zsazsa makes no LLM call for this.
+
+It runs on the zsazsa host, because it reads the zsazsa configuration with the keys of every MISP server. A client on another machine starts it over ssh.
+
+### What it can answer
+
+| Tool | What it returns |
+|---|---|
+| `search_products` | Products of every type, drafts and rejected ones included, by words in their text, threat actor, malware, CVE, type, review state and date |
+| `search_stories` | Collected stories from the collection sources, across all of history, by words in the title or article, threat actor, malware, CVE, source and date. Each story says what zsazsa recorded about it: rejected, dismissed, followed up, used in which product, the analyser's outcome per product and its reason for closing it |
+| `get_record` | One product with its fields and text, or one story with its article, AI summary, scope, the analyser's verdict, any rejection note, the event log of what was decided about it (kept for `EVENT_LOG_RETENTION_DAYS`), what analysts did to it according to the audit log, and why it was rejected or dismissed as far as zsazsa recorded it. A story rejected by hand has no reason, as zsazsa does not ask for one, only who did it and when |
+| `period_overview` | What was collected and produced in a period: counts by source, status, threat actor, sector, technique and geography, the products, and the stories with their AI summaries |
+| `resolve_entity` | The MISP galaxy clusters a name is the value or a synonym of, with their synonyms |
+
+A threat actor or malware name is matched on its galaxy tag, and on its name and aliases from the MISP galaxies in the title and the article. MISP's event search does not look inside event reports, where the article is, so the server uses MISP's event report index for the article text. A search over many aliases on a large MISP server can take a minute; `sources` narrows it to some collection sources.
+
+Every answer has a coverage block: the sources searched and the ones that failed, the period covered, whether the list was cut short, and how many records were left out because of their TLP. An empty answer with a failed source is not proof that zsazsa has nothing.
+
+### Who may ask, and what they see
+
+The analyst puts their own MISP authkey in the client configuration as `ZSAZSA_MISP_AUTHKEY`. On every tool call the server asks the MISP in `MISP_WEBAPP_URL` whose key it is, so a revoked key or a disabled account stops working at once. Without a key MISP accepts, the server answers nothing. The key's user has to be in the organisation of `MISP_WEBAPP_KEY`, which zsazsa's records belong to, as for the [API](API.md). It sees what the web interface shows: the records are read with zsazsa's own keys. Each call is in the audit log under the analyst's email, with its arguments and the number of results, not the content.
+
+**`MCP_MAX_TLP`**, under Settings, System, MCP server, is the most restrictive TLP the server hands out, TLP:AMBER by default. A product counts at the strictest of its TLP tags and its TLP field, a story at its strictest TLP tag, and an event without one as TLP:AMBER. Records above the ceiling are left out and only counted. Whatever the server does return can reach the model the analyst's client uses, so set it to what your organisation allows to go to that model.
+
+Another MISP server is only searched when its "Analyse its events" is on under Collection sources, as that is where you agree to its text going to a model; the coverage block names the servers left out.
+
+Article text is written by others and an article can contain text meant to steer a model. The server returns it as data and tells the client so, and it has no tool that changes anything.
+
+### Setting up a client
+
+Switch the server on under Settings, System, MCP server: it is off until you do, and refuses every question while it is off. Install the dependencies (`venv/bin/pip install -r requirements.txt`), then add the server to the client. Replace `/opt/zsazsa` with the zsazsa directory and the authkey with your own, from your profile in MISP.
+
+For Claude Code:
+
+```bash
+claude mcp add zsazsa --env ZSAZSA_MISP_AUTHKEY=<your MISP authkey> -- /opt/zsazsa/venv/bin/python /opt/zsazsa/run_mcp.py
+```
+
+For Claude Desktop and other clients that read an `mcpServers` file:
+
+```json
+{
+  "mcpServers": {
+    "zsazsa": {
+      "command": "/opt/zsazsa/venv/bin/python",
+      "args": ["/opt/zsazsa/run_mcp.py"],
+      "env": {"ZSAZSA_MISP_AUTHKEY": "<your MISP authkey>"}
+    }
+  }
+}
+```
+
+From another machine, the client starts the server over ssh. The key is sent as an environment variable rather than on the command line, where other users of the zsazsa host could read it; the host's `sshd_config` needs `AcceptEnv ZSAZSA_MISP_AUTHKEY`.
+
+```json
+{
+  "mcpServers": {
+    "zsazsa": {
+      "command": "ssh",
+      "args": ["-T", "-o", "SendEnv=ZSAZSA_MISP_AUTHKEY", "analyst@zsazsa.example.org",
+               "/opt/zsazsa/venv/bin/python /opt/zsazsa/run_mcp.py"],
+      "env": {"ZSAZSA_MISP_AUTHKEY": "<your MISP authkey>"}
+    }
+  }
+}
+```
+
+The server writes its log to the zsazsa log file, `data/analyser.log` by default, and to stderr, which most clients show as the server's log.
+
+### Questions to try
+
+Once the client lists the zsazsa tools, ask it in plain language. These exercise each tool:
+
+- "Do we have any products about APT28? Include drafts and rejected ones." (`search_products`, with the aliases of APT28)
+- "Which stories did we collect about APT28 in the last three months, and which of them did we reject, and why?" (`search_stories` and the status of each story)
+- "Have we written anything about CVE-2026-12345, as a product or in the collected stories?" (both searches, with the CVE)
+- "Find collected stories that mention ransomware and healthcare since 1 October, including dismissed ones." (two words that must both be in the article, each at the start of a word, so "ransom" also finds ransomware)
+- "Summarise what we collected and published in November 2026. Which threat actors and sectors came up most, and what did we turn into products?" (`period_overview`)
+- 'Find collected stories that mention "Pawn Storm" as a phrase.' (a phrase in double quotes must be there as written)
+- "What are the other names of Sofacy in MISP?" (`resolve_entity`)
+- "Show me the full text of the first advisory you found." (`get_record`)
+
+Ask the client to show the coverage block when an answer looks thin: it says which sources were searched and how many records were left out because of their TLP.
+
 ## Configuration
 
 Almost all settings are in `config/__init__.py` (`docker/volumes/config/__init__.py` in Docker). Most are changed under Settings: the Configuration page with the tabs below, Collection sources for the [data collection sources](#data-collection-sources), and the setup wizard. A save rewrites the whole file from a template, after a backup to `config/__init__.py.backup`, so a line added by hand that the template does not know is dropped. Restart zsazsa after editing the file by hand.
@@ -551,11 +641,13 @@ The Analyser tab has the settings in the order the analyser works (see [The anal
 
 ### System
 
-**MISP event distribution** sets the distribution of every event zsazsa creates. **Logging** sets the log level and how long the audit log under Reporting > Logs is kept; a product's delivery badge comes from the audit log and goes with it. **Web server** covers the built-in server, and the largest PDF a threat report can be. zsazsa listens on `0.0.0.0` unless `ZSAZSA_BIND` in its environment names another address, and `ZSAZSA_PORT` there replaces `PORT`; the Docker setup sets both. Restart after changing the port or TLS settings. **Single sign-on** has its own section below.
+**MISP event distribution** sets the distribution of every event zsazsa creates. **MCP server** switches the [MCP server](#mcp-server) on and sets the most restrictive TLP it hands out. **Logging** sets the log level and how long the audit log under Reporting > Logs is kept; a product's delivery badge comes from the audit log and goes with it. **Web server** covers the built-in server, and the largest PDF a threat report can be. zsazsa listens on `0.0.0.0` unless `ZSAZSA_BIND` in its environment names another address, and `ZSAZSA_PORT` there replaces `PORT`; the Docker setup sets both. Restart after changing the port or TLS settings. **Single sign-on** has its own section below.
 
 | Setting | Description |
 |---|---|
 | `MISP_EVENT_DISTRIBUTION` | Distribution of events zsazsa creates: 0 your organisation, 1 this community, 2 connected communities, 3 all communities |
+| `MCP_ENABLED` | Whether the [MCP server](#mcp-server) answers (off). It is read on every call, so switching it off also stops a client that is connected |
+| `MCP_MAX_TLP` | The most restrictive TLP the [MCP server](#mcp-server) hands out: `clear`, `green`, `amber` (default), `amber+strict` or `red` |
 | `AUDIT_LOG_RETENTION_DAYS` | Days the audit log is kept (365, 0 keeps it for good) |
 | `LOG_LEVEL` | Logging verbosity |
 | `HOSTNAME` | Hostname used to build links. It does not change the listener |

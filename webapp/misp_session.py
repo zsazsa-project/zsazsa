@@ -394,6 +394,49 @@ def _view_own_record(cookie_name, session_id):
                         allow_redirects=False)
 
 
+def key_user(key):
+    """The MISP user of an API key, with its Role, as /users/view/me has them.
+
+    None when MISP does not accept the key or the account is disabled. Raises
+    requests.RequestException when MISP cannot be reached or fails to answer.
+    The API and the MCP server sign a caller in with this.
+    """
+    reply = requests.get(f"{config.MISP_WEBAPP_URL.rstrip('/')}/users/view/me.json",
+                         headers={"Authorization": key, "Accept": "application/json"},
+                         timeout=_VIEW_ME_TIMEOUT_S, verify=config.MISP_WEBAPP_VERIFYCERT,
+                         allow_redirects=False)
+    if reply.status_code >= 500:
+        raise requests.HTTPError(f"MISP answered {reply.status_code} on /users/view/me")
+    if reply.status_code != 200:
+        return None
+    try:
+        me = reply.json()
+    except ValueError:
+        return None
+    user = me.get("User") if isinstance(me, dict) else None
+    if not isinstance(user, dict) or user.get("disabled") in (True, 1, "1"):
+        return None
+    return {**user, "Role": me.get("Role") or {}}
+
+
+# The organisation of MISP_WEBAPP_KEY, by key, asked of MISP once.
+_records_org = {}
+
+
+def records_org_id():
+    """The organisation zsazsa's records belong to, that of MISP_WEBAPP_KEY,
+    or None while MISP refuses that key. A caller signing in with a key of its
+    own has to be in it."""
+    key = config.MISP_WEBAPP_KEY
+    if key not in _records_org:
+        user = key_user(key)
+        if user is None:
+            logger.error("MISP refuses MISP_WEBAPP_KEY, so the organisation of a caller cannot be checked")
+            return None
+        _records_org[key] = str(user["org_id"])
+    return _records_org[key]
+
+
 def keep_misp_session_alive(cookie_name, session_id):
     """Have MISP refresh this session, as a page of MISP's own would.
 

@@ -14,7 +14,7 @@ import config
 from webapp import misp_store
 from webapp.models import cti_products
 from webapp.utils import (
-    PRODUCT_TAG_PREFIX, ordered_counts, product_detail_url, product_list_url, product_type_label,
+    PRODUCT_TAG_PREFIX, ordered_counts, product_detail_url, product_list_url, product_type_from_tags,
     product_type_tag_value, record_title, TLP_NAMES,
 )
 
@@ -27,13 +27,6 @@ _LIMIT = 500
 
 def _event_tags(ev):
     return [t.name for t in getattr(ev, "tags", []) or []]
-
-
-def _product_type_from_tags(tags):
-    for t in tags:
-        if t.startswith(PRODUCT_TAG_PREFIX):
-            return product_type_label(t.split('=', 1)[1].strip('"'))
-    return ""
 
 
 def _tag_columns(tags):
@@ -81,7 +74,7 @@ def _list_product_events(type_filter: str | None, linked_pir=None):
     rows = []
     for e in events:
         ev_tags = _event_tags(e)
-        ptype = _product_type_from_tags(ev_tags)
+        ptype = product_type_from_tags(ev_tags)
         # A product records the PIR it answers on its object; an older one may
         # only name it in its title.
         if linked_pir and not (linked_pir.uuid in misp_store.linked_pir_uuids(e)

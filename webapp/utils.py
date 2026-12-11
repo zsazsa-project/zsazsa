@@ -424,6 +424,14 @@ def product_type_label(product_type: str) -> str:
     return found.label if found else (product_type or "").strip()
 
 
+def product_type_from_tags(tags) -> str:
+    """The display name of the product type a product's tag names, or ""."""
+    for tag in tags:
+        if tag.startswith(PRODUCT_TAG_PREFIX):
+            return product_type_label(tag.split("=", 1)[1].strip('"'))
+    return ""
+
+
 def product_list_url(product_type: str) -> str:
     """Return the URL of a product type's own list, or "" when it has none."""
     from flask import url_for

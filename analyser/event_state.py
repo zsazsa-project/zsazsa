@@ -96,6 +96,28 @@ def load(source_id: str, event_uuid: str) -> dict:
             "attempts": row["attempts"], "outcomes": json.loads(row["outcomes"])}
 
 
+def recorded(source_id: str, event_uuids) -> dict:
+    """What is recorded about these events of one source, by uuid: the verdict,
+    the outcomes per product, and when and why the analyser closed it. Events
+    with nothing recorded are left out."""
+    uuids = list(event_uuids)
+    found = {}
+    with row_connection() as conn:
+        for start in range(0, len(uuids), 500):
+            chunk = uuids[start:start + 500]
+            marks = ",".join("?" for _ in chunk)
+            rows = conn.execute("SELECT event_uuid, verdict, outcomes, closed_at, reason FROM analysed_events"
+                                f" WHERE source_id = ? AND event_uuid IN ({marks})", [source_id, *chunk]).fetchall()
+            for row in rows:
+                found[row["event_uuid"]] = {
+                    "verdict": json.loads(row["verdict"]) if row["verdict"] else None,
+                    "outcomes": json.loads(row["outcomes"] or "{}"),
+                    "closed_at": row["closed_at"],
+                    "reason": row["reason"] or "",
+                }
+    return found
+
+
 def save_verdict(source_id: str, event_uuid: str, verdict: dict) -> None:
     _write(source_id, event_uuid, verdict=json.dumps(verdict), attempts=0)
 

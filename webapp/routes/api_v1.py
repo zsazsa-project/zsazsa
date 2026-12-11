@@ -47,10 +47,6 @@ _OPENAPI_FILE = Path(__file__).resolve().parent.parent / "openapi_v1.json"
 # while zsazsa still ran the code from before it was restarted.
 _OPENAPI = json.loads(_OPENAPI_FILE.read_text())
 
-# The organisation of MISP_WEBAPP_KEY, by key, asked of MISP once.
-_records_org = {}
-
-
 @bp.errorhandler(HTTPException)
 def _http_error(exc):
     return _error(exc.code, exc.name.lower().replace(" ", "-"), exc.description)
@@ -83,39 +79,6 @@ def _error(status, code, message):
     return jsonify({"error": {"code": code, "message": message}}), status
 
 
-def _users_view_me(key):
-    """The user and role of a key, as MISP's /users/view/me has them, or None
-    when MISP refuses the key."""
-    try:
-        reply = requests.get(f"{config.MISP_WEBAPP_URL.rstrip('/')}/users/view/me.json",
-                             headers={"Authorization": key, "Accept": "application/json"},
-                             timeout=misp_store.HTTP_TIMEOUT, verify=config.MISP_WEBAPP_VERIFYCERT,
-                             allow_redirects=False)
-    except requests.RequestException as exc:
-        logger.warning("API: could not ask MISP who a key belongs to: %s", exc)
-        abort(503, "MISP cannot be reached. Try again shortly.")
-    if reply.status_code >= 500:
-        abort(503, f"MISP answered {reply.status_code}. Try again shortly.")
-    if reply.status_code != 200:
-        return None
-    try:
-        me = reply.json()
-    except ValueError:
-        return None
-    return None if me.get("User", {}).get("disabled") else me
-
-
-def _records_org_id():
-    key = config.MISP_WEBAPP_KEY
-    if key not in _records_org:
-        me = _users_view_me(key)
-        if me is None:
-            logger.error("API: MISP refuses MISP_WEBAPP_KEY, so no caller's organisation can be checked")
-            abort(503, "zsazsa cannot check your organisation at the moment.")
-        _records_org[key] = str(me["User"]["org_id"])
-    return _records_org[key]
-
-
 @bp.before_request
 def _authenticate():
     if not getattr(config, "API_ENABLED", False):
@@ -125,14 +88,18 @@ def _authenticate():
     key = request.headers.get("Authorization", "").strip()
     if not key:
         abort(401, "Send the MISP API key of your user in the Authorization header.")
-    me = _users_view_me(key)
-    if me is None:
+    # MISP out of reach raises, and _misp_unreachable answers it.
+    user = misp_session.key_user(key)
+    if user is None:
         abort(401, "MISP does not accept this key.")
-    if str(me["User"].get("org_id")) != _records_org_id():
+    records_org = misp_session.records_org_id()
+    if records_org is None:
+        abort(503, "zsazsa cannot check your organisation at the moment.")
+    if str(user.get("org_id")) != records_org:
         abort(403, "The key's user is not in the organisation zsazsa's records belong to.")
     # As the MISP session would have it, so the audit log and the creator of a
     # request name the caller, and every store call is made with its key.
-    g.misp_user = {**me["User"], "Role": me.get("Role") or {}}
+    g.misp_user = user
     g._webapp_misp = PyMISP(config.MISP_WEBAPP_URL, key, config.MISP_WEBAPP_VERIFYCERT,
                             timeout=misp_store.HTTP_TIMEOUT)
 
