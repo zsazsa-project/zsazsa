@@ -15,6 +15,7 @@ from werkzeug.datastructures import MultiDict
 
 import config
 from webapp import collection_cache, create_app, misp_store
+from webapp.models import TLP_LEVELS
 from webapp.routes import threat_landscape
 
 
@@ -25,7 +26,8 @@ def _report(**fields):
         key_incidents="", recommendations="", outlook="",
         actors_nation_state="", actors_cybercrime="", actors_hacker_for_hire="",
         actors_hacktivists="", purpose="", audience_level="", period_start="", period_end="", methodology="",
-        scope_sectors=[], scope_geography=[], linked_pir_uuids=[], threat_sections=[], review_log=[], corrections=[], entries=[])
+        scope_sectors=[], scope_geography=[], linked_pir_uuids=[], threat_sections=[], review_log=[], corrections=[], entries=[],
+        executive_summary="", key_judgements=[], ai_drafted=[], threat_ranking=[], hidden_figures=[])
     base.update(fields)
     return SimpleNamespace(**base)
 
@@ -58,7 +60,7 @@ class ActorCategories(unittest.TestCase):
              create_app().test_request_context():
             page = render_template(
                 "threat_landscape/wizard.html", tlr=_report(actors_cybercrime="LockBit"),
-                tlp_levels=misp_store.TLR_TLP_LEVELS, is_edit=True, queued=[], audiences=[],
+                tlp_levels=TLP_LEVELS, is_edit=True, queued=[], audiences=[],
                 actor_categories=misp_store.TLR_ACTOR_CATEGORIES, intel_levels=[], threat_types=[],
                 estimative_confidence=[], pirs=[], sector_items=[], geo_items=[], type_counts={})
         soup = BeautifulSoup(page, "html.parser")

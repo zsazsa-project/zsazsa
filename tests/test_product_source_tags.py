@@ -114,15 +114,15 @@ class Untag(unittest.TestCase):
         self.scraper.get_event.assert_not_called()
 
     def test_another_server_s_event_is_not_ours_to_change(self):
-        self.untag("misp-intern")
+        self.untag("community-misp")
         self.scraper.get_event.assert_not_called()
         self.webapp.get_event.assert_not_called()
         self.closed.assert_not_called()
 
     def test_another_server_s_event_turned_down_is_closed_in_zsazsa(self):
         """Or the next briefing would propose it again."""
-        self.untag("misp-intern", reject=True)
-        self.closed.assert_called_once_with("misp-intern", A, "Removed by an analyst from a vea")
+        self.untag("community-misp", reject=True)
+        self.closed.assert_called_once_with("community-misp", A, "Removed by an analyst from a vea")
         self.webapp.tag.assert_not_called()
         self.scraper.tag.assert_not_called()
 
@@ -196,15 +196,15 @@ class Editing(unittest.TestCase):
 
     def test_an_alert(self):
         self.assertEqual(self.record(misp_store.update_fia, misp_store._fia_obj, "list_fias",
-                                     ("_delete_fia_reports", "_write_fia_report")), ([C], [A]))
+                                     ("_delete_product_reports", "_write_product_report")), ([C], [A]))
 
     def test_an_advisory(self):
         self.assertEqual(self.record(misp_store.update_vea, misp_store._vea_obj, "list_veas",
-                                     ("_delete_vea_reports", "_write_vea_report")), ([C], [A]))
+                                     ("_delete_product_reports", "_write_product_report")), ([C], [A]))
 
     def test_a_detection_request(self):
         self.assertEqual(self.record(misp_store.update_der, misp_store._der_obj, "list_ders",
-                                     ("_delete_der_reports", "_write_der_report")), ([C], [A]))
+                                     ("_delete_product_reports", "_write_product_report")), ([C], [A]))
 
     def test_a_daily_briefing(self):
         stories = [{"title": "Kept", "source_event_uuid": B}, {"title": "Added", "source_event_uuid": C}]
@@ -272,7 +272,9 @@ class ReadAgain(unittest.TestCase):
                                       "list_briefings"), [])
 
     def test_a_failed_write_does_not_make_the_delete_look_failed(self):
+        # Untagging is MISP's part and is not what this is about, so it stays here.
         with mock.patch.object(misp_store.event_state, "read_again", side_effect=sqlite3.OperationalError("database is locked")), \
+             mock.patch.object(misp_store, "_untag_product_source"), \
              self.assertLogs("webapp.misp_store", level="WARNING"):
             misp_store._retag_product_sources("vea", {A: "scraper"}, {}, set, read_again="vea")
 

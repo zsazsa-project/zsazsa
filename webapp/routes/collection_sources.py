@@ -2,10 +2,11 @@
 
 import logging
 
-from flask import Blueprint, flash, redirect, render_template, request, url_for
+from flask import Blueprint, flash, jsonify, redirect, render_template, request, url_for
 
 import config as _config
 from webapp import audit, collection_cache, misp_session, misp_store, newsletter_parsers
+from webapp.rate_limit import rate_limited
 from webapp.utils import scraper_enabled
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,21 @@ def index():
                            scraper_enabled=scraper_enabled(),
                            newsletter_sources=newsletter_parsers.available_sources(),
                            admiralty_options=ADMIRALTY_OPTIONS)
+
+
+@bp.route("/scraper-seen-sources")
+@rate_limited("config_scraper_seen_sources", limit=10, window_s=60)
+def scraper_seen_sources():
+    """The sites the scraper collected from lately, for the list on the scraper card."""
+    days = misp_store.SCRAPER_SEEN_SOURCES_DAYS
+    if not scraper_enabled():
+        return jsonify({"sources": [], "days": days, "error": "The scraper is not configured."})
+    try:
+        sources = misp_store.scraper_seen_sources(days)
+    except Exception as exc:
+        logger.warning("scraper_seen_sources failed: %s", exc)
+        return jsonify({"sources": [], "days": days, "error": "Could not search the scraper MISP."}), 502
+    return jsonify({"sources": sources, "days": days, "error": None})
 
 
 @bp.route("/new", methods=["GET", "POST"])
@@ -115,6 +131,7 @@ def edit(id):
         "location": source.location,
         "description": source.description,
         "source_reliability": source.source_reliability,
+        "internal": source.internal,
     }
     return render_template("collection_sources/form.html", source=source, data=data,
                            admiralty_options=ADMIRALTY_OPTIONS)
@@ -186,6 +203,7 @@ def _form_data(form):
         "location": form.get("location", "").strip(),
         "description": form.get("description", "").strip(),
         "source_reliability": reliability if reliability in _VALID_RELIABILITY else "",
+        "internal": form.get("internal") == "on",
     }
     # The inline edit form carries the enabled switch; the new-source form does not.
     if form.get("enabled_field"):

@@ -12,19 +12,6 @@
   box-shadow:var(--shadow-float);
 }
 #go-to-top-btn.visible { opacity:1; transform:translateY(0); pointer-events:auto; }
-.source-toggle {
-  display:inline-flex; align-items:center; gap:.45rem;
-  padding:.4rem .75rem; border:2px solid var(--neutral-300); border-radius:.5rem;
-  cursor:pointer; background:var(--card-bg); transition:border-color .12s, background .12s;
-  user-select:none; font-size:.85rem;
-}
-.source-toggle:hover { border-color:var(--accent-blue); background:var(--source-toggle-hover-bg); }
-.source-toggle-on { border-color:var(--accent-blue); background:var(--source-toggle-on-bg); color:var(--pill-active-fg); font-weight:600; }
-.source-toggle-on .source-toggle-icon { color:var(--accent-blue); }
-.source-toggle-err { border-color:var(--source-toggle-err-border); }
-.source-toggle-err.source-toggle-on { background:var(--source-toggle-err-bg); }
-.source-toggle-icon { font-size:.9rem; color:var(--neutral-600); }
-.source-toggle-badge { font-size:.65rem; padding:.15rem .35rem; border-radius:.25rem; }
 .tag-pill {
   display:inline-block; padding:.15rem .45rem; border-radius:999px;
   font-size:.7rem; font-weight:500; border:1.5px solid var(--neutral-300);
@@ -100,6 +87,10 @@
     reportsFilter: 'any',
     reqMatchFilter: 'any',
     vulnFilter: 'any',
+    /* More than this many attributes, or indicators in the article; null is off */
+    attrCountMin: null,
+    attrCountIdsOnly: false,
+    reportIocMin: null,
     anyProductFilter: false,
     ctiPredicate: '',
     ctiOperator: 'gte',
@@ -499,6 +490,9 @@
         reportsFilter: state.reportsFilter,
         reqMatchFilter: state.reqMatchFilter,
         vulnFilter: state.vulnFilter,
+        attrCountMin: state.attrCountMin,
+        attrCountIdsOnly: state.attrCountIdsOnly,
+        reportIocMin: state.reportIocMin,
         flagFilter: state.flagFilter,
         anyProductFilter: state.anyProductFilter,
         hideRejected: state.hideRejected,
@@ -549,7 +543,7 @@
     var top = topTitleWords(titles, 10);
     var bars = titleWordsChart.querySelector('.title-words-bars');
     bars.replaceChildren();
-    titleWordsChart.hidden = !top.length;
+    titleWordsChart.classList.toggle('is-empty', !top.length);
     var most = top.length ? top[0][1] : 1;
     top.forEach(function(entry) {
       var word = entry[0], count = entry[1];
@@ -640,6 +634,13 @@
         var hasVuln = row.dataset.hasVuln === '1';
         if (state.vulnFilter === 'with' && !hasVuln) ok = false;
         if (state.vulnFilter === 'without' && hasVuln) ok = false;
+      }
+      if (ok && state.attrCountMin !== null) {
+        var attrCount = state.attrCountIdsOnly ? row.dataset.idsAttributeCount : row.dataset.attributeCount;
+        if (parseInt(attrCount || '0', 10) <= state.attrCountMin) ok = false;
+      }
+      if (ok && state.reportIocMin !== null) {
+        if (parseInt(row.dataset.reportIndicatorCount || '0', 10) <= state.reportIocMin) ok = false;
       }
       if (ok && state.anyProductFilter) {
         var hasProduct = tags.some(function(t) { return t.startsWith('zsazsa:product='); });
@@ -740,6 +741,7 @@
       state.flagFilter !== 'any' || !!state.pendingRejectUuids ||
       state.dateFilter !== 'none' || state.aiFilter !== 'any' || state.reportsFilter !== 'any' ||
       state.reqMatchFilter !== 'any' || state.vulnFilter !== 'any' ||
+      state.attrCountMin !== null || state.reportIocMin !== null ||
       state.anyProductFilter || !!state.ctiPredicate;
     var clearBtn = document.getElementById('clear-filters-btn');
     if (clearBtn) clearBtn.style.display = hasFilter ? '' : 'none';
@@ -938,6 +940,8 @@
     state.flagFilter = 'any'; state.pendingRejectUuids = null; state.dateFilter = 'none';
     state.aiFilter = 'any'; state.reportsFilter = 'any';
     state.reqMatchFilter = 'any'; state.vulnFilter = 'any';
+    state.attrCountMin = null; state.attrCountIdsOnly = false; state.reportIocMin = null;
+    syncCountFilterUi();
     state.anyProductFilter = false;
     state.ctiPredicate = ''; state.ctiOperator = 'gte'; state.ctiValue = 'moderate';
     state.displayLimit = 100;
@@ -1061,23 +1065,35 @@
     });
   }
 
+  // Filter on a creator organisation: 'include', 'exclude' or 'neutral' for
+  // neither. Its pill in the Org panel shows the same state.
+  function setOrgFilter(org, to) {
+    state.includeOrgs.delete(org); state.excludeOrgs.delete(org);
+    if (to === 'include') state.includeOrgs.add(org);
+    if (to === 'exclude') state.excludeOrgs.add(org);
+    document.querySelectorAll('.org-pill').forEach(function(p) {
+      if (p.dataset.org === org) { p.dataset.state = to; p.className = 'tag-pill tag-pill-' + to + ' org-pill'; }
+    });
+    updateOrgSummary(); applyAll();
+  }
+
+  var NEXT_ORG_STATE = {neutral: 'include', include: 'exclude', exclude: 'neutral'};
   document.querySelectorAll('.org-pill').forEach(function(pill) {
     pill.addEventListener('click', function() {
-      var org = pill.dataset.org;
-      var cur = pill.dataset.state;
-      if (cur === 'neutral') {
-        state.includeOrgs.add(org); state.excludeOrgs.delete(org);
-        pill.dataset.state = 'include'; pill.className = 'tag-pill tag-pill-include org-pill';
-      } else if (cur === 'include') {
-        state.includeOrgs.delete(org); state.excludeOrgs.add(org);
-        pill.dataset.state = 'exclude'; pill.className = 'tag-pill tag-pill-exclude org-pill';
-      } else {
-        state.includeOrgs.delete(org); state.excludeOrgs.delete(org);
-        pill.dataset.state = 'neutral'; pill.className = 'tag-pill tag-pill-neutral org-pill';
-      }
-      updateOrgSummary(); applyAll();
+      setOrgFilter(pill.dataset.org, NEXT_ORG_STATE[pill.dataset.state]);
     });
   });
+
+  // The organisation in an event's row filters on it, as its pill does.
+  var eventsTbody = document.getElementById('events-tbody');
+  if (eventsTbody) {
+    eventsTbody.addEventListener('click', function(ev) {
+      var link = ev.target.closest('.org-filter-link');
+      if (!link) return;
+      ev.preventDefault();
+      setOrgFilter(link.dataset.org, 'include');
+    });
+  }
 
   var deselectAllOrgs = document.getElementById('deselect-all-orgs-btn');
   if (deselectAllOrgs) {
@@ -1134,6 +1150,36 @@
       applyAll();
     });
   });
+
+  /* ── Attribute and indicator count filters ── */
+  var attrCountInput = document.getElementById('attr-count-min');
+  var attrCountIdsCb = document.getElementById('attr-count-ids-only');
+  var reportIocInput = document.getElementById('report-ioc-min');
+
+  function syncCountFilterUi() {
+    if (attrCountInput) attrCountInput.value = state.attrCountMin === null ? '' : state.attrCountMin;
+    if (attrCountIdsCb) attrCountIdsCb.checked = state.attrCountIdsOnly;
+    if (reportIocInput) reportIocInput.value = state.reportIocMin === null ? '' : state.reportIocMin;
+  }
+
+  /* Digits only, so a pasted "1e3" becomes 13. Empty switches the filter off. */
+  function bindMinimumInput(input, key) {
+    if (!input) return;
+    input.addEventListener('input', function() {
+      var digits = input.value.replace(/[^0-9]/g, '');
+      if (digits !== input.value) input.value = digits;
+      state[key] = digits === '' ? null : parseInt(digits, 10);
+      applyAll();
+    });
+  }
+  bindMinimumInput(attrCountInput, 'attrCountMin');
+  bindMinimumInput(reportIocInput, 'reportIocMin');
+  if (attrCountIdsCb) {
+    attrCountIdsCb.addEventListener('change', function() {
+      state.attrCountIdsOnly = attrCountIdsCb.checked;
+      applyAll();
+    });
+  }
 
   /* ── Load more ── */
   var loadMoreBtn = document.getElementById('load-more-btn');
@@ -1240,25 +1286,32 @@
 
       /* Threat landscape queue: tag via AJAX, no wizard navigation */
       if (action === 'threat-landscape-report') {
+        var btn = document.getElementById('create-product-btn');
+        var originalHtml = btn ? btn.innerHTML : '';
+        if (btn) {
+          btn.disabled = true;
+          btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Queuing events';
+        }
         fetch(SCRIPT_ROOT + '/collection/queue-for-tlr', {
           method: 'POST',
           headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken},
           body: JSON.stringify({events: selected}),
         })
-        .then(function(r) { return r.json(); })
+        .then(zsazsaReadJson)
         .then(function(d) {
-          var btn = document.getElementById('create-product-btn');
-          if (d.ok) {
-            if (btn) {
-              var orig = btn.innerHTML;
-              btn.innerHTML = '<i class="fas fa-check me-1"></i>' + d.tagged + ' queued';
-              setTimeout(function() { btn.innerHTML = orig; }, 2000);
-            }
+          if (d.tagged) {
+            reloadTable(d.message, d.ok ? 'success' : 'warning', true);
           } else {
-            alert('Could not queue events: ' + (d.error || 'unknown error'));
+            showFeedback(d.message || 'Could not queue events: ' + (d.error || 'unknown error'), 'warning');
           }
         })
-        .catch(function() { alert('Request failed.'); });
+        .catch(function(err) {
+          showFeedback('Could not queue events: ' + zsazsaErrorText(err), 'warning');
+        })
+        .finally(function() {
+          if (btn) btn.innerHTML = originalHtml;
+          updateCreateProductBtn();
+        });
         return;
       }
 
@@ -1334,6 +1387,26 @@
     });
   }
 
+  /* "Create a MISP event" extracts the one article selected, as the button on
+     its page does, and shows the progress above the list. An article that was
+     extracted before opens its review instead. */
+  var mispEventItem = document.getElementById('create-misp-event-item');
+  var mispEventHint = document.getElementById('create-misp-event-hint');
+  if (mispEventItem) {
+    mispEventItem.addEventListener('click', function() {
+      var picked = selectedRowCbs();
+      if (picked.length !== 1) return;
+      var cb = picked[0];
+      if (cb.dataset.xrUrl) { window.location = cb.dataset.xrUrl; return; }
+      mispEventItem.dataset.uuid = cb.value;
+      mispEventItem.dataset.source = cb.dataset.sourceId || '';
+      mispEventItem.dataset.title = cb.dataset.title || cb.value;
+      var box = document.querySelector('#list-xr .xr-progress');
+      zsazsaExtraction(mispEventItem, box, true);
+      box.scrollIntoView({block: 'nearest'});
+    });
+  }
+
   var createProductBtn = document.getElementById('create-product-btn');
   var selectedCountBadge = document.getElementById('selected-count-badge');
   var selectedCountEl = document.getElementById('selected-count');
@@ -1342,11 +1415,24 @@
     if (createProductBtn) {
       createProductBtn.disabled = !count; createProductBtn.classList.toggle('disabled', !count);
     }
+    if (mispEventItem) {
+      mispEventItem.disabled = count !== 1;
+      mispEventHint.hidden = count === 1;
+    }
     if (selectedCountEl) selectedCountEl.textContent = count;
     if (selectedCountBadge) selectedCountBadge.classList.toggle('d-none', !count);
   }
+  function clearEventSelection() {
+    document.querySelectorAll('.event-row-cb').forEach(function(cb) { cb.checked = false; });
+    if (selectAllCb) {
+      selectAllCb.checked = false;
+      selectAllCb.indeterminate = false;
+    }
+    updateCreateProductBtn();
+  }
   document.querySelectorAll('.event-row-cb').forEach(function(cb) { cb.addEventListener('change', updateCreateProductBtn); });
   if (selectAllCb) selectAllCb.addEventListener('change', updateCreateProductBtn);
+  updateCreateProductBtn();
 
   /* ── Create AI summary ──
      A choice in the summary dropdown shows its progress on the icon next to it.
@@ -1426,6 +1512,30 @@
   var previewLoading = document.getElementById('event-preview-loading');
   var previewDetailLink = document.getElementById('event-preview-detail-link');
   var previewCache = {};
+  var previewShowing = '';  // the previewCacheKey of the event the preview has open
+  var previewXr = document.getElementById('event-preview-xr');
+  var previewXrStart = document.getElementById('event-preview-xr-start');
+  var previewXrDraft = document.getElementById('event-preview-xr-draft');
+
+  // Extracting the event into a MISP event: its draft once there is one, the
+  // button while the event has an article to read, and nothing otherwise.
+  function renderExtraction(data, uuid, sourceId) {
+    if (!previewXr) return;
+    var x = data.extraction || {};
+    previewXrStart.hidden = !!x.draft || !x.has_article;
+    previewXrDraft.hidden = !x.draft;
+    previewXr.hidden = previewXrStart.hidden && previewXrDraft.hidden;
+    if (x.draft) {
+      previewXrDraft.href = x.review_url;
+      previewXrDraft.querySelector('span').textContent =
+        x.draft.state === 'pushed' ? 'Pushed to ' + x.draft.pushed_to : 'Extracted, in review';
+    }
+    previewXrStart.dataset.uuid = uuid;
+    previewXrStart.dataset.source = sourceId;
+    previewXrStart.dataset.title = (data.event && data.event.info) || uuid;
+    previewXrStart.dataset.job = x.job || '';
+    zsazsaExtraction(previewXrStart, previewXr.querySelector('.xr-progress'));
+  }
 
   function esc(s) { return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
   function escAttr(s) { return String(s||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
@@ -1442,8 +1552,16 @@
     return parts.join(' · ');
   }
 
+  // An attribute value the lookup can take, as a mark it opens its card on.
+  function iocValue(a) {
+    var kind = window.zsazsaIndicatorKind ? zsazsaIndicatorKind(a.type, a.value) : '';
+    if (!kind) return esc(a.value);
+    return '<span class="ioc" data-ioc-kind="' + kind + '" data-ioc-value="' + escAttr(a.value) + '">' + esc(a.value) + '</span>';
+  }
+
   function renderPreview(data) {
     if (!previewContent) return;
+    if (window.zsazsaLookupEvent) zsazsaLookupEvent(data.lookup_event);
     var ev = data.event; var html = '';
     if (ev.tags && ev.tags.length) {
       html += '<div class="mb-3 d-flex flex-wrap gap-1">';
@@ -1455,7 +1573,7 @@
       html += '</div>';
     }
     if (data.reports && data.reports.length) {
-      html += '<div class="mb-3"><h6 class="small fw-semibold text-muted mb-2"><i class="fas fa-file-lines me-1"></i>Reports (' + data.reports.length + ')</h6>';
+      html += '<div class="mb-3"><h6 class="small fw-semibold text-muted mb-2"><i class="fas fa-file-lines me-1"></i>Reports (<span id="preview-reports-count">' + data.reports.length + '</span>)</h6>';
       html += '<div class="accordion" id="preview-reports-acc">';
       data.reports.forEach(function(r, i) {
         html += '<div class="accordion-item border-0 ' + (i>0?'border-top':'') + '">';
@@ -1472,7 +1590,7 @@
       ev.attributes.forEach(function(a) {
         html += '<tr><td class="text-muted pe-2" style="white-space:nowrap;">' + esc(a.category) + '</td>';
         html += '<td class="font-monospace text-muted pe-2" style="white-space:nowrap;font-size:.7rem;">' + esc(a.type) + '</td>';
-        html += '<td class="font-monospace" style="word-break:break-all;">' + esc(a.value) + '</td>';
+        html += '<td class="font-monospace" style="word-break:break-all;">' + iocValue(a) + '</td>';
         if (a.comment) html += '<td class="text-muted" style="font-size:.72rem;">' + esc(a.comment) + '</td>';
         html += '</tr>';
       });
@@ -1485,7 +1603,7 @@
         html += '<div class="accordion-item"><h2 class="accordion-header"><button class="accordion-button collapsed py-1 small" type="button" data-bs-toggle="collapse" data-bs-target="#prev-obj-' + i + '">' + esc(obj.name) + '</button></h2>';
         html += '<div id="prev-obj-' + i + '" class="accordion-collapse collapse" data-bs-parent="#preview-objs-acc"><div class="accordion-body py-1">';
         html += '<table class="table table-sm mb-0" style="font-size:.76rem;">';
-        (obj.attributes||[]).forEach(function(a) { html += '<tr><td class="text-muted pe-2" style="white-space:nowrap;">' + esc(a.relation) + '</td><td class="font-monospace" style="word-break:break-all;">' + esc(a.value) + '</td></tr>'; });
+        (obj.attributes||[]).forEach(function(a) { html += '<tr><td class="text-muted pe-2" style="white-space:nowrap;">' + esc(a.relation) + '</td><td class="font-monospace" style="word-break:break-all;">' + iocValue(a) + '</td></tr>'; });
         html += '</table></div></div></div>';
       });
       html += '</div></div>';
@@ -1503,9 +1621,11 @@
   function openPreview(uuid, sourceId) {
     if (!previewOffcanvas) return;
     var cacheKey = previewCacheKey(uuid, sourceId);
+    previewShowing = cacheKey;
     if (previewTitle) previewTitle.textContent = '…';
     if (previewMeta) previewMeta.textContent = '';
     if (previewContent) previewContent.innerHTML = '';
+    if (previewXr) previewXr.hidden = true;
     if (previewLoading) previewLoading.classList.remove('d-none');
     previewOffcanvas.show();
     if (previewCache[cacheKey]) {
@@ -1514,7 +1634,7 @@
       if (previewTitle) previewTitle.textContent = cached.event.info || '(untitled)';
       if (previewMeta) previewMeta.textContent = previewMetaText(cached);
       if (previewDetailLink) previewDetailLink.href = cached.detail_url;
-      renderPreview(cached); return;
+      renderPreview(cached); renderExtraction(cached, uuid, sourceId); return;
     }
     fetch(SCRIPT_ROOT + '/collection/' + uuid + '/preview?source=' + encodeURIComponent(sourceId))
       .then(function(r) { return r.json(); })
@@ -1526,12 +1646,38 @@
         if (previewMeta) previewMeta.textContent = previewMetaText(data);
         if (previewDetailLink) previewDetailLink.href = data.detail_url;
         renderPreview(data);
+        renderExtraction(data, uuid, sourceId);
       })
       .catch(function() {
         if (previewLoading) previewLoading.classList.add('d-none');
         if (previewContent) previewContent.innerHTML = '<p class="text-danger small">Request failed.</p>';
       });
   }
+
+  /* An indicator lookup added its answer to the event as a report. The row
+     counts it again from MISP, and an open preview of the event lists it last.
+     An event that had no reports gets the section when the preview opens again. */
+  function addPreviewReport(report) {
+    var reports = document.getElementById('preview-reports-acc');
+    if (!reports) return;
+    var item = document.getElementById('preview-report-template').content.firstElementChild.cloneNode(true);
+    var id = 'prev-rep-' + reports.children.length;
+    item.querySelector('.accordion-button').setAttribute('data-bs-target', '#' + id);
+    item.querySelector('.accordion-collapse').id = id;
+    item.querySelector('.report-name').textContent = report.name;
+    item.querySelector('.report-date').textContent = report.date;
+    reports.appendChild(item);
+    document.getElementById('preview-reports-count').textContent = reports.children.length;
+    zsazsaRenderMarkdown(item.querySelector('.report-md-body'), report.content, '<em class="text-muted">No content.</em>');
+  }
+
+  document.addEventListener('zsazsa:report-added', function(e) {
+    var d = e.detail;
+    if (previewShowing === previewCacheKey(d.uuid, d.source)) addPreviewReport(d.report);
+    refreshEventRowTags(d.uuid, d.source).catch(function() {
+      showFeedback('The report was added, but the row could not be refreshed. Reload the page to see it.', 'warning');
+    });
+  });
 
   document.querySelectorAll('.event-preview-link').forEach(function(a) {
     a.addEventListener('click', function(e) { e.preventDefault(); openPreview(a.dataset.uuid, a.dataset.sourceId); });
@@ -1576,7 +1722,7 @@
 
   /* ── Reject and dismiss ── */
   function showFeedback(message, category) {
-    /* Append a dismissible alert to #flash-container; reuse auto-dismiss logic from base.html */
+    /* Append a dismissible alert to #flash-container, which floats over the page */
     var container = document.getElementById('flash-container');
     if (!container) { return; }
     var cls = category === 'success' ? 'alert-success'
@@ -1603,48 +1749,59 @@
   /* ── Keeping the table current ──
      A summary or a cache refresh changes the rows, and it can finish after the
      page that started it was reloaded or left. The filters live in session
-     storage, so a reload brings the table back the way the analyst had it. */
+     storage, and the reload note keeps the ticked rows, the open filter panels
+     and the scroll position, so a reload brings the table back the way the
+     analyst had it. */
   var TABLE_JOBS = ['summarise', 'bulk-summarise', 'collection-refresh'];
   var followedJobs = new Set();
   var RELOAD_NOTE = 'zsazsa_collection_reload';
 
-  function reloadTable(message) {
+  function reloadTable(message, category, clearSelection) {
+    if (clearSelection) clearEventSelection();
     try {
-      sessionStorage.setItem(RELOAD_NOTE, JSON.stringify({message: message, scroll: window.scrollY}));
+      sessionStorage.setItem(RELOAD_NOTE, JSON.stringify({
+        message: message, category: category || 'success', clearSelection: !!clearSelection, scroll: window.scrollY,
+        selected: clearSelection ? [] : getSelectedEvents(),
+        panels: Array.prototype.map.call(document.querySelectorAll('.collapse.show[id^="alt4-"]'), function(p) { return p.id; }),
+      }));
     } catch (e) {}
     window.location.reload();
   }
 
-  /* Ticked rows, an open panel or a field being typed in would be lost. */
+  /* What a reload would still lose: a dialog or the preview panel open, or a
+     field being typed in. Everything else comes back with the reload note. */
   function analystIsBusy() {
     var focused = document.activeElement;
-    return getSelectedEvents().length > 0
-      || document.querySelector('.offcanvas.show, .modal.show') !== null
+    return document.querySelector('.offcanvas.show, .modal.show') !== null
       || !!(focused && /^(INPUT|TEXTAREA|SELECT)$/.test(focused.tagName) && focused.type !== 'checkbox');
   }
 
-  function offerTableReload(message) {
-    var container = document.getElementById('flash-container');
-    if (!container || document.getElementById('table-reload-offer')) return;
-    var el = document.createElement('div');
-    el.id = 'table-reload-offer';
-    el.className = 'alert alert-info alert-dismissible fade show alert-flash';
-    el.setAttribute('role', 'alert');
-    el.innerHTML = '<i class="fas fa-rotate me-2"></i><span class="alert-text"></span>' +
-                   '<button type="button" class="btn btn-xs btn-outline-primary ms-2">Reload table</button>' +
-                   '<button type="button" class="btn-close" data-bs-dismiss="alert"></button>';
-    el.querySelector('.alert-text').textContent = message;
-    el.querySelector('.btn-outline-primary').addEventListener('click', function() {
-      reloadTable('Table updated.');
-    });
-    container.appendChild(el);
+  /* Reloads now, or once the analyst has closed what is open and left the field. */
+  var pendingReload = null;
+  function reloadWhenFree(message) {
+    if (!analystIsBusy()) { reloadTable(message); return; }
+    pendingReload = message;
+  }
+  function retryPendingReload() {
+    // After the focus has moved on, so the field left behind no longer counts.
+    setTimeout(function() {
+      if (pendingReload && !analystIsBusy()) reloadTable(pendingReload);
+    }, 0);
+  }
+  ['hidden.bs.modal', 'hidden.bs.offcanvas', 'focusout'].forEach(function(name) {
+    document.addEventListener(name, retryPendingReload);
+  });
+
+  function jobFinished(job) {
+    var message = job.label + ' is finished.';
+    if (analystIsBusy()) showFeedback(message + ' The table reloads when you are done here.', 'info');
+    reloadWhenFree(message);
   }
 
   document.addEventListener('zsazsa:job-completed', function(e) {
     var job = e.detail;
     if (TABLE_JOBS.indexOf(job.action) === -1 || followedJobs.has(job.id)) return;
-    if (analystIsBusy()) offerTableReload(job.label + ' finished. Reload the table to see the result.');
-    else reloadTable('Table updated: ' + job.label + ' finished.');
+    jobFinished(job);
   });
 
   /* ── Rows an AI summary is working on ──
@@ -1683,9 +1840,8 @@
   document.addEventListener('DOMContentLoaded', function() {
     heldJobs.forEach(function(jobId) {
       zsazsaFollowJob(jobId, function(job) {
-        if (!analystIsBusy()) { reloadTable('Table updated: ' + job.label + ' finished.'); return; }
         releaseRowActions(jobId);
-        offerTableReload(job.label + ' finished. Reload the table to see the result.');
+        jobFinished(job);
       }, function() { releaseRowActions(jobId); });
     });
   });
@@ -1823,12 +1979,10 @@
 
   /* ── Bulk actions on selected events (toolbar in the table header) ── */
   var selectionToolbar = document.getElementById('selection-actions-toolbar');
-  var selectionActionsGear = document.getElementById('selection-actions-gear');
 
   function updateSelectionToolbar() {
     var anySelected = selectedRowCbs().length > 0;
     if (selectionToolbar) selectionToolbar.style.display = anySelected ? 'inline-flex' : 'none';
-    if (selectionActionsGear) selectionActionsGear.style.display = anySelected ? 'none' : 'inline';
   }
   document.querySelectorAll('.event-row-cb').forEach(function(cb) { cb.addEventListener('change', updateSelectionToolbar); });
   if (selectAllCb) selectAllCb.addEventListener('change', updateSelectionToolbar);
@@ -1999,6 +2153,9 @@
     if (saved.reportsFilter) state.reportsFilter = saved.reportsFilter;
     if (saved.reqMatchFilter) state.reqMatchFilter = saved.reqMatchFilter;
     if (saved.vulnFilter) state.vulnFilter = saved.vulnFilter;
+    if (Number.isInteger(saved.attrCountMin)) state.attrCountMin = saved.attrCountMin;
+    if (saved.attrCountIdsOnly !== undefined) state.attrCountIdsOnly = !!saved.attrCountIdsOnly;
+    if (Number.isInteger(saved.reportIocMin)) state.reportIocMin = saved.reportIocMin;
     if (saved.flagFilter) state.flagFilter = saved.flagFilter;
     if (saved.anyProductFilter !== undefined) state.anyProductFilter = !!saved.anyProductFilter;
     if (saved.hideRejected !== undefined) state.hideRejected = !!saved.hideRejected;
@@ -2065,6 +2222,7 @@
       b.classList.toggle('btn-outline-secondary', state[key] !== val);
     });
     syncFilterToggleBtns();
+    syncCountFilterUi();
 
     /* Sync CTI dropdowns */
     var ctiPredEl = document.getElementById('cti-predicate-filter');
@@ -2080,6 +2238,57 @@
     updateOrgSummary(); updateOrgCountLabel(); updateOrgPillVisibility();
     applyAll();
   };
+
+  /* A link that sets the filters (?event=, ?tag=) is read once: the parameter
+     is taken off the address, so a reload keeps the analyst's own filters. */
+  function takeParam(name) {
+    var params = new URLSearchParams(window.location.search);
+    var value = params.get(name);
+    if (!value) return '';
+    params.delete(name);
+    var rest = params.toString();
+    history.replaceState(null, '', window.location.pathname + (rest ? '?' + rest : '') + window.location.hash);
+    return value;
+  }
+
+  /* A link to one event, as from a briefing story (?event=<uuid>): clear the
+     filters and search on its title, so it shows on its own and the search
+     box says why. */
+  function showLinkedEvent() {
+    var wanted = takeParam('event');
+    if (!wanted) return;
+    var target = rows.filter(function(r) { return r.dataset.uuid === wanted; })[0];
+    if (!target) {
+      showFeedback('That event is not on Data collection. It may be older than what the sources collect, '
+                   + 'or its source may be turned off.', 'warning');
+      return;
+    }
+    var links = target.querySelectorAll('.event-preview-link');
+    var title = links.length ? links[links.length - 1].textContent.trim() : (target.dataset.title || '');
+    clearAllFilters();
+    state.q = title;
+    if (searchInput) searchInput.value = title;
+    if (searchClear) searchClear.style.display = title ? '' : 'none';
+    applyAll();
+  }
+
+  /* A link to the events with one tag, as from a feed on the pipeline page
+     (?tag=scraper:data-collection-source:<feed>): only that tag included. The
+     list hides what was set aside, so an empty list says why. */
+  function showLinkedTag() {
+    var tag = takeParam('tag');
+    if (!tag) return;
+    window.zsazsaRestoreFilterState({include: [tag]});
+    var tagged = rows.map(function(r) { return JSON.parse(r.dataset.tags || '[]'); })
+                     .filter(function(tags) { return tags.indexOf(tag) !== -1; });
+    if (!tagged.length) {
+      showFeedback('No event on Data collection has the tag ' + tag + '. Its events may be older than '
+                   + 'what the sources collect.', 'warning');
+    } else if (tagged.every(function(tags) { return tags.indexOf(REJECTED_TAG) !== -1 || tags.indexOf(DISMISSED_TAG) !== -1; })) {
+      showFeedback('The events with the tag ' + tag + ' on Data collection are all set aside, '
+                   + 'so the list hides them.', 'info');
+    }
+  }
 
   /* ── Restore full filter state on page load ── */
   (function() {
@@ -2110,9 +2319,26 @@
       sessionStorage.removeItem(RELOAD_NOTE);
     } catch (e) {}
     if (note) {
+      // A browser may restore checked inputs while reloading the table, so
+      // the selection is set from the note either way.
+      clearEventSelection();
+      (note.selected || []).forEach(function(sel) {
+        var row = rowFor(sel.uuid, sel.sourceId);
+        var cb = row && row.querySelector('.event-row-cb');
+        if (cb) cb.checked = true;
+      });
+      updateCreateProductBtn();
+      (note.panels || []).forEach(function(id) {
+        var panel = document.getElementById(id);
+        if (!panel) return;
+        panel.classList.add('show');
+        document.querySelectorAll('[data-bs-target="#' + id + '"]').forEach(function(b) { b.setAttribute('aria-expanded', 'true'); });
+      });
       window.scrollTo(0, note.scroll || 0);
-      showFeedback(note.message, 'success');
+      showFeedback(note.message, note.category || 'success');
     }
+    showLinkedTag();
+    showLinkedEvent();
     _saveFilterState();
   })();
 

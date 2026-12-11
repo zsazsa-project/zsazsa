@@ -1,10 +1,11 @@
 """Vulnerability Exploitation Advisory (VEA) routes."""
 
 import logging
+import re
 from types import SimpleNamespace
 
 import config as _cfg
-from flask import Blueprint, Response, flash, redirect, render_template, request, url_for
+from flask import Blueprint, Response, flash, jsonify, redirect, render_template, request, url_for
 from core import asset_inventory
 from core.vuln_lookup import CVE_RE
 from webapp.routes.source_event_utils import (
@@ -13,12 +14,15 @@ from webapp.routes.source_event_utils import (
     lookup_source_event_meta,
     normalise_source_event_rows,
     parse_source_tokens,
+    product_source_events,
     source_event_cves,
     source_event_references,
+    stored_source_pairs,
 )
+from webapp.routes import data_collection
 from webapp import audit, branding, collection_cache, misp_session, misp_store, notify_jobs, product_log
-from webapp.models import STAKEHOLDER_ROLES
-from webapp.utils import TLP_NAMES, matching, md_to_html, ordered_counts, sort_products, tlp_counts
+from webapp.models import STAKEHOLDER_ROLES, TLP_LEVELS
+from webapp.utils import TLP_NAMES, matching, md_to_html, ordered_counts, review_answer, sort_products, tlp_counts
 
 logger = logging.getLogger(__name__)
 bp = Blueprint("vea", __name__, url_prefix="/products/vea")
@@ -36,7 +40,8 @@ def _form_data(form, vea_id=""):
 
     return {
         "vea_id": vea_id,
-        "cve_id": ", ".join(l.strip() for l in form.get("cve_id", "").splitlines() if l.strip()),
+        # One line, the IDs apart by commas, spaces or semicolons.
+        "cve_id": ", ".join(cve for cve in re.split(r"[\s,;]+", form.get("cve_id", "")) if cve),
         "summary": form.get("summary", "").strip(),
         "cvss": form.get("cvss", "").strip(),
         "cwe": form.get("cwe", "").strip(),
@@ -58,7 +63,8 @@ def _form_data(form, vea_id=""):
         "information_credibility": form.get("information_credibility", ""),
         "worst_case": form.get("worst_case", ""),
         "most_likely": form.get("most_likely", ""),
-        "immediate_actions": misp_store._split_lines(form.get("immediate_actions")),
+        # Markdown, kept line for line as written.
+        "immediate_actions": (form.get("immediate_actions") or "").strip().splitlines(),
         "patch_sla_internet": form.get("patch_sla_internet", ""),
         "patch_sla_internal": form.get("patch_sla_internal", ""),
         "target_patch_version": form.get("target_patch_version", ""),
@@ -79,7 +85,7 @@ def _wizard_context(vea=None, source_events=None):
     return {
         "vea": vea,
         "audiences": misp_store.FIA_AUDIENCES,
-        "tlp_levels": misp_store.FIA_TLP_LEVELS,
+        "tlp_levels": TLP_LEVELS,
         "reliabilities": misp_store.FIA_RELIABILITIES,
         "credibilities": misp_store.FIA_CREDIBILITIES,
         "review_states": misp_store.VEA_REVIEW_STATES,
@@ -233,10 +239,12 @@ def detail(id):
             linked_pir = misp_store.get_pir(vea.linked_pir_uuid)
         except Exception:
             linked_pir = None
-    source_refs = source_event_references(vea)
+    source_events = product_source_events(vea)
+    source_refs = source_event_references(vea, source_events)
     return render_template(
         "vea/detail.html",
         vea=vea,
+        source_events=source_events,
         reference_items=flattened_references(list(vea.references or []), source_refs),
         feedback=feedback,
         recipients=recipients,
@@ -244,6 +252,20 @@ def detail(id):
         linked_pir=linked_pir,
         can_publish=misp_session.current_user_can_publish(),
     )
+
+
+@bp.route("/<string:id>/queue-for-tlr", methods=["POST"])
+def queue_for_tlr(id):
+    """Put the advisory's source articles in the threat landscape queue: the
+    ones stored on it, so one older than Data collection holds is queued too."""
+    vea = misp_store.get_vea(id)
+    if vea is None:
+        return jsonify({"ok": False, "error": "VEA not found"}), 404
+    events = stored_source_pairs(vea)
+    if not events:
+        return jsonify({"ok": False, "error": "The advisory has no source articles."}), 400
+    return jsonify(data_collection.queue_events_for_tlr(
+        events, collected_only=False, audit_type="vea", audit_id=id, audit_label=vea.vea_id))
 
 
 @bp.route("/<string:id>/recipients")
@@ -365,7 +387,7 @@ def _build_seed_from_sources(source_uuids, source_pairs, source_events):
 
     return SimpleNamespace(
         vea_id="",
-        cve_id="\n".join(cve_ids),
+        cve_id=", ".join(cve_ids),
         title=first_title,
         summary="", cvss="", cwe="",
         tlp="amber", author="", audience="",
@@ -393,25 +415,30 @@ def approve(id):
     if vea is None:
         return "VEA not found", 404
     if vea.review_state == misp_store.VEA_REVIEW_APPROVED:
-        flash(f"{vea.vea_id} is already published. Resend delivers it again.", "warning")
-        return redirect(return_url)
+        return review_answer(return_url, [("warning", f"{vea.vea_id} is already published. Resend delivers it again.")])
     if not (vea.audience or "").strip():
-        flash("A target audience is required before publishing. Edit the advisory and select an audience first.", "warning")
-        return redirect(return_url)
+        return review_answer(return_url, [("warning", "A target audience is required before publishing. "
+                                                      "Edit the advisory and select an audience first.")])
     if not misp_session.current_user_can_publish():
-        flash(misp_session.publish_denied_message("approve and publish"), "warning")
-        return redirect(return_url)
+        return review_answer(return_url, [("warning", misp_session.publish_denied_message("approve and publish"))])
     try:
         in_misp = misp_store.publish_vea(id)
-        audit.record("publish", "vea", entity_id=id, entity_label=vea.vea_id)
-        _start_vea_delivery(vea.vea_id, id, "publish")
-        flash(f"{vea.vea_id} approved and published.", "success")
-        if not in_misp:
-            flash(misp_store.MISP_NOT_PUBLISHED, "warning")
-        flash("Notifications are being sent in the background; the job badge reports the result.", "info")
     except Exception as exc:
-        flash(f"Could not publish VEA: {exc}", "warning")
-    return redirect(return_url)
+        return review_answer(return_url, [("warning", f"Could not publish VEA: {exc}")])
+    messages = [("success", f"{vea.vea_id} approved and published.")]
+    if not in_misp:
+        messages.append(("warning", misp_store.MISP_NOT_PUBLISHED))
+    audit.record_review("publish", "vea", id, vea.vea_id)
+    # MISP has it published now: a delivery that does not start is a warning,
+    # not a failed approval.
+    try:
+        _start_vea_delivery(vea.vea_id, id, "publish")
+        messages.append(("info", "Notifications are being sent in the background; the job badge reports the result."))
+    except Exception as exc:
+        logger.exception("%s was published, but its delivery did not start", vea.vea_id)
+        messages.append(("warning", f"Its delivery did not start: {exc}. Resend delivers it."))
+    return review_answer(return_url, messages, misp_store.VEA_REVIEW_APPROVED,
+                         published=misp_store.published_today() if in_misp else "")
 
 
 @bp.route("/<string:id>/reject", methods=["POST"])
@@ -423,16 +450,14 @@ def reject(id):
         return "VEA not found", 404
     # Rejecting a published advisory would make it editable and deletable again.
     if vea.review_state == misp_store.VEA_REVIEW_APPROVED:
-        flash("Published advisories cannot be rejected.", "warning")
-        return redirect(return_url)
+        return review_answer(return_url, [("warning", "Published advisories cannot be rejected.")])
     reason = request.form.get("reason", "").strip()
     try:
         misp_store.reject_vea(id, reason=reason)
-        audit.record("reject", "vea", entity_id=id, entity_label=vea.vea_id)
-        flash(f"{vea.vea_id} rejected.", "info")
     except Exception as exc:
-        flash(f"Could not reject VEA: {exc}", "warning")
-    return redirect(return_url)
+        return review_answer(return_url, [("warning", f"Could not reject VEA: {exc}")])
+    audit.record_review("reject", "vea", id, vea.vea_id)
+    return review_answer(return_url, [("info", f"{vea.vea_id} rejected.")], misp_store.VEA_REVIEW_REJECTED)
 
 
 @bp.route("/rejected/delete", methods=["POST"])
@@ -582,7 +607,7 @@ def pdf(id):
         pdf_bytes = weasyprint.HTML(string=html).write_pdf()
     except Exception as exc:
         logger.warning("pdf: weasyprint failed for VEA %s: %s", id, exc)
-        return f"PDF generation failed: {exc}", 500
+        return "The PDF could not be made.", 500
     filename = f"{vea.vea_id}.pdf"
     return Response(
         pdf_bytes,

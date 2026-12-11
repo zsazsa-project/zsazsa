@@ -3,11 +3,13 @@ from datetime import date
 from types import SimpleNamespace
 
 import config
+from analyser.relevance import focus_names
 from flask import Blueprint, flash, jsonify, redirect, render_template, request, url_for
 
 from webapp import audit, matching as _matching, misp_session, misp_store, notify_jobs, org_store
 from webapp.models import (
     FOCUS_CATEGORIES,
+    FOCUS_POINT_SETTINGS,
     INTEL_LEVELS,
     MOSCOW_PRIORITIES,
     cti_products,
@@ -161,6 +163,14 @@ def _galaxy_context():
         "galaxy_mitre_attack": misp_store.galaxy_mitre_attack_patterns(),
         "intel_levels": INTEL_LEVELS,
     }
+
+
+def _org_focus_points():
+    """The organisation-wide focus points per scope category, as {lower-cased
+    name: name}, so a scope item is found in them whatever its case. The PIR
+    and GIR pages mark the scope items that are one."""
+    return {category: {name.lower(): name for name in focus_names(setting)}
+            for category, setting in FOCUS_POINT_SETTINGS.items()}
 
 
 _SCOPE_FIELDS = (
@@ -356,20 +366,28 @@ def _sort_requirements(items, sort, direction, id_attr, text_attr, status_order)
     return items
 
 
+def _pir_status(pir) -> str:
+    """The status a PIR is listed and counted under: a rejected one has its own."""
+    return "Rejected" if pir.intake_status == "rejected" else pir.status
+
+
 @bp.route("/pirs")
 def pir_list():
     all_pirs = misp_store.list_pirs()
     intel_filter = (request.args.get("intel_level") or "").strip()
     priority_filter = (request.args.get("priority") or "").strip()
+    status_filter = (request.args.get("status") or "").strip()
     # Rejected PIRs are done with, so the list leaves them out until asked for
-    # them, as the RFI list does with closed RFIs.
+    # them, or for a status, as the RFI list does with closed RFIs.
     show_rejected = request.args.get("rejected") == "1"
     tests = {}
+    if status_filter:
+        tests["status"] = lambda p: _pir_status(p) == status_filter
     if intel_filter:
         tests["intel_level"] = lambda p: intel_filter in (p.intel_level or [])
     if priority_filter:
         tests["priority"] = lambda p: p.priority == priority_filter
-    if not show_rejected:
+    if not show_rejected and not status_filter:
         tests["rejected"] = lambda p: p.intake_status != "rejected"
     pirs = _sort_requirements(
         matching(all_pirs, tests), request.args.get("sort"), request.args.get("dir"),
@@ -382,10 +400,11 @@ def pir_list():
     return render_template(
         "requirements/pir_list.html",
         pirs=pirs,
+        today=date.today(),
         linked_girs=linked_girs,
         scope_counts={p.uuid: _scope_item_count(p) for p in pirs},
-        status_counts=ordered_counts(("Rejected" if p.intake_status == "rejected" else p.status for p in pirs),
-                                     PIR_STATUS_ORDER),
+        status_counts=ordered_counts(map(_pir_status, matching(all_pirs, tests, skip="status")), PIR_STATUS_ORDER),
+        status_filter=status_filter,
         priority_counts=ordered_counts((p.priority for p in matching(all_pirs, tests, skip="priority")),
                                        MOSCOW_PRIORITIES),
         level_counts=_level_counts(matching(all_pirs, tests, skip="intel_level")),
@@ -432,6 +451,7 @@ def pir_new():
 
     return render_template(
         "requirements/pir_form.html",
+        org_focus=_org_focus_points(),
         pir=None,
         prefill=prefill,
         girs=_linkable_girs(),
@@ -457,18 +477,14 @@ def pir_detail(id):
         fp_by_category.setdefault(fp.category, []).append(fp.value)
     stakeholders = misp_store.list_stakeholders()
     distribution = _distribution_entries(pir.distribution or [], stakeholders)
-    scope_terms = _scope_terms(pir)
-    coverage = {}
-    try:
-        coverage = misp_store.pir_collection_gap(scope_terms)
-    except Exception as exc:
-        logger.warning("collection gap check failed for %s: %s", id, exc)
     linked_girs = []
     if pir.linked_gir_uuids:
         linked_girs = [g for g in misp_store.list_girs() if g.uuid in pir.linked_gir_uuids]
 
     return render_template(
         "requirements/pir_detail.html",
+        org_focus=_org_focus_points(),
+        today=date.today(),
         pir=pir,
         focus_points=pir.focus_points,
         categories=FOCUS_CATEGORIES,
@@ -476,8 +492,6 @@ def pir_detail(id):
         misp_url=misp_url,
         distribution=distribution,
         selected_count=sum(1 for stakeholder in distribution if stakeholder.in_distribution),
-        scope_terms=scope_terms,
-        coverage=coverage,
         linked_girs=linked_girs,
         **_galaxy_context(),
     )
@@ -515,6 +529,7 @@ def pir_edit(id):
 
     return render_template(
         "requirements/pir_form.html",
+        org_focus=_org_focus_points(),
         pir=pir,
         girs=_linkable_girs(pir.linked_gir_uuids),
         triage_checklist=PIR_TRIAGE_CHECKLIST,
@@ -603,9 +618,15 @@ def pir_triage(id):
     return redirect(url_for("requirements.pir_list"))
 
 
+def _focus_point_label(req, fp_id):
+    fp = next((fp for fp in req.focus_points if fp.id == fp_id), None)
+    return f"{fp.category} {fp.value}" if fp else fp_id
+
+
 @bp.route("/pirs/<string:id>/focus_points", methods=["POST"])
 def pir_add_focus_point(id):
-    if misp_store.get_pir(id) is None:
+    pir = misp_store.get_pir(id)
+    if pir is None:
         return "PIR not found", 404
     try:
         misp_store.add_focus_point_with_scope(
@@ -615,6 +636,8 @@ def pir_add_focus_point(id):
         )
         misp_store.sync_scope_tags_from_store(id)
         _matching.invalidate_cache()
+        audit.record("update", "pir", entity_id=id, entity_label=pir.pir_id,
+                     details=f"scope: added {request.form['category']} {request.form['value']}")
     except Exception as exc:
         flash(f"Could not add scope item: {exc}", "warning")
     return redirect(url_for("requirements.pir_detail", id=id))
@@ -622,7 +645,8 @@ def pir_add_focus_point(id):
 
 @bp.route("/pirs/<string:id>/scope/sync", methods=["POST"])
 def pir_sync_scope(id):
-    if misp_store.get_pir(id) is None:
+    pir = misp_store.get_pir(id)
+    if pir is None:
         return "PIR not found", 404
     category = request.form.get("category", "").strip()
     if category not in misp_store.GALAXY_FP_CATEGORIES:
@@ -633,6 +657,8 @@ def pir_sync_scope(id):
         misp_store.sync_focus_points_category(id, category, values)
         misp_store.sync_scope_tags_from_store(id)
         _matching.invalidate_cache()
+        audit.record("update", "pir", entity_id=id, entity_label=pir.pir_id,
+                     details=f"scope: {category} set to {', '.join(values) or 'nothing'}")
     except Exception as exc:
         flash(f"Could not sync {category} scope: {exc}", "warning")
     return redirect(url_for("requirements.pir_detail", id=id))
@@ -670,12 +696,15 @@ def pir_scope_preview(id):
 
 @bp.route("/pirs/<string:id>/focus_points/<string:fp_id>/delete", methods=["POST"])
 def pir_delete_focus_point(id, fp_id):
-    if misp_store.get_pir(id) is None:
+    pir = misp_store.get_pir(id)
+    if pir is None:
         return "PIR not found", 404
     try:
         misp_store.remove_focus_point_with_scope(id, fp_id)
         misp_store.sync_scope_tags_from_store(id)
         _matching.invalidate_cache()
+        audit.record("update", "pir", entity_id=id, entity_label=pir.pir_id,
+                     details=f"scope: removed {_focus_point_label(pir, fp_id)}")
     except Exception as exc:
         flash(f"Could not delete scope item: {exc}", "warning")
     return redirect(url_for("requirements.pir_detail", id=id))
@@ -688,14 +717,18 @@ def gir_list():
     all_girs = misp_store.list_girs()
     intel_filter = (request.args.get("intel_level") or "").strip()
     cycle_filter = (request.args.get("review_cycle") or "").strip()
-    # Retired GIRs are done with, so the list leaves them out until asked for them.
+    status_filter = (request.args.get("status") or "").strip()
+    # Retired GIRs are done with, so the list leaves them out until asked for
+    # them, or for a status.
     show_retired = request.args.get("retired") == "1"
     tests = {}
+    if status_filter:
+        tests["status"] = lambda g: g.status == status_filter
     if intel_filter:
         tests["intel_level"] = lambda g: intel_filter in (g.intel_level or [])
     if cycle_filter:
         tests["review_cycle"] = lambda g: g.review_cycle == cycle_filter
-    if not show_retired:
+    if not show_retired and not status_filter:
         tests["retired"] = lambda g: g.status != "Retired"
     girs = _sort_requirements(
         matching(all_girs, tests), request.args.get("sort"), request.args.get("dir"),
@@ -710,9 +743,11 @@ def gir_list():
     return render_template(
         "requirements/gir_list.html",
         girs=girs,
+        today=date.today(),
         linked_pirs=linked_pirs,
         scope_counts={g.uuid: _scope_item_count(g) for g in girs},
-        status_counts=ordered_counts((g.status for g in girs), GIR_STATUS_ORDER),
+        status_counts=ordered_counts((g.status for g in matching(all_girs, tests, skip="status")), GIR_STATUS_ORDER),
+        status_filter=status_filter,
         level_counts=_level_counts(matching(all_girs, tests, skip="intel_level")),
         cycle_counts=ordered_counts((g.review_cycle for g in matching(all_girs, tests, skip="review_cycle")),
                                     REVIEW_CYCLES),
@@ -750,6 +785,7 @@ def gir_new():
 
     return render_template(
         "requirements/gir_form.html",
+        org_focus=_org_focus_points(),
         gir=None,
         prefill=prefill,
         stakeholders=stakeholders,
@@ -775,6 +811,8 @@ def gir_detail(id):
     distribution = _distribution_entries(gir.distribution or [], stakeholders)
     return render_template(
         "requirements/gir_detail.html",
+        org_focus=_org_focus_points(),
+        today=date.today(),
         gir=gir,
         linked_pirs=[p for p in misp_store.list_pirs() if gir.uuid in p.linked_gir_uuids],
         focus_points=gir.focus_points,
@@ -813,6 +851,7 @@ def gir_edit(id):
 
     return render_template(
         "requirements/gir_form.html",
+        org_focus=_org_focus_points(),
         gir=gir,
         stakeholders=stakeholders,
         org_map=org_store.org_map(),
@@ -841,7 +880,8 @@ def gir_delete(id):
 
 @bp.route("/girs/<string:id>/focus_points", methods=["POST"])
 def gir_add_focus_point(id):
-    if misp_store.get_gir(id) is None:
+    gir = misp_store.get_gir(id)
+    if gir is None:
         return "GIR not found", 404
     try:
         misp_store.add_focus_point_with_scope(
@@ -851,6 +891,8 @@ def gir_add_focus_point(id):
         )
         misp_store.sync_scope_tags_from_store(id)
         _matching.invalidate_cache()
+        audit.record("update", "gir", entity_id=id, entity_label=gir.gir_id,
+                     details=f"scope: added {request.form['category']} {request.form['value']}")
     except Exception as exc:
         flash(f"Could not add scope item: {exc}", "warning")
     return redirect(url_for("requirements.gir_detail", id=id))
@@ -858,7 +900,8 @@ def gir_add_focus_point(id):
 
 @bp.route("/girs/<string:id>/scope/sync", methods=["POST"])
 def gir_sync_scope(id):
-    if misp_store.get_gir(id) is None:
+    gir = misp_store.get_gir(id)
+    if gir is None:
         return "GIR not found", 404
     category = request.form.get("category", "").strip()
     if category not in misp_store.GALAXY_FP_CATEGORIES:
@@ -869,6 +912,8 @@ def gir_sync_scope(id):
         misp_store.sync_focus_points_category(id, category, values)
         misp_store.sync_scope_tags_from_store(id)
         _matching.invalidate_cache()
+        audit.record("update", "gir", entity_id=id, entity_label=gir.gir_id,
+                     details=f"scope: {category} set to {', '.join(values) or 'nothing'}")
     except Exception as exc:
         flash(f"Could not sync {category} scope: {exc}", "warning")
     return redirect(url_for("requirements.gir_detail", id=id))
@@ -906,12 +951,15 @@ def gir_scope_preview(id):
 
 @bp.route("/girs/<string:id>/focus_points/<string:fp_id>/delete", methods=["POST"])
 def gir_delete_focus_point(id, fp_id):
-    if misp_store.get_gir(id) is None:
+    gir = misp_store.get_gir(id)
+    if gir is None:
         return "GIR not found", 404
     try:
         misp_store.remove_focus_point_with_scope(id, fp_id)
         misp_store.sync_scope_tags_from_store(id)
         _matching.invalidate_cache()
+        audit.record("update", "gir", entity_id=id, entity_label=gir.gir_id,
+                     details=f"scope: removed {_focus_point_label(gir, fp_id)}")
     except Exception as exc:
         flash(f"Could not delete scope item: {exc}", "warning")
     return redirect(url_for("requirements.gir_detail", id=id))

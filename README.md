@@ -54,7 +54,7 @@ The dashboard gives an **operational overview**: pipeline state, active requirem
 
 ### Stakeholders
 
-A stakeholder is linked to an organisation and has an internal or external role, contact details, a TLP clearance, product subscriptions and delivery preferences. Stakeholders own PIRs and GIRs or are in their distribution, and the list can be exported as Markdown.
+A stakeholder is linked to an organisation and has an internal or external role, contact details, a TLP clearance, product subscriptions and delivery preferences. Stakeholders own PIRs and GIRs or are in their distribution, and the list can be exported as Markdown. A stakeholder's page puts the scope items of those PIRs and GIRs beside the focus points, each a link to its line in the scope and focus points statistics.
 
 ![docs/2-stakeholders.png](docs/2-stakeholders.png)
 
@@ -106,17 +106,33 @@ An analyst can **enrich an event** with scope from the [MISP galaxies](https://m
 
 ![docs/6-addscope.png](docs/6-addscope.png)
 
+An **indicator in a report** can be looked up where it is, on the data collection's MISP servers or, for a CVE, at Vulnerability-Lookup. IP addresses, hashes and CVEs are underlined, and domains and URLs when written defanged (`evil[.]com`, `hxxps://`). The answer opens under the paragraph. On an event's page it can be added to that event as a report, for your organisation only. In the preview of a product's Markdown field it can be put into the text, with only the events the product's TLP allows.
+
 When something relevant did not come in through a source, an analyst adds the article by hand. Its AI summary ticks the scope items it names.
 
 ![docs/6-manualentry.png](docs/6-manualentry.png)
 
 Articles can also come from a security newsletter, pasted in or read from a mailbox (see [Importing newsletters](#importing-newsletters-and-mailboxes)).
 
+An article can be **extracted into a MISP event** with "Extract to MISP event" on its page, or by selecting it on the list and choosing "Create a MISP event" under Create product. The AI reads it along the Diamond Model (adversary, capability, infrastructure and victim), each value with the paragraph it was read from, and zsazsa keeps only what that paragraph says. A name becomes a galaxy tag when a MISP galaxy has it, an indicator only when zsazsa found it in the article itself, and the site's own page, such as its "Top Stories" list, is left out. The result is a draft event on zsazsa's own MISP that extends the article's event. In the review you tick what goes in, switch on to_ids where an indicator should be used for detection, and put back what was left out by mistake. The editor then changes the event as you would in MISP. **Push to MISP** sends it to zsazsa's own MISP, the scraper's, or another server where "Allow pushing extracted events" is on, as far as its TLP allows. Publishing it there needs the MISP publish permission. Without it, the event is pushed unpublished.
+
+A **threat report**, a long report such as a vendor's yearly one, is imported under "Threat report": upload the PDF or give its address, pick the manual source its stories go under, and name the provider who published it. Not to be confused with the threat landscape reports zsazsa writes, which its stories feed. zsazsa reads the PDF without its running headers and footers, and drafts the stories it tells from its outline, or from its headings when it has none. The PDF is kept with the import, and the same file imported again opens that import; the form says so as soon as the file is picked, and a threat report from the same provider with the same title or file name is flagged as one that may be imported twice. A scanned threat report, without text, cannot be read. **Imported threat reports**, also linked from the threat landscape page, lists them all; deleting one there removes its PDF and its review, and leaves the stories already made from it, whose "From threat report" link then opens a page saying it was deleted.
+
+When asked, the AI then names and classifies the stories, by the kinds set under Settings > Products (assessment, incident, finding, outlook and context to start with) or as left out, and reads the context of each: a summary, the period, the threat type, sectors, geography, actors and techniques from the MISP galaxies, and what it says of the affected assets, impact, motivation and mitigation. Every value points at the paragraph it was read from, and a value from no paragraph of the story, or from none of the galaxies, is dropped. "Continue with AI" on the threat report's page goes on where the AI stopped, and says how many calls are left. The import, the AI and the making of the stories are listed with the other runs on the Pipeline page.
+
+In **Review the stories**, the threat report is shown paragraph by paragraph with a bar where each story starts: move a bar a paragraph up or down, merge a story into the one before, split one at any paragraph, leave a story out, and correct its context. A paragraph that does not belong in its story, such as a sales pitch or a list of references, is left out of it too: it is then in neither the story's event nor what the AI reads. The text itself stays the threat report's own words. **Make and queue** makes each story a manual entry linked to its threat report, with the local tag `zsazsa:report="<uuid>"`, and puts it in the threat landscape queue. The analyser leaves these stories alone, as their news is months old; an analyst can still use one in a briefing or an alert from Data collection. In the queue a threat report's stories are listed together and count as one source in the drafted trends, and the stories of a kind Settings leaves unticked, outlook and context to start with, are left out of "select all".
+
 ![docs/6-importnewsletter-auto-review.png](docs/6-importnewsletter-auto-review.png)
 
 ### Intelligence products
 
 From the same view, analysts **create a product** from selected source events.
+
+The longer text fields of a product, and of a manual entry, are Markdown, with **Write**, **Preview** and **Side by side**, and Ctrl+B and Ctrl+I (Cmd on a Mac) for bold and italic.
+
+**Add to threat landscape queue** tags the selected events with `zsazsa:product="threat-landscape-report"` and sets their workflow state to ongoing, leaving complete events complete. The table reloads with the updated tags and a confirmation showing how many events were queued. Any events that could not be queued are reported too.
+
+On the threat landscape page, **Remove from queue** removes that tag from the selected stories without deleting their MISP events. They remain in Data collection. An ongoing story returns to incomplete only if it has no other `zsazsa:product` tag; complete stories stay complete. Events already held by a report cannot be removed through the queue.
 
 ![docs/6-createproduct.png](docs/6-createproduct.png)
 
@@ -152,6 +168,22 @@ The infrastructure you observed goes in an indicator feed, and a profile can emb
 
 ![docs/x-threatactorprofile3.png](docs/x-threatactorprofile3.png)
 
+#### Threat landscape report
+
+A **threat landscape report** says what changed over a quarter or a year, after ENISA's threat landscape method. It is built from the events in the threat landscape queue, which analysts triage on its **dataset** page: relevance, Admiralty rating, threat type and classification per event, with the counts beside those of the previous published report and the coverage of the PIRs it answers. An event is triaged once it has all four, or is left out. A classification is a sector, place, actor or technique, or the affected assets, impact, motivation or mitigation, and when none of them applies, **None relevant** in the classification picker says so; each row says what it still lacks, the banner counts what is left, and **Only what needs triage** hides the rest. Clicking a story opens it in a side panel, as on Data collection, with Previous and Next to read through the dataset. The statistics below the table follow the triage as it changes, before it is saved.
+
+The report opens with an **executive summary** for management: the bottom line in a few sentences, then the key judgements, each with its confidence and what it means for the organisation. **Draft with AI** proposes the summary and the judgements with the other sections, and leaves what they mean to the analyst; the report records which sections the AI drafted. **Draft from the dataset** writes its methodology and limitations from the data: the sources and the period, what was left out, how the events were rated, what changed in collection since the previous report, the imported threat reports it draws on, and where AI was used.
+
+Several sources often report the same attack or disclosure. On the dataset page, **Same story as…** under an event, or **Mark as duplicates** on the ticked events, marks them as reporting the same thing. They sit together in the table and are triaged together, and every count of the report counts them once: the statistics, the PIR coverage, the ATT&CK layer, the ranking and the AI draft. Above the table the page suggests events dated within a week of each other that share a CVE, a threat actor or most of their title; the analyst marks them as duplicates or not, and nothing changes until then. The stories of an imported threat report are parts of it rather than news, and are not suggested.
+
+The **threat ranking** lists the threat types of the dataset and its most frequent threat actors as the triage ranks them: the most events of high relevance first, then those that hit the organisation, those growing and the most events. Each threat shows its events, duplicates once, beside those of the previous published report and whether it rose or fell, and the analyst can say why it matters to the organisation. The report page and the PDF show the ranking and charts of the events per threat type and per month and the sectors and techniques most named. **Management brief** is the report on one page: its bottom line, its key judgements, its ranking and the events per threat type. Under "As it will appear" in the report's form, a figure can be left out of the PDF, the brief and the mail, which lists the figures as text; the report page says which are in.
+
+The **vulnerabilities** of the period are listed with the report: the CVEs its events name and those of the vulnerability advisories made in its period, each with its CVSS, how far it is exploited and whether it is in a product the organisation runs, as the analyser found it or as the asset inventory has the affected product, with the products most hit and the weaknesses. An advisory shared more strictly than the report stays out of it. "Vulnerability exploitation" is a threat type besides ENISA's prime threats.
+
+The events from a manual source marked **Our own** are what hit the organisation itself. The report lists them under **What hit us**, the dataset marks their events, and the ranking counts them per threat and puts a threat that hit the organisation higher.
+
+The **detection coverage**, an annex for the detection engineers, sets the most frequent ATT&CK techniques of the report's events against the detection engineering requests for them: covered by an active detection or one found through Rulezet, in progress, or a gap. On the report page a gap has **Request a detection**, which opens a new request for that technique, prefilled from the events that use it.
+
 #### Detection engineering request
 
 When collection turns up a threat you have no detection for, a **detection engineering request** asks the detection engineers to write one: the hypothesis, the technique, the CVEs when it is for a vulnerability, the log sources, what a hit looks like and how to test it. Detections you already have, found through Rulezet, go in as existing coverage.
@@ -166,7 +198,7 @@ Products start as drafts, or submitted for review so a colleague looks at them f
 
 On the briefing, alert, advisory and threat actor profile lists, **Preview and approve** opens a draft inline, with **Approve & publish** beside **Recipients**, which shows who will receive the product and why the others will not. Approving takes MISP's publish permission. For alerts and advisories, **QA check against source** has the AI check the draft against its source events and list the claims to fix. Keep the page open for its result.
 
-Reject a draft you do not want, with a reason if you like, rather than delete it: the analyser reads a deleted product's source events again, so a deleted draft can come back. On the alert, advisory and briefing lists, drafts can be approved, rejected or deleted together, and each list can delete all its rejected products at once. The "How ... is made" line under each list's filters shows every step from collection to delivery, and who does it.
+Reject a draft you do not want, with a reason if you like, rather than delete it: the analyser reads a deleted product's source events again, so a deleted draft can come back. On the alert, advisory and briefing lists, drafts, and alerts and advisories submitted for review, can be approved, rejected or deleted together, and each list can delete all its rejected products at once. The "How ... is made" line under each list's filters shows every step from collection to delivery, and who does it.
 
 ### Indicator feed
 
@@ -188,7 +220,13 @@ The statistics pages combine operational metrics with CTI maturity.
 
 ![docs/7a-statistics.png](docs/7a-statistics.png)
 
-The scope statistics count how often each scope value is used across PIRs, GIRs, threat actor profiles and briefings.
+The scope and focus points statistics count how often each scope value is used across PIRs, GIRs, threat actor profiles, daily briefings and flash intel alerts.
+
+The pew-pew map replays the indicators collected in the last day, week or month. Each one flies from the collection means that brought it in to the country of its address, or for a domain, hostname or URL to the country of its top-level domain, and Zsa Zsa the cat pounces on the ones whose event matches an active PIR or GIR, naming any open RFI linked to it. She only sniffs at the rest. The wall in the top left corner lists the five PIRs, GIRs and RFIs that have caught the most indicators so far in the replay. A top-level domain says where a domain is registered, not hosted, so a generic one such as .com has no country. Hashes, CVEs, and addresses and domains without a country land in her litter box. The map shows TLP:CLEAR unless TLP:GREEN or TLP:AMBER is chosen, and never TLP:AMBER+STRICT or TLP:RED. An event without a TLP tag counts as TLP:AMBER, so its indicators show only when TLP:AMBER is chosen, and its addresses are not looked up at ip.circl.lu. It leaves out file hashes unless **Include hashes** is ticked, and can fill the browser window.
+
+After each refresh, the collection cache looks up the country of up to 200 new addresses at [ip.circl.lu](https://ip.circl.lu). It only sends addresses from TLP:CLEAR and TLP:GREEN events, and never a private one. The service knows the country, not the city, so an address lands near the middle of its country.
+
+The **collection plan** shows, per active PIR and GIR, what its collection plan delivered over the last six months: each source it names with the events it brought that match its scope, a source it names that brought none marked as silent, the sources that brought events without being named, the events per month and the last one, and the open RFIs it answers. A requirement with no event in 30 days comes first, and the open RFIs linked to no active requirement are listed apart, as nothing is collected for them. It counts what the collection cache holds, so a source's older months are empty beyond its collection window.
 
 ### AI support
 
@@ -242,7 +280,7 @@ An event that every product declined is rejected, with the reasons in a report o
 
 ### What you get
 
-The **daily briefing** is one draft a day with at most 15 (configurable) stories. The others are listed under **Also seen** on the draft, from where you can add one back. A **flash intel alert** is for the stakeholders of every PIR and GIR behind it, or for everyone who can receive it when only focus points matched. A **vulnerability advisory** covers the CVEs of one event. No draft has a lower TLP than its source events.
+The **daily briefing** is one draft a day with at most 15 (configurable) stories. The others are listed under **Also seen** on the draft, from where you can add one back. A **flash intel alert** is for the stakeholders of every PIR and GIR behind it, or for everyone who can receive it when only focus points matched. Its summary says what the source reports, then how confident zsazsa is of what it means for you: the AI is given the quoted evidence behind each match and the event's Admiralty ratings, and keeps "high" for first-party or confirmed reporting that directly concerns a focus point. A **vulnerability advisory** covers the CVEs of one event. No draft has a lower TLP than its source events.
 
 Every draft says why it exists: the alert and advisory lists show the requirement, focus point or CVE that matched under the title.
 
@@ -263,7 +301,7 @@ On the Pipeline page, *Analyser runs* has the decision and the reason for each e
 
 ### Setting it up
 
-Everything depends on your focus points and requirements. Enter the focus points under Settings > Products or in the setup wizard, and be specific: "IT" or "Energy" is too vague for a model to judge against. The analyser uses the active PIRs and GIRs. A "Must have" or "Should have" PIR can give an alert, a "Could have" one only a briefing story, and a "Won't have" one is not considered.
+Everything depends on your focus points and requirements. Enter the focus points under Settings > Products or in the setup wizard. A site admin can also add a scope item of a PIR or GIR to them from its Scope card, on its page or while editing it, under **Overlap with focus points**, which sets the two side by side. Be specific: "IT" or "Energy" is too vague for a model to judge against. The analyser uses the active PIRs and GIRs. A "Must have" or "Should have" PIR can give an alert, a "Could have" one only a briefing story, and a "Won't have" one is not considered.
 
 The analyser needs an AI provider on the AI tab. Settings > Analyser has the rest, and most of it can stay as it is. Start with the flash intel alerts, spend a week on the declined events and your focus points, then switch on the briefing and the advisories.
 
@@ -307,7 +345,9 @@ A draft starts at TLP:CLEAR for a briefing and TLP:AMBER for an alert or advisor
 
 One AI call per event reads the article, its title and its summary against your focus points and your active PIRs and GIRs (leaving out "Won't have"). It decides two things. An alert is for something that needs attention today. A briefing story is threat information that clearly concerns a focus point or answers a requirement, or, with `ANALYSER_MAJOR_DEVELOPMENTS` on, a major development every organisation should know about. A vendor's vulnerability notice with no reported exploitation is left to the advisories.
 
-For each "yes", the AI names the focus points or requirements the article concerns and quotes the article as evidence. Evidence only counts when it names one of your own focus points or requirements and its quote, of at least four different words, appears in the article or its title. A quote shortened with "..." counts when its parts appear in that order, each at least two words long. A "yes" without evidence becomes a "no", unless the story is a major development.
+Focus points do not narrow one another. An attack on one of your sectors counts wherever it happened, but when your focus points include countries or regions, one elsewhere in the world gives a briefing story and not an alert, unless the article also concerns another of your focus points, such as a technology you use or an actor that targets you.
+
+For each "yes", the AI names the focus points or requirements the article concerns and quotes the article as evidence. Evidence only counts when it names one of your own focus points or requirements and its quote, of at least four different words, appears in the article or its title. A quote shortened with "..." counts when its parts appear in that order, each at least two words long. Evidence for a vendor, a technology or a threat actor must name it, or the actor by one of its other names; evidence for a sector or a country need not, as an article says "oil tankers" rather than "Energy". A "yes" without evidence becomes a "no", unless the story is a major development.
 
 The same call scores the article on `cti-evaluation` and reads its publication date, which sets its timeliness. An article without a known date is not treated as old.
 
@@ -317,7 +357,7 @@ Your own `cti-evaluation` scores replace the model's, and your relevance score o
 
 ### Earlier products
 
-Before an alert or story is made, the event is compared with the alerts and briefing stories of the last `ANALYSER_SIMILARITY_DAYS` (30). Only those sharing a CVE, a threat actor or much of the title go to the AI for the comparison. The same story is left out and not proposed again. One that adds facts becomes an update naming the earlier product, unless that one was rejected. When the comparison fails, the product is made and says so.
+Before an alert or story is made, the event is compared with the alerts and briefing stories of the last `ANALYSER_SIMILARITY_DAYS` (30). Only those sharing a CVE, a threat actor or much of the title go to the AI for the comparison. When the event is an article the scraper fetched and one of them was made from that article, at the same address, the event is the same story and the AI is not asked. The same story is left out and not proposed again. One that adds facts becomes an update naming the earlier product, unless that one was rejected. When the comparison fails, the product is made and says so.
 
 ### Making the daily briefing
 
@@ -460,6 +500,8 @@ The six `FOCUS_POINTS_*` lists are what the relevance verdict judges each articl
 | `FOCUS_POINTS_THREAT_TYPES` | Threat type focus points |
 | `FOCUS_POINTS_THREAT_ACTORS` | Threat actor focus points |
 | `THREAT_ACTOR_TYPES` | Threat actor types and descriptions (ENISA taxonomy) |
+| `REPORT_STORY_KINDS` | The kinds a story of an imported threat report can be, with what each means, as the AI and the review are told, and whether "select all" ticks it in the threat landscape queue. "Left out" is always there besides them |
+| `THREAT_LANDSCAPE_THREAT_TYPES` | The threat types a threat landscape report's entries and sections, and the stories of an imported threat report, are classified by. The prime threats of the ENISA Threat Landscape and vulnerability exploitation by default |
 
 Renaming a product type does not rename it in stakeholder subscriptions already stored in MISP. The System tab has a migration for the one rename that shipped with zsazsa.
 
@@ -509,7 +551,7 @@ The Analyser tab has the settings in the order the analyser works (see [The anal
 
 ### System
 
-**MISP event distribution** sets the distribution of every event zsazsa creates. **Logging** sets the log level and how long the audit log under Reporting > Logs is kept; a product's delivery badge comes from the audit log and goes with it. **Web server** covers the built-in server. zsazsa listens on `0.0.0.0` unless `ZSAZSA_BIND` in its environment names another address, and `ZSAZSA_PORT` there replaces `PORT`; the Docker setup sets both. Restart after changing the port or TLS settings. **Single sign-on** has its own section below.
+**MISP event distribution** sets the distribution of every event zsazsa creates. **Logging** sets the log level and how long the audit log under Reporting > Logs is kept; a product's delivery badge comes from the audit log and goes with it. **Web server** covers the built-in server, and the largest PDF a threat report can be. zsazsa listens on `0.0.0.0` unless `ZSAZSA_BIND` in its environment names another address, and `ZSAZSA_PORT` there replaces `PORT`; the Docker setup sets both. Restart after changing the port or TLS settings. **Single sign-on** has its own section below.
 
 | Setting | Description |
 |---|---|
@@ -518,6 +560,7 @@ The Analyser tab has the settings in the order the analyser works (see [The anal
 | `LOG_LEVEL` | Logging verbosity |
 | `HOSTNAME` | Hostname used to build links. It does not change the listener |
 | `PORT` | Port the application listens on |
+| `REPORT_IMPORT_MAX_MB` | The largest PDF Data collection imports as a threat report, in MB (30, at most 200). MISP is sent it base64-encoded, so its request limits must allow a third more, and under MISP's address the upload passes through MISP's web server too |
 | `SSL_ENABLED` | Whether the built-in server uses TLS |
 | `SSL_CERT` | Path to the TLS certificate file |
 | `SSL_KEY` | Path to the TLS private key file |
@@ -549,7 +592,7 @@ A session lasts as long as MISP's `Session.timeout`. While you work in zsazsa, i
 
 With `MISP_SESSION_REDIRECT_TO_LOGIN` on, a visitor without a session is sent to MISP's login page; with it off, they work as `admin@admin.test`. Two URLs work without a session because they are handed out: an indicator feed's public URL, and the Diamond Model image of a published threat actor profile in a Mattermost or Teams post, signed with `SECRET_KEY`.
 
-Approving, publishing and sending a product, delivering an indicator feed or switching its URL, and setting a stakeholder to automated delivery take MISP's **publish** permission (`perm_publish`). MISP keeps a user's role from their login, so a change to it counts after they log in again. The settings pages take **site admin**, asked of MISP on every visit with the user's own session; when MISP cannot be asked, they stay closed.
+Approving, publishing and sending a product, delivering an indicator feed or switching its URL, sending the response to an RFI, and setting a stakeholder to automated delivery take MISP's **publish** permission (`perm_publish`). MISP keeps a user's role from their login, so a change to it counts after they log in again. The settings pages take **site admin**, asked of MISP on every visit with the user's own session; when MISP cannot be asked, they stay closed.
 
 Single sign-on is in use once the redirect is on, a cookie name is set, or zsazsa has recognised anyone through a session (they are listed on the community page). From then on, a request without a user can neither publish nor open the settings. To go back to working without it, clear `MISP_SESSION_COOKIE_NAME`, turn the redirect off, run `sqlite3 data/analyser.db 'DELETE FROM sso_users'` (or your `DB_FILE`) and restart zsazsa.
 
@@ -580,6 +623,8 @@ This tab lists the prompt files in `zsazsaprompts/`. Most features parse the ans
 | `daily_briefing_overlap` | Must keep returning the `summary` and `overlaps` JSON structure, with 1-based story indexes |
 | `daily_briefing_summary` | Must keep returning one plain paragraph |
 | `vea_draft`, `threat_actor_profile_draft`, `threat_landscape_trends`, `product_qa_review` | Must keep returning the JSON keys they list, as each fills a form field or panel |
+| `split_report_stories` | Must keep returning the `stories` JSON list, each with the `start` block, `title` and `kind` |
+| `analyse_report_story` | Must keep returning the context fields it lists, each value with the `block` it was read from |
 
 A prompt whose structure changes makes its feature fail silently.
 
@@ -604,7 +649,7 @@ The **feature table** sets per AI feature the provider, an optional model (empty
 | `AI_CONNECTOR_ENABLED` | `Plugin.AI_services_enable` |
 | `AI_CONNECTOR_URL` | `Plugin.AI_services_url`, without the port |
 | `AI_CONNECTOR_PORT` | `Plugin.AI_services_port` |
-| `AI_CONNECTOR_TIMEOUT` | `Plugin.AI_timeout` |
+| `AI_CONNECTOR_TIMEOUT` | `Plugin.AI_timeout`. The module's call to the model ends 10 seconds sooner, whatever `AI_CONNECTOR_REQUEST_TIMEOUT` its own `.env` sets |
 | `AI_CONNECTOR_SSL_VERIFY_PEER` | `Plugin.AI_ssl_verify_peer` |
 | `AI_CONNECTOR_SSL_VERIFY_HOST` | `Plugin.AI_ssl_verify_host` (not honoured by zsazsa) |
 | `AI_CONNECTOR_SSL_ALLOW_SELF_SIGNED` | `Plugin.AI_ssl_allow_self_signed` (not honoured by zsazsa) |
@@ -755,12 +800,13 @@ The "Other MISP servers" card has the servers in `MISP_SERVERS`, such as communi
 | Events from last (days) | How far back to look, by event date |
 | Max events | Most events per query, and per analyser run |
 | Analyse its events | The analyser reads this server's events that have a report. Off for a new server: their text then goes to the AI features, whatever their TLP, and to a cloud provider where the AI tab sets one |
-| Allow adding reports to events | Offer AI summaries on this server's events. zsazsa adds one as a report for your organisation only and publishes the event again without an e-mail, which on another organisation's event takes a site admin key. Off for a new server |
+| Allow adding reports to events | Offer AI summaries and indicator lookups as reports on this server's events. zsazsa adds one for your organisation only and publishes the event again without an e-mail, which on another organisation's event takes a site admin key. Off for a new server |
+| Allow pushing extracted events | Offer this server in the push dialog of an article extracted into a MISP event. zsazsa adds the event with this server's key, or updates it when it was pushed before, and publishes it there only when the analyst asks and has the MISP publish permission. Off for a new server |
 | Enabled | Whether the server is active |
 
 #### Manual collection sources
 
-The "Manual sources" card has the sources an analyst follows by hand, such as a partner portal. Each is a `zsazsa-collection-source` event in the webapp MISP. Disabling or deleting one that a PIR or GIR uses asks for confirmation.
+The "Manual sources" card has the sources an analyst follows by hand, such as a partner portal. Each is a `zsazsa-collection-source` event in the webapp MISP. Disabling or deleting one that a PIR or GIR uses asks for confirmation. A manual source marked **Our own** holds the organisation's own incidents and the detections of its SOC/CSIRT, entered as manual entries; a threat landscape report sets them apart as what hit the organisation.
 
 | Field | Description |
 |---|---|
@@ -816,6 +862,8 @@ Each record is one MISP event, with its data in a custom MISP object. The object
 | Threat actor profile | zsazsa-threat-actor-profile |
 | Detection engineering request | zsazsa-detection-eng-request |
 | Collection source | zsazsa-collection-source |
+| Imported threat report | zsazsa-report-document, with the PDF, what was read from it and the manifest of its stories as attachments |
+| A story of an imported threat report | a manual entry with zsazsa-report-story |
 
 Every record also has a type tag, local like every tag in the `zsazsa:` namespace. The defaults are:
 

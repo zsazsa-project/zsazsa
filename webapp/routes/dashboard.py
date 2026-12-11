@@ -1,5 +1,4 @@
 import logging
-import sqlite3
 import threading
 import time
 from datetime import datetime, timezone
@@ -9,6 +8,7 @@ from flask import Blueprint, jsonify, render_template
 import config
 from analyser import event_state, llm, run_lock, settings as analyser_settings
 from analyser.sources import last_completed_at
+from core.db import row_connection
 from webapp import analyser_pipeline, audit, collection_cache
 from webapp import job_store, misp_session, misp_store
 from webapp.routes import setup_wizard
@@ -51,7 +51,7 @@ def _pipeline_status():
 
     # Outcomes over the last 24h from analyser DB
     try:
-        with sqlite3.connect(config.DB_FILE) as conn:
+        with row_connection() as conn:
             rows = conn.execute(
                 "SELECT outcome, COUNT(*) FROM event_log "
                 "WHERE processed_at >= datetime('now', '-1 day') "
@@ -118,9 +118,11 @@ def widgets():
         active_pirs = active_girs = []
 
     try:
-        pending_email_sources = len(misp_store.list_pending_newsletters())
+        pending = misp_store.list_pending_newsletters()
     except Exception:
-        pending_email_sources = 0
+        pending = []
+    pending_email_sources = len(pending)
+    oldest_email_source = min((n["date"] for n in pending if n.get("date")), default="")
 
     # Awaiting feedback and the products to review read the alerts and the
     # advisories, and the threat actor chart the alerts, so each is fetched once.
@@ -180,6 +182,7 @@ def widgets():
         priority_counts=ordered_counts((p.priority for p in active_pirs), MOSCOW_PRIORITIES),
         cycle_counts=ordered_counts((g.review_cycle for g in active_girs), REVIEW_CYCLES),
         pending_email_sources=pending_email_sources,
+        oldest_email_source=oldest_email_source,
         pending_feedback=pending_feedback,
         to_review=to_review,
         actor_type_products=actor_type_products,
@@ -283,6 +286,11 @@ _AI_FEATURE_BY_ACTION = {
     # anything, so that is the endpoint one of their runs waits on.
     "flash-intel": "judge_relevance",
     "vea": "draft_vea_sections",
+    # An imported report's AI spends most of its time on one call per story.
+    "report-import": "analyse_report_story",
+    "report-ai": "analyse_report_story",
+    "report-story-context": "analyse_report_story",
+    "article-extract": "extract_article_event",
 }
 
 

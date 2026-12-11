@@ -7,8 +7,10 @@ a PIR set to "Won't have" never is. Each ground needs a quote of four words or
 more that is in the text the model was given, case and whitespace aside: in the
 demo, "Energy" was the ground for articles about a supermarket outage and a
 robotic arm. One shortened with an ellipsis has its parts in order, each of two
-words or more. A "yes" left without a ground is a "no", except a briefing story
-that is in as a major development, when that rule is on.
+words or more. The quote for a vendor, a technology or a threat actor has to
+name it, an actor by one of its synonyms too; one for a sector or a country does
+not. A "yes" left without a ground is a "no", except a briefing story that is in
+as a major development, when that rule is on.
 
 A verdict is kept and reused until what it was judged against changes: the
 focus points, the requirements, the prompt or the model. An answer that cannot
@@ -29,6 +31,11 @@ lower pulls it out of both. Their other scores take the model's place in the
 limits, and their overall score the calculated one.
 
 Each focus point goes to the model with its type, from the galaxy it is in.
+The model is told that focus points do not narrow one another: in the demo, a
+breach at a Japanese power company was no alert and no story because the
+organisation's countries are Belgium, France and Luxembourg, although Energy is
+one of its sectors. An attack on one of its sectors elsewhere can be a story,
+and is an alert only when it also concerns another focus point.
 
 The database is temporary; MISP and the model are stubbed.
 
@@ -129,6 +136,13 @@ class FocusPoints(JudgeTest):
         self.assertEqual(points["Luxemburg"], ("geography", False))
         self.assertEqual(points["Benelux"], ("region", True))
 
+    def test_a_sector_elsewhere_in_the_world_is_a_story_but_not_on_its_own_an_alert(self):
+        system = Judge(self.reading)._system
+        self.assertIn("Focus points do not narrow one another", system)
+        self.assertIn("an attack on one of its sectors elsewhere in the world can be a briefing story but is not an alert",
+                      system)
+        self.assertNotIn("A threat confined to regions, sectors and technologies", system)
+
 
 class Grounds(JudgeTest):
     def test_a_ground_quoted_from_the_article_counts(self):
@@ -170,6 +184,32 @@ class Grounds(JudgeTest):
     def test_a_synonym_counts_as_its_threat_actor(self):
         verdict = self.judge(_answer(alert=[("Cozy Bear", "Cozy Bear phished the bank's staff")]))
         self.assertEqual(verdict["alert"]["grounds"][0]["focus_point"], "APT29")
+
+    def test_a_vendor_technology_or_threat_actor_counts_only_on_a_passage_that_names_it(self):
+        """In the demo, an alert on Node-RED was let in on "Fortinet" with a
+        sentence about Siemens that was in the article."""
+        article = (ARTICLE + " Node-RED is also used in critical infrastructure. This CVE was assigned by Siemens."
+                   " Attackers exploit fortinet's SSL VPN in the field.")
+        for n, (name, quote, kept) in enumerate((
+                ("Fortinet", "Node-RED is also used in critical infrastructure", False),
+                ("Fortinet", "Attackers exploit fortinet's SSL VPN", True),
+                ("VPN", "Attackers exploit fortinet's SSL VPN", True),
+                ("VPN", "This CVE was assigned by Siemens", False),
+                ("APT29", "A ransomware gang hit a grid operator", False),
+                ("APT29", "Cozy Bear phished the bank's staff", True))):
+            with self.subTest(name=name, quote=quote):
+                # An event of its own each: a verdict is kept per event.
+                verdict = self.judge(_answer(alert=[(name, quote)]), event=_event(uuid=f"{n}" * 36), article=article)
+                self.assertEqual(bool(verdict["alert"]["grounds"]), kept)
+
+    def test_a_sector_or_country_is_not_held_to_its_name(self):
+        """An article says "a grid operator" rather than "Energy", and "Belgian
+        banks" rather than "Belgium"."""
+        for n, name in enumerate(("Energy", "Belgium")):
+            with self.subTest(name=name):
+                verdict = self.judge(_answer(alert=[(name, "A ransomware gang hit a grid operator")]),
+                                     event=_event(uuid=f"{n}" * 36))
+                self.assertEqual(verdict["alert"]["grounds"][0]["focus_point"], name)
 
     def test_a_name_that_is_no_focus_point_or_requirement_does_not_count(self):
         verdict = self.judge(_answer(alert=[("IT", "A ransomware gang hit")]))

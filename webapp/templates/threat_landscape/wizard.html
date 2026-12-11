@@ -1,12 +1,13 @@
 {% extends "base.html" %}
-{% from "_macros.html" import galaxy_multiselect %}
+{% from "_macros.html" import galaxy_multiselect, review_state_badge %}
+{% import "threat_landscape/_ranking.html" as rank %}
 
 {% block title %}{{ 'Edit' if is_edit else 'New' }} threat landscape report | zsazsa CTI{% endblock %}
 {% block page_title %}{{ 'Edit' if is_edit else 'New' }} threat landscape report{% endblock %}
 
 {% block topbar_actions %}
-<a href="{{ url_for('threat_landscape.review') }}" class="btn btn-sm btn-outline-secondary">
-  <i class="fas fa-arrow-left me-1"></i> Back
+<a href="{{ url_for('threat_landscape.review') }}" class="btn btn-sm btn-light border shadow-sm">
+  <i class="fas fa-arrow-left me-1"></i> Back to list
 </a>
 {% endblock %}
 
@@ -18,6 +19,10 @@
       <label class="form-label small">Threat type</label>
       <select name="section_threat_type" class="form-select form-select-sm tlr-section-type">
         <option value="">-</option>
+        {# A threat type removed in Settings stays on the section that has it. #}
+        {% if section.threat_type and section.threat_type not in threat_types %}
+        <option value="{{ section.threat_type }}" selected>{{ section.threat_type }}</option>
+        {% endif %}
         {% for t in threat_types %}
         <option value="{{ t }}" {{ 'selected' if section.threat_type == t }}>{{ t }}</option>
         {% endfor %}
@@ -40,7 +45,7 @@
     </div>
     <div class="col-12">
       <label class="form-label small">Findings</label>
-      <textarea name="section_findings" class="form-control form-control-sm" rows="4"
+      <textarea name="section_findings" class="form-control form-control-sm" rows="4" data-markdown
                 placeholder="What the events show, and the judgement drawn from them">{{ section.findings }}</textarea>
     </div>
     <div class="col-12">
@@ -64,22 +69,69 @@
 </div>
 {% endmacro %}
 
+{# One key judgement of the executive summary; also the template a new one is cloned from. #}
+{% macro judgement_row(kj) %}
+<div class="tlr-judgement border rounded p-2 mb-2">
+  <div class="row g-2">
+    <div class="col-md-9">
+      <label class="form-label small">Judgement</label>
+      <textarea name="kj_judgement" class="form-control form-control-sm" rows="2"
+                placeholder="In estimative language, such as: ransomware very likely remains the main threat to the sector">{{ kj.judgement }}</textarea>
+    </div>
+    <div class="col-md-3">
+      <label class="form-label small">Confidence</label>
+      <select name="kj_confidence" class="form-select form-select-sm">
+        <option value="">-</option>
+        {% for value, label, desc in estimative_confidence %}
+        <option value="{{ value }}" {{ 'selected' if kj.confidence == value }} title="{{ desc }}">{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-12">
+      <label class="form-label small">What it means for us</label>
+      <textarea name="kj_implication" class="form-control form-control-sm" rows="2"
+                placeholder="The decision or exposure it bears on, for this organisation">{{ kj.implication }}</textarea>
+    </div>
+  </div>
+  <div class="text-end mt-1">
+    <button type="button" class="btn btn-xs btn-outline-danger tlr-judgement-remove"><i class="fas fa-minus me-1"></i>Remove</button>
+  </div>
+</div>
+{% endmacro %}
+
 {% block content %}
+{% set steps = [('details', 'Details'), ('summary', 'Executive summary'), ('ranking', 'Threat ranking'), ('direction', 'Direction'), ('top', 'Top threats'), ('assessments', 'Assessments'),
+                ('actors', 'Threat actors'), ('incidents', 'Key incidents'), ('recommendations', 'Recommendations'),
+                ('outlook', 'Outlook'), ('methodology', 'Methodology')] %}
 <form method="post" data-unsaved-warning>
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {# The sections the AI drafted, for the methodology to say so. "Draft with AI" adds to them. #}
+  <div id="tlr-ai-drafted">
+    {% for section in (tlr.ai_drafted if tlr else []) %}<input type="hidden" name="ai_drafted" value="{{ section }}">{% endfor %}
+  </div>
+
+  <section class="record-hero record-hero-compact rise mb-3">
+    <span class="hero-icon" aria-hidden="true"><i class="fas fa-map"></i></span>
+    <div class="hero-main">
+      <p class="lead-text">What changed over a period, and what it means for the organisation.</p>
+      <nav class="form-steps" aria-label="Sections of the form">
+        {% for key, label in steps %}<a href="#step-{{ key }}">{{ loop.index }} {{ label }}</a>{% endfor %}
+      </nav>
+    </div>
+  </section>
 
   <div class="row g-4">
 
     <!-- Left: main content -->
     <div class="col-lg-8">
 
-      <div class="card content-card mb-4">
-        <div class="card-header"><i class="fas fa-file-lines me-2"></i>Report details</div>
+      <div class="card content-card form-step mb-4" id="step-details" data-step='input[name="title"]'>
+        <div class="card-header d-flex align-items-center"><span class="step-num">1</span>Report details</div>
         <div class="card-body">
           <div class="row g-3">
             <div class="col-md-6">
-              <label class="form-label">Title</label>
-              <input type="text" name="title" class="form-control"
+              <label class="form-label required-label" for="tlr-title">Title</label>
+              <input type="text" name="title" id="tlr-title" class="form-control"
                      value="{{ tlr.title if tlr else '' }}" required
                      placeholder="e.g. Q1 2026 Threat Landscape">
             </div>
@@ -90,42 +142,75 @@
                      placeholder="e.g. Q1 2026, January 2026">
             </div>
             <div class="col-md-6">
-              <label class="form-label">TLP</label>
-              <select name="tlp" class="form-select">
-                {% for lvl in tlp_levels %}
-                <option value="{{ lvl }}" {% if tlr and tlr.tlp == lvl %}selected{% elif not tlr and lvl == 'amber' %}selected{% endif %}>
-                  TLP:{{ lvl | upper }}
-                </option>
-                {% endfor %}
-              </select>
-            </div>
-            <div class="col-md-6">
               <label class="form-label">Author</label>
               <input type="text" name="author" class="form-control"
                      value="{{ tlr.author if tlr else '' }}">
-            </div>
-            <div class="col-12">
-              <label class="form-label">Audience</label>
-              {% set current_audiences = (tlr.audience or '').split(', ') if tlr else [] %}
-              <div class="d-flex flex-wrap gap-2">
-                {# The audience was free text before it became these boxes, so an
-                   older report's own wording stays ticked rather than dropped. #}
-                {% for a in audiences + current_audiences | reject('in', audiences) | select | list %}
-                <div class="form-check form-check-inline me-0">
-                  <input class="form-check-input" type="checkbox" name="audience" value="{{ a }}"
-                         id="aud-{{ loop.index }}" {{ 'checked' if a in current_audiences }}>
-                  <label class="form-check-label small" for="aud-{{ loop.index }}">{{ a }}</label>
-                </div>
-                {% endfor %}
-              </div>
-              <div class="form-text">The stakeholder roles that receive the report when it is published.</div>
             </div>
           </div>
         </div>
       </div>
 
-      <div class="card content-card mb-4">
-        <div class="card-header"><i class="fas fa-compass me-2"></i>Direction</div>
+      <div class="card content-card form-step mb-4" id="step-summary" data-step='textarea[name="executive_summary"], textarea[name="kj_judgement"]'>
+        <div class="card-header d-flex align-items-center"><span class="step-num">2</span>Executive summary</div>
+        <div class="card-body">
+          <p class="form-text mt-0">What management reads first: the bottom line in a few plain sentences, then the
+            three to five judgements to take away, each with how confident you are and what it means for the organisation.</p>
+          <label class="form-label">Bottom line</label>
+          <div class="mb-3">
+            <textarea name="executive_summary" class="form-control" rows="3" data-markdown
+                      placeholder="What happened in the period and how it changed, without jargon">{{ tlr.executive_summary if tlr else '' }}</textarea>
+          </div>
+          <label class="form-label">Key judgements</label>
+          <div id="tlr-judgements">
+            {% for kj in (tlr.key_judgements if tlr else []) %}{{ judgement_row(kj) }}{% endfor %}
+          </div>
+          <template id="tlr-judgement-template">{{ judgement_row({}) }}</template>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="tlr-judgement-add">
+            <i class="fas fa-plus me-1"></i>Add a key judgement
+          </button>
+        </div>
+      </div>
+
+      <div class="card content-card form-step mb-4" id="step-ranking" data-step='input[name="rank_rationale"]'>
+        <div class="card-header d-flex align-items-center"><span class="step-num">3</span>Threat ranking</div>
+        <div class="card-body">
+          <p class="form-text mt-0">The threat types of the dataset and its most frequent threat actors, as the triage
+            ranks them: the most events of high relevance first, then those that hit the organisation, those growing
+            and the most events. Say why a threat matters to the organisation where it helps the reader; the report
+            shows it beside the threat.</p>
+          {% if ranking %}
+          <div class="table-responsive">
+            <table class="table table-sm small align-middle mb-0 tlr-ranking-form">
+              <thead>
+                <tr><th>Threat</th><th class="text-end" title="Duplicates count once">Events</th><th class="text-end" title="Events of high relevance">High</th>
+                    <th>Why</th></tr>
+              </thead>
+              <tbody>
+                {% for r in ranking %}
+                <tr>
+                  <td>
+                    <input type="hidden" name="rank_kind" value="{{ r.kind }}">
+                    <input type="hidden" name="rank_name" value="{{ r.name }}">
+                    <span class="fw-semibold">{{ r.name }}</span>
+                    <div class="text-muted" style="font-size:.7rem;">{{ r.kind }}</div>
+                  </td>
+                  <td class="text-end text-nowrap">{{ rank.incidents_cell(r) }}</td>
+                  <td class="text-end">{{ r.high or '-' }}</td>
+                  <td><input type="text" name="rank_rationale" class="form-control form-control-sm" value="{{ r.rationale }}"
+                             style="min-width:14rem;" aria-label="Why {{ r.name }} matters"></td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% else %}
+          <p class="text-muted small mb-0">The ranking is made from the report's dataset{{ ', which a new report has once it is created from the queue' if not is_edit }}.</p>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="card content-card form-step mb-4" id="step-direction" data-step='textarea[name="purpose"], [name="scope_sectors"], [name="scope_geography"], [name="linked_pir_uuids"]'>
+        <div class="card-header d-flex align-items-center"><span class="step-num">4</span>Direction</div>
         <div class="card-body">
           <div class="row g-3">
             {% if last_feedback %}
@@ -142,7 +227,7 @@
             {% endif %}
             <div class="col-12">
               <label class="form-label">Purpose</label>
-              <textarea name="purpose" class="form-control" rows="2"
+              <textarea name="purpose" class="form-control" rows="2" data-markdown
                         placeholder="Why this report is written and which decisions it supports">{{ tlr.purpose if tlr else '' }}</textarea>
             </div>
             <div class="col-md-4">
@@ -201,16 +286,16 @@
         </div>
       </div>
 
-      <div class="card content-card mb-4">
-        <div class="card-header"><i class="fas fa-triangle-exclamation me-2"></i>Top threats</div>
+      <div class="card content-card form-step mb-4" id="step-top" data-step='textarea[name="top_threats"]'>
+        <div class="card-header d-flex align-items-center"><span class="step-num">5</span>Top threats</div>
         <div class="card-body">
-          <textarea name="top_threats" class="form-control font-monospace" rows="5"
+          <textarea name="top_threats" class="form-control" rows="5" data-markdown
                     placeholder="Summarise the top threats observed during this period…">{{ tlr.top_threats if tlr else '' }}</textarea>
         </div>
       </div>
 
-      <div class="card content-card mb-4">
-        <div class="card-header"><i class="fas fa-crosshairs me-2"></i>Threat assessments</div>
+      <div class="card content-card form-step mb-4" id="step-assessments" data-step='textarea[name="section_findings"]'>
+        <div class="card-header d-flex align-items-center"><span class="step-num">6</span>Threat assessments</div>
         <div class="card-body">
           <p class="form-text mt-0">
             One per threat type or theme: the findings, what drives them, how confident you are, the other
@@ -228,10 +313,10 @@
         </div>
       </div>
 
-      <div class="card content-card mb-4">
-        <div class="card-header"><i class="fas fa-user-secret me-2"></i>Trending threat actors</div>
+      <div class="card content-card form-step mb-4" id="step-actors" data-step='textarea[name="trending_actors"]'>
+        <div class="card-header d-flex align-items-center"><span class="step-num">7</span>Trending threat actors</div>
         <div class="card-body">
-          <textarea name="trending_actors" class="form-control font-monospace" rows="4"
+          <textarea name="trending_actors" class="form-control" rows="4" data-markdown
                     placeholder="Threat actors that increased in activity or relevance…">{{ tlr.trending_actors if tlr else '' }}</textarea>
           {% for key, label, icon in actor_categories %}
           <div class="row g-2 mt-2 align-items-start">
@@ -239,42 +324,75 @@
               <i class="fas {{ icon }} fa-fw me-1"></i>{{ label }}
             </label>
             <div class="col-md-9">
-              <textarea id="{{ key }}" name="{{ key }}" class="form-control font-monospace" rows="3">{{ (tlr | attr(key)) if tlr else '' }}</textarea>
+              <textarea id="{{ key }}" name="{{ key }}" class="form-control" rows="3" data-markdown>{{ (tlr | attr(key)) if tlr else '' }}</textarea>
             </div>
           </div>
           {% endfor %}
         </div>
       </div>
 
-      <div class="card content-card mb-4">
-        <div class="card-header"><i class="fas fa-fire me-2"></i>Key incidents</div>
+      <div class="card content-card form-step mb-4" id="step-incidents" data-step='textarea[name="key_incidents"]'>
+        <div class="card-header d-flex align-items-center"><span class="step-num">8</span>Key incidents</div>
         <div class="card-body">
-          <textarea name="key_incidents" class="form-control font-monospace" rows="5"
+          <textarea name="key_incidents" class="form-control" rows="5" data-markdown
                     placeholder="Notable incidents, campaigns, or vulnerabilities during the period…">{{ tlr.key_incidents if tlr else '' }}</textarea>
         </div>
       </div>
 
-      <div class="card content-card mb-4">
-        <div class="card-header"><i class="fas fa-shield me-2"></i>Recommendations</div>
+      <div class="card content-card form-step mb-4" id="step-recommendations" data-step='textarea[name="recommendations"]'>
+        <div class="card-header d-flex align-items-center"><span class="step-num">9</span>Recommendations</div>
         <div class="card-body">
-          <textarea name="recommendations" class="form-control font-monospace" rows="4"
+          <textarea name="recommendations" class="form-control" rows="4" data-markdown
                     placeholder="Recommended actions for the audience…">{{ tlr.recommendations if tlr else '' }}</textarea>
         </div>
       </div>
 
-      <div class="card content-card mb-4">
-        <div class="card-header"><i class="fas fa-binoculars me-2"></i>Outlook</div>
+      <div class="card content-card form-step mb-4" id="step-outlook" data-step='textarea[name="outlook"]'>
+        <div class="card-header d-flex align-items-center"><span class="step-num">10</span>Outlook</div>
         <div class="card-body">
-          <textarea name="outlook" class="form-control font-monospace" rows="4"
+          <textarea name="outlook" class="form-control" rows="4" data-markdown
                     placeholder="Near-term threat outlook and anticipated developments…">{{ tlr.outlook if tlr else '' }}</textarea>
         </div>
       </div>
 
-      <div class="card content-card mb-4">
-        <div class="card-header"><i class="fas fa-book me-2"></i>Methodology and limitations</div>
+      <div class="card content-card form-step mb-4" id="step-methodology" data-step='textarea[name="methodology"]'>
+        <div class="card-header d-flex align-items-center"><span class="step-num">11</span>Methodology and limitations</div>
         <div class="card-body">
-          <textarea name="methodology" class="form-control" rows="4"
+          <textarea name="methodology" class="form-control" rows="8" data-markdown
                     placeholder="Sources and period covered, how events were selected and rated, where AI was used, and what the report cannot say…">{{ tlr.methodology if tlr else '' }}</textarea>
+          {% if is_edit and tlr.entries %}
+          <div class="d-flex align-items-center gap-2 mt-2 flex-wrap">
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="tlr-methodology-draft"
+                    data-url="{{ url_for('threat_landscape.draft_methodology', id=tlr.uuid) }}">
+              <i class="fas fa-table-list me-1"></i>Draft from the dataset
+            </button>
+            <button type="button" class="btn btn-link btn-sm p-0 text-muted" data-bs-toggle="collapse"
+                    data-bs-target="#tlr-methodology-info" aria-expanded="false" aria-controls="tlr-methodology-info"
+                    title="What the draft says"><i class="fas fa-circle-info"></i></button>
+            <span class="form-text m-0" id="tlr-methodology-status">The sources, the period, the ratings, what changed in
+              collection since the previous report and where AI was used, from the saved dataset.</span>
+          </div>
+          <div class="collapse" id="tlr-methodology-info">
+            <div class="form-text border rounded p-2 mt-2">
+              The draft is written from the saved dataset, without AI, and replaces what the field holds once you confirm.
+              Edit it afterwards. In order, it says:
+              <ol class="mb-0 mt-1 ps-3">
+                <li>The period, how many events the report is built from, from which sources with a count each, the
+                  events' dates, and how many were queued but left out at triage.</li>
+                <li>The imported threat reports the events come from, by title and publisher, each counting as one source.</li>
+                <li>How the events were triaged: relevance, Admiralty rating, threat type and galaxy classification, and how
+                  many still have no rating or no threat type.</li>
+                <li>How many events hit the organisation itself, and from which of its own sources.</li>
+                <li>How the counts compare with the previous published report, and a warning when sources were added or
+                  dropped since, as part of the change may come from collection rather than from the threats.</li>
+                <li>Where AI was used: the sections drafted with "Draft with AI", saved or not, and the AI reading of
+                  imported reports.</li>
+                <li>Its limitations: whether duplicates were counted once, and that the dataset only holds what the sources
+                  reported.</li>
+              </ol>
+            </div>
+          </div>
+          {% endif %}
         </div>
       </div>
 
@@ -282,12 +400,72 @@
 
     <!-- Right: save + queued sources -->
     <div class="col-lg-4">
+      {# In the column rather than in its stack of cards, so it stays in view to the
+         end of the form as the stack scrolls away under it. #}
+      <div class="card content-card form-save mb-4">
+        <div class="card-header">As it will appear</div>
+        <div class="card-body d-flex flex-column gap-3">
+          <div class="form-preview">
+            <span class="monogram" aria-hidden="true"><i class="fas fa-map"></i></span>
+            <div class="min-w-0">
+              <span class="req-id-badge">{{ tlr.tlr_id if is_edit else 'New report' }}</span>
+              <div class="form-preview-title" data-preview-text="title" data-empty="No title yet"></div>
+            </div>
+          </div>
+          <dl class="form-facts">
+            <dt>TLP</dt><dd data-preview-choice="tlp"></dd>
+            <dt>Period</dt><dd data-preview-text="reporting_period" data-empty="Not set"></dd>
+            <dt>Audience</dt><dd data-preview-choice="audience" data-empty="Not set"></dd>
+            <dt>State</dt><dd>{{ review_state_badge(tlr.review_state if is_edit else 'draft') }}</dd>
+            <dt>Dataset</dt><dd>{% if is_edit %}{{ tlr.entries | rejectattr('excluded') | list | length }} events{% else %}Built from the queue ({{ queued | length }}){% endif %}</dd>
+          </dl>
+          <div id="figures">
+            <span class="form-label d-block small mb-1">Figures in the PDF and the mail</span>
+            {% for key, label in figures %}
+            <div class="form-check">
+              <input class="form-check-input" type="checkbox" name="figure" value="{{ key }}" id="figure-{{ key }}"
+                     {{ 'checked' if not tlr or key not in tlr.hidden_figures }}>
+              <label class="form-check-label small" for="figure-{{ key }}">{{ label }}</label>
+            </div>
+            {% endfor %}
+          </div>
+          <div class="d-flex gap-2">
+            <button type="submit" class="btn btn-primary flex-grow-1">
+              <i class="fas fa-floppy-disk me-1"></i> {{ 'Update report' if is_edit else 'Create report' }}
+            </button>
+            <a href="{{ url_for('threat_landscape.detail', id=tlr.uuid) if is_edit else url_for('threat_landscape.review') }}" class="btn btn-outline-secondary">Cancel</a>
+          </div>
+        </div>
+      </div>
+
       <div class="card content-card mb-4">
-        <div class="card-header"><i class="fas fa-save me-2"></i>Save</div>
+        <div class="card-header"><i class="fas fa-sliders me-2"></i>Classification</div>
         <div class="card-body">
-          <button type="submit" class="btn btn-primary w-100">
-            <i class="fas fa-save me-1"></i> {{ 'Update report' if is_edit else 'Create report' }}
-          </button>
+          <div class="mb-3">
+            <span class="form-label d-block">TLP</span>
+            {% set current_tlp = tlr.tlp if tlr and tlr.tlp in tlp_levels else 'amber' %}
+            <div class="choice-group" role="radiogroup" aria-label="TLP">
+              {% for lvl in tlp_levels %}
+              <input class="btn-check" type="radio" name="tlp" value="{{ lvl }}" id="tlr-tlp-{{ loop.index }}"
+                     {{ 'checked' if lvl == current_tlp }}>
+              <label class="choice" for="tlr-tlp-{{ loop.index }}"><span class="tlp-badge tlp-{{ lvl | slug }}">TLP:{{ lvl | upper }}</span></label>
+              {% endfor %}
+            </div>
+          </div>
+          <div>
+            <span class="form-label d-block">Audience</span>
+            {% set current_audiences = (tlr.audience or '').split(', ') if tlr else [] %}
+            <div class="choice-group" aria-label="Audience">
+              {# The audience was free text before it became these choices, so an
+                 older report's own wording stays ticked rather than dropped. #}
+              {% for a in audiences + current_audiences | reject('in', audiences) | select | list %}
+              <input class="btn-check" type="checkbox" name="audience" value="{{ a }}" id="aud-{{ loop.index }}"
+                     {{ 'checked' if a in current_audiences }}>
+              <label class="choice" for="aud-{{ loop.index }}">{{ a }}</label>
+              {% endfor %}
+            </div>
+            <div class="form-text">The stakeholder roles that receive the report when it is published.</div>
+          </div>
         </div>
       </div>
 
@@ -296,19 +474,16 @@
       {% set draft_count = (tlr.entries | rejectattr('excluded') | list | length) if is_edit else queued | length %}
       {% if draft_count %}
       <div class="card content-card mb-4">
-        <div class="card-header"><i class="fas fa-robot me-2"></i>Draft with AI</div>
-        <div class="card-body">
-          <button type="button" class="btn btn-outline-info w-100" id="tlr-draft-btn"
-                  {% if is_edit %}data-tlr="{{ tlr.uuid }}"{% endif %}>
-            <i class="fas fa-wand-magic-sparkles me-1"></i> Draft sections from the {{ 'entries' if is_edit else 'queue' }}
+        <div class="card-header"><i class="fas fa-wand-magic-sparkles me-2"></i>Draft with AI</div>
+        <div class="ai-actions">
+          <button type="button" class="btn-ai" id="tlr-draft-btn" {% if is_edit %}data-tlr="{{ tlr.uuid }}"{% endif %}>
+            <i class="fas fa-wand-magic-sparkles"></i>
+            <span>Draft sections from the {{ 'entries' if is_edit else 'queue' }}<small>Reads the events {{ 'included in this report' if is_edit else 'in the queue' }} ({{ draft_count }})
+              and fills the sections that are still empty. Trends are counted from the events; the analyst writes what they mean
+              for the organisation, marked <code>[ANALYST]</code>.</small></span>
           </button>
-          <div class="form-text">
-            Reads the events {{ 'included in this report' if is_edit else 'in the queue' }} ({{ draft_count }})
-            and fills the sections that are still empty. Trends are counted from the events; the analyst writes what they mean
-            for the organisation, marked <code>[ANALYST]</code>.
-          </div>
-          <div id="tlr-draft-status" class="form-text"></div>
         </div>
+        <div id="tlr-draft-status" class="form-text px-3 pb-2"></div>
       </div>
       {% endif %}
 
@@ -373,6 +548,10 @@
 {% endblock %}
 
 {% block scripts %}
+{% include "_indicator_lookup.html" %}
+{% include "_form_steps_js.html" %}
+{% include "requirements/_form_preview_js.html" %}
+{% include "_markdown_field_js.html" %}
 <script>
 // Threat assessments: add one from the template, remove one, and show how many
 // events of the dataset have the threat type picked.
@@ -380,7 +559,8 @@
   var list = document.getElementById('tlr-sections');
   var template = document.getElementById('tlr-section-template');
   document.getElementById('tlr-section-add').addEventListener('click', function() {
-    list.appendChild(template.content.firstElementChild.cloneNode(true));
+    var section = list.appendChild(template.content.firstElementChild.cloneNode(true));
+    section.querySelectorAll('textarea[data-markdown]').forEach(zsazsaMarkdownField);
   });
   list.addEventListener('click', function(e) {
     var button = e.target.closest('.tlr-section-remove');
@@ -394,6 +574,30 @@
   });
 })();
 
+// Key judgements: add one from the template, remove one.
+(function() {
+  var list = document.getElementById('tlr-judgements');
+  var template = document.getElementById('tlr-judgement-template');
+  document.getElementById('tlr-judgement-add').addEventListener('click', function() {
+    list.appendChild(template.content.firstElementChild.cloneNode(true));
+  });
+  list.addEventListener('click', function(e) {
+    var button = e.target.closest('.tlr-judgement-remove');
+    if (button) button.closest('.tlr-judgement').remove();
+  });
+})();
+
+// The sections the AI drafted are recorded with the report, for its methodology.
+function zsazsaMarkAiDrafted(name) {
+  var box = document.getElementById('tlr-ai-drafted');
+  if (box.querySelector('input[value="' + name + '"]')) return;
+  var input = document.createElement('input');
+  input.type = 'hidden';
+  input.name = 'ai_drafted';
+  input.value = name;
+  box.appendChild(input);
+}
+
 // "Draft sections": drafts the report from its entries, or from the queue for a
 // new report, and fills the sections the analyst has not written yet.
 (function() {
@@ -401,6 +605,7 @@
   var status = document.getElementById('tlr-draft-status');
   if (!btn) return;
   var sections = {
+    executive_summary: 'Executive summary',
     top_threats: 'Top threats',
     trending_actors: 'Trending actors',
     key_incidents: 'Key incidents',
@@ -409,11 +614,13 @@
   };
 
   // Mark a drafted section so the analyst can see what to review; the mark
-  // clears as soon as they edit it themselves.
+  // clears as soon as they edit it themselves. A Markdown field has its border
+  // on its frame.
   function markDrafted(el) {
-    el.classList.add('border-info', 'border-2');
+    var box = el.closest('.md-field') || el;
+    box.classList.add('border-info', 'border-2');
     el.addEventListener('input', function() {
-      el.classList.remove('border-info', 'border-2');
+      box.classList.remove('border-info', 'border-2');
     }, {once: true});
   }
 
@@ -441,15 +648,62 @@
         if (name === 'outlook' && data.sections.isolated_signals) {
           el.value += '\n\nIsolated signals worth watching:\n' + data.sections.isolated_signals;
         }
+        zsazsaRefreshMarkdown(el);
         markDrafted(el);
+        zsazsaMarkAiDrafted(name);
         drafted.push(sections[name]);
       });
+      // Key judgements only when the analyst has none yet; what each means for
+      // the organisation is theirs to write.
+      var judgements = document.getElementById('tlr-judgements');
+      var written = Array.prototype.some.call(judgements.querySelectorAll('[name="kj_judgement"]'),
+                                              function(el) { return el.value.trim(); });
+      if (!written && (data.sections.key_judgements || []).length) {
+        judgements.replaceChildren();
+        data.sections.key_judgements.forEach(function(kj) {
+          var row = document.getElementById('tlr-judgement-template').content.firstElementChild.cloneNode(true);
+          row.querySelector('[name="kj_judgement"]').value = kj.judgement;
+          row.querySelector('[name="kj_confidence"]').value = kj.confidence || '';
+          judgements.appendChild(row);
+          markDrafted(row.querySelector('[name="kj_judgement"]'));
+        });
+        zsazsaMarkAiDrafted('key_judgements');
+        drafted.push('Key judgements');
+      }
       status.textContent = drafted.length
-        ? 'Drafted and highlighted: ' + drafted.join(', ') + ', from ' + data.event_count + ' events. Review before saving.'
+        ? 'Drafted and highlighted: ' + drafted.join(', ') + ', from ' + data.event_count + ' events'
+          + (data.document_count ? ' and ' + data.document_count + ' imported threat report' + (data.document_count === 1 ? '' : 's') : '')
+          + '. Review before saving.'
         : 'Nothing to draft: every section already has content.';
     })
     .catch(function(err) { status.textContent = 'Drafting did not complete: ' + zsazsaErrorText(err); })
     .finally(function() { btn.disabled = false; });
+  });
+})();
+
+// "Draft from the dataset": the methodology as the data has it, with the
+// sections drafted with AI so far, saved or not.
+(function() {
+  var btn = document.getElementById('tlr-methodology-draft');
+  if (!btn) return;
+  var status = document.getElementById('tlr-methodology-status');
+  var field = document.querySelector('[name="methodology"]');
+  btn.addEventListener('click', function() {
+    if (field.value.trim() && !window.confirm('Replace the methodology you have with one drafted from the dataset?')) return;
+    btn.disabled = true;
+    var body = new FormData();
+    document.querySelectorAll('#tlr-ai-drafted input').forEach(function(input) { body.append('ai_drafted', input.value); });
+    fetch(btn.dataset.url, {method: 'POST', body: body,
+                            headers: {'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content}})
+      .then(zsazsaReadJson)
+      .then(function(data) {
+        if (!data.ok) throw new Error(data.error);
+        field.value = data.text;
+        field.dispatchEvent(new Event('input', {bubbles: true}));
+        status.textContent = 'Drafted from the dataset. Read it over and add what the data cannot know.';
+      })
+      .catch(function(err) { status.textContent = 'Could not draft it: ' + zsazsaErrorText(err); })
+      .finally(function() { btn.disabled = false; });
   });
 })();
 </script>

@@ -11,16 +11,16 @@
   <div class="card-header d-flex align-items-center gap-2 px-3 py-2">
     <i class="{{ icon }}" style="color:{{ color }};"></i>
     <span class="fw-semibold channel-display-name">{{ ch.name }}</span>
-    <span class="badge {{ 'bg-success' if ch.enabled else 'bg-secondary' }} ms-1 channel-display-enabled">
+    <span class="settings-state {{ 'settings-state-on' if ch.enabled else 'settings-state-off' }} channel-display-enabled">
       {{ 'Enabled' if ch.enabled else 'Disabled' }}
     </span>
     <div class="ms-auto d-flex gap-2 align-items-center">
-      <button type="button" class="btn btn-sm btn-outline-secondary toggle-channel-form">Edit</button>
-      <button type="button" class="btn btn-sm btn-outline-secondary ping-channel-btn" title="Send a test message to this channel">
+      <button type="button" class="btn btn-xs btn-outline-secondary toggle-channel-form" title="Edit" aria-label="Edit" aria-pressed="false"><i class="fas fa-pen"></i></button>
+      <button type="button" class="btn btn-xs btn-outline-secondary ping-channel-btn" title="Send a test message to this channel">
         <i class="fas fa-bell"></i>
       </button>
       <span class="ping-channel-result small"></span>
-      <button type="button" class="btn btn-sm btn-outline-danger delete-channel-btn">Delete</button>
+      <button type="button" class="btn btn-xs btn-outline-danger delete-channel-btn" title="Delete" aria-label="Delete"><i class="fas fa-trash"></i></button>
     </div>
   </div>
   <div class="card-body channel-form" style="display:none;">
@@ -178,7 +178,7 @@
 {% endmacro %}
 
 {# A tile of a tab's overview, linking to its section, with its state: green
-   when ``on``, red when not, and a plain count or word when ``on`` is none. #}
+   when ``on``, grey when not, and a plain count or word when ``on`` is none. #}
 {% macro settings_tile(anchor, label, what, state, on=none, icon='', logo='') %}
 <a href="#{{ anchor }}" class="settings-tile">
   {% if logo %}<img src="{{ logo }}" alt="" style="height: 16px;">{% else %}<i class="{{ icon }}"></i>{% endif %}
@@ -231,6 +231,25 @@
 </div>
 {% endmacro %}
 
+{# One row of a list of names with what each means, laid out as a product
+   type's: its icon, the name and the meaning, and Remove, in one input group.
+   A story kind also says whether select all ticks it. #}
+{% macro named_row(icon, what, name='', description='', ticked=none, rows=2) %}
+<div class="col-12 named-row">
+  <div class="input-group input-group-sm">
+    <span class="input-group-text"><i class="fas fa-{{ icon }} fa-fw text-muted me-1"></i></span>
+    <input type="text" class="form-control named-name" value="{{ name }}" aria-label="{{ what }}">
+    <textarea class="form-control named-desc" rows="{{ rows }}" aria-label="What it means" placeholder="What it means">{{ description }}</textarea>
+    {% if ticked is not none %}
+    <label class="input-group-text gap-2" title="Whether select all ticks a story of this kind in the threat landscape queue">
+      <input class="form-check-input mt-0 named-ticked" type="checkbox" aria-label="Ticked by select all" {{ 'checked' if ticked }}><span class="d-none d-sm-inline">Select all</span>
+    </label>
+    {% endif %}
+    <button type="button" class="btn btn-outline-secondary named-remove" aria-label="Remove {{ name }}" title="Remove"><i class="fas fa-xmark"></i></button>
+  </div>
+</div>
+{% endmacro %}
+
 {% block content %}
 {% if key_shortcomings %}
 <div class="alert alert-warning small" id="key-shortcomings" role="alert">
@@ -246,10 +265,10 @@
    before, matched by their place in the form, over what is configured now.
    Once the page has changed, those are the wrong values in the wrong fields,
    and a save would write them. #}
-<form method="post" id="cfg-form" autocomplete="off">
+<form method="post" id="cfg-form" class="settings-look" autocomplete="off">
   <input type="hidden" name="active_tab" id="cfg-active-tab-input" value="{{ active_tab }}">
 
-  <ul class="nav nav-tabs mb-4" id="cfg-tabs" role="tablist">
+  <ul class="nav settings-tabs" id="cfg-tabs" role="tablist">
     <li class="nav-item" role="presentation">
       <button class="nav-link {{ 'active' if active_tab == 'tab-connections' else '' }}" data-bs-toggle="tab" data-bs-target="#tab-connections" type="button" role="tab">
         <i class="fas fa-plug me-1"></i> Connections
@@ -304,7 +323,7 @@
     <div class="tab-pane fade settings-tab {{ 'show active' if active_tab == 'tab-connections' else '' }}" id="tab-connections" role="tabpanel">
 
       <div class="d-flex justify-content-end mb-3">
-        <button type="submit" class="btn btn-primary">
+        <button type="submit" class="btn btn-primary settings-save">
           <i class="fas fa-floppy-disk me-1"></i> Save configuration
         </button>
       </div>
@@ -314,7 +333,7 @@
       {% set rulezet_on = cfg.RULEZET_ENABLED and cfg.RULEZET_URL %}
       <div class="row g-4">
         <div class="col-lg-3">
-          <nav class="card content-card settings-menu" aria-label="Connections sections">
+          <nav class="card content-card settings-menu" data-section-nav aria-label="Connections sections">
             <a href="#connections-overview"><i class="fas fa-plug"></i>What zsazsa connects to</a>
             <a href="#connections-misp"><i class="fas fa-server"></i>MISP webapp store</a>
             <a href="#connections-rulezet"><i class="fas fa-shield-halved"></i>Rulezet</a>
@@ -422,7 +441,7 @@
                     separated, values in quotes. A header line is skipped. A path that does not start with
                     <code>/</code> is read from the zsazsa directory.</div>
                   <div class="mt-2">
-                    {% if asset_error %}<span class="settings-state settings-state-off ms-0">{{ asset_error }}</span>
+                    {% if asset_error %}<span class="settings-state settings-state-error ms-0">{{ asset_error }}</span>
                     {% else %}<span class="settings-state settings-state-on ms-0">{{ asset_count }} asset{{ '' if asset_count == 1 else 's' }} in the file</span>{% endif %}
                   </div>
                 </div>
@@ -444,18 +463,20 @@
     <div class="tab-pane fade settings-tab {{ 'show active' if active_tab == 'tab-products' else '' }}" id="tab-products" role="tabpanel">
 
       <div class="d-flex justify-content-end mb-3">
-        <button type="submit" class="btn btn-primary">
+        <button type="submit" class="btn btn-primary settings-save">
           <i class="fas fa-floppy-disk me-1"></i> Save configuration
         </button>
       </div>
 
       <div class="row g-4">
         <div class="col-lg-3">
-          <nav class="card content-card settings-menu" aria-label="Products sections">
+          <nav class="card content-card settings-menu" data-section-nav aria-label="Products sections">
             <a href="#products-types"><i class="fas fa-boxes-stacked"></i>Product types</a>
             <a href="#products-focus"><i class="fas fa-bullseye"></i>Focus points</a>
             <a href="#products-exclusions"><i class="fas fa-filter"></i>Title exclusions</a>
             <a href="#products-actor-types"><i class="fas fa-user-secret"></i>Threat actor types</a>
+            <a href="#products-story-kinds"><i class="fas fa-book-open"></i>Threat report story kinds</a>
+            <a href="#products-threat-types"><i class="fas fa-biohazard"></i>Threat landscape threat types</a>
           </nav>
         </div>
         <div class="col-lg-9">
@@ -491,50 +512,6 @@
               </div>
               {# What is saved, as before: one product type per line. #}
               <textarea name="PRODUCT_TYPES" id="product_types" class="d-none" aria-hidden="true" tabindex="-1">{{ cfg.PRODUCT_TYPES | join('\n') }}</textarea>
-              <script>
-                // The list above is what the analyst edits; the field it fills is what is saved.
-                (function() {
-                  var list = document.getElementById('product-type-list');
-                  var saved = document.getElementById('product_types');
-                  var added = document.getElementById('product-type-new');
-                  function sync() {
-                    var names = [];
-                    list.querySelectorAll('.product-type-name').forEach(function(input) {
-                      var name = input.value.trim();
-                      if (name && names.indexOf(name) === -1) names.push(name);
-                    });
-                    saved.value = names.join('\n');
-                    // A type added or removed is a change too: the Save button
-                    // and the warning on leaving go by these events.
-                    saved.dispatchEvent(new Event('change', {bubbles: true}));
-                  }
-                  function add() {
-                    var name = added.value.trim();
-                    if (!name) return;
-                    var row = document.getElementById('product-type-row').content.firstElementChild.cloneNode(true);
-                    row.querySelector('.product-type-name').value = name;
-                    row.querySelector('.product-type-remove').setAttribute('aria-label', 'Remove ' + name);
-                    list.appendChild(row);
-                    added.value = '';
-                    sync();
-                  }
-                  list.addEventListener('input', sync);
-                  list.addEventListener('click', function(e) {
-                    var remove = e.target.closest('.product-type-remove');
-                    if (!remove) return;
-                    var row = remove.closest('.product-type-row');
-                    var name = row.querySelector('.product-type-name').value.trim();
-                    if (name && !window.confirm('Remove the product type "' + name + '"? It goes once you save.')) return;
-                    row.remove();
-                    sync();
-                  });
-                  document.getElementById('product-type-add').addEventListener('click', add);
-                  added.addEventListener('keydown', function(e) {
-                    // Enter adds the type rather than saving the whole page.
-                    if (e.key === 'Enter') { e.preventDefault(); add(); }
-                  });
-                })();
-              </script>
             </div>
           </div>
 
@@ -607,28 +584,74 @@
           </div>
 
           <div class="card content-card mb-4" id="products-actor-types">
-            <div class="card-header d-flex justify-content-between align-items-center">
-              <span><i class="fas fa-user-secret me-2"></i>Threat actor types</span>
-              <button type="button" class="btn btn-sm btn-outline-secondary" id="add-tat-btn">
-                <i class="fas fa-plus me-1"></i>Add type
-              </button>
-            </div>
-            <div class="card-body p-0">
+            <div class="card-header"><i class="fas fa-user-secret me-2"></i>Threat actor types</div>
+            <div class="card-body">
+              <p class="small mb-3">Threat actor taxonomy based on ENISA categories. Add your own types as needed.
+                Available to all CTI products: daily briefing, flash intel, vulnerability advisory.</p>
+              <div class="row g-2" id="tat-list">
+                {% for t in cfg.THREAT_ACTOR_TYPES %}{{ named_row('user-secret', 'Threat actor type', t.name, t.description, rows=3) }}{% endfor %}
+              </div>
+              <template id="tat-row">{{ named_row('user-secret', 'Threat actor type', rows=3) }}</template>
+              <div class="input-group input-group-sm mt-3" style="max-width: 28rem;">
+                <input type="text" class="form-control" id="tat-new" placeholder="A new threat actor type" aria-label="A new threat actor type">
+                <button type="button" class="btn btn-outline-primary" id="tat-add"><i class="fas fa-plus me-1"></i>Add</button>
+              </div>
               <input type="hidden" name="THREAT_ACTOR_TYPES" id="tat-json">
-              <table class="table mb-0" id="tat-table">
-                <thead class="table-light">
-                  <tr>
-                    <th style="width:22%;padding:.5rem .75rem;">Name</th>
-                    <th style="padding:.5rem .75rem;">Description</th>
-                    <th style="width:2.5rem;"></th>
-                  </tr>
-                </thead>
-                <tbody id="tat-tbody"></tbody>
-              </table>
             </div>
-            <div class="card-footer text-muted small">
-              Threat actor taxonomy based on ENISA categories. Add your own types as needed.
-              Available to all CTI products: daily briefing, flash intel, vulnerability advisory.
+          </div>
+
+          <div class="card content-card mb-4" id="products-story-kinds">
+            <div class="card-header"><i class="fas fa-book-open me-2"></i>Threat report story kinds</div>
+            <div class="card-body">
+              <p class="small mb-3">The kinds a story of an imported threat report can be. The AI is given each name
+                with what it means, and the review shows what it means under the story's kind. A kind left unticked
+                under "Select all" is still made into an event and queued, for an analyst to tick by hand. "Left out",
+                for what is not made into an event at all, is always there besides these. A name is kept in lower case
+                with hyphens; a story keeps a kind removed here.</p>
+              <div class="row g-2" id="kind-list">
+                {% for k in cfg.REPORT_STORY_KINDS %}{{ named_row('bookmark', 'Story kind', k.name, k.description, k.ticked) }}{% endfor %}
+              </div>
+              <template id="kind-row">{{ named_row('bookmark', 'Story kind', ticked=true) }}</template>
+              <div class="input-group input-group-sm mt-3" style="max-width: 28rem;">
+                <input type="text" class="form-control" id="kind-new" placeholder="A new story kind" aria-label="A new story kind">
+                <button type="button" class="btn btn-outline-primary" id="kind-add"><i class="fas fa-plus me-1"></i>Add</button>
+              </div>
+              <input type="hidden" name="REPORT_STORY_KINDS" id="kind-json">
+            </div>
+          </div>
+
+          <div class="card content-card mb-4" id="products-threat-types">
+            <div class="card-header"><i class="fas fa-biohazard me-2"></i>Threat landscape threat types</div>
+            <div class="card-body">
+              <p class="small mb-3">What a threat landscape report's entries and sections, and the stories of an imported
+                threat report, are classified by. The AI picks from these too. They start from the prime threats of the
+                ENISA Threat Landscape and vulnerability exploitation; with none left here, those come back. An entry or section keeps a type
+                removed here, but it can no longer be picked.</p>
+              <div class="row g-2" id="threat-type-list">
+                {% for t in cfg.THREAT_LANDSCAPE_THREAT_TYPES %}
+                <div class="col-md-6 threat-type-row">
+                  <div class="input-group input-group-sm">
+                    <span class="input-group-text"><i class="fas fa-biohazard fa-fw text-muted"></i></span>
+                    <input type="text" class="form-control threat-type-name" value="{{ t }}" aria-label="Threat type">
+                    <button type="button" class="btn btn-outline-secondary threat-type-remove" aria-label="Remove {{ t }}" title="Remove"><i class="fas fa-xmark"></i></button>
+                  </div>
+                </div>
+                {% endfor %}
+              </div>
+              <template id="threat-type-row">
+                <div class="col-md-6 threat-type-row">
+                  <div class="input-group input-group-sm">
+                    <span class="input-group-text"><i class="fas fa-biohazard fa-fw text-muted"></i></span>
+                    <input type="text" class="form-control threat-type-name" aria-label="Threat type">
+                    <button type="button" class="btn btn-outline-secondary threat-type-remove" aria-label="Remove" title="Remove"><i class="fas fa-xmark"></i></button>
+                  </div>
+                </div>
+              </template>
+              <div class="input-group input-group-sm mt-3" style="max-width: 28rem;">
+                <input type="text" class="form-control" id="threat-type-new" placeholder="A new threat type" aria-label="A new threat type">
+                <button type="button" class="btn btn-outline-primary" id="threat-type-add"><i class="fas fa-plus me-1"></i>Add</button>
+              </div>
+              <textarea name="THREAT_LANDSCAPE_THREAT_TYPES" id="threat_landscape_threat_types" class="d-none" aria-hidden="true" tabindex="-1">{{ cfg.THREAT_LANDSCAPE_THREAT_TYPES | join('\n') }}</textarea>
             </div>
           </div>
 
@@ -640,7 +663,7 @@
     <div class="tab-pane fade settings-tab {{ 'show active' if active_tab == 'tab-analyser' else '' }}" id="tab-analyser" role="tabpanel">
 
       <div class="d-flex justify-content-end mb-3">
-        <button type="submit" class="btn btn-primary">
+        <button type="submit" class="btn btn-primary settings-save">
           <i class="fas fa-floppy-disk me-1"></i> Save configuration
         </button>
       </div>
@@ -648,7 +671,7 @@
       {% set misp_logo = url_for('static', filename='misp-logo.png') %}
       <div class="row g-4">
         <div class="col-lg-3">
-          <nav class="card content-card settings-menu" aria-label="Analyser sections">
+          <nav class="card content-card settings-menu" data-section-nav aria-label="Analyser sections">
             <a href="#analyser-overview"><i class="fas fa-diagram-project"></i>How the analyser works</a>
             <a href="#analyser-sources"><i class="fas fa-satellite-dish"></i>What it reads</a>
             <a href="#analyser-judging"><i class="fas fa-scale-balanced"></i>How it judges an article</a>
@@ -920,7 +943,7 @@
     <div class="tab-pane fade settings-tab {{ 'show active' if active_tab == 'tab-system' else '' }}" id="tab-system" role="tabpanel">
 
       <div class="d-flex justify-content-end mb-3">
-        <button type="submit" class="btn btn-primary">
+        <button type="submit" class="btn btn-primary settings-save">
           <i class="fas fa-floppy-disk me-1"></i> Save configuration
         </button>
       </div>
@@ -928,7 +951,7 @@
       {% set own_org_only = cfg.MISP_EVENT_DISTRIBUTION == 0 %}
       <div class="row g-4">
         <div class="col-lg-3">
-          <nav class="card content-card settings-menu" aria-label="System sections">
+          <nav class="card content-card settings-menu" data-section-nav aria-label="System sections">
             <a href="#system-overview"><i class="fas fa-gauge"></i>At a glance</a>
             <a href="#system-distribution"><i class="fas fa-share-nodes"></i>MISP event distribution</a>
             <a href="#system-logging"><i class="fas fa-file-lines"></i>Logging</a>
@@ -1017,6 +1040,18 @@
                          min="1" max="65535">
                   <div class="form-text">TCP port the application listens on.</div>
                 </div>
+              </div>
+
+              <div class="mb-3">
+                <label class="form-label" for="report-import-max-mb">Largest threat report PDF (MB)</label>
+                <input type="number" name="REPORT_IMPORT_MAX_MB" id="report-import-max-mb" class="form-control"
+                       style="max-width:8rem;" value="{{ cfg.REPORT_IMPORT_MAX_MB }}" min="1" max="200">
+                <div class="form-text">The largest PDF Data collection imports as a threat report, uploaded or
+                  downloaded, from 1 to 200 MB. zsazsa stores the PDF in MISP, base64-encoded, so MISP's own limits
+                  must allow a request a third larger: PHP's <code>post_max_size</code> and <code>memory_limit</code>,
+                  and the body size of MISP's web server (<code>client_max_body_size</code> in nginx), which an upload
+                  to zsazsa under MISP's address passes through too. A vendor's yearly report is usually 3 to
+                  16 MB.</div>
               </div>
 
               <hr>
@@ -1225,7 +1260,7 @@
     <div class="tab-pane fade settings-tab {{ 'show active' if active_tab == 'tab-ai' else '' }}" id="tab-ai" role="tabpanel">
 
       <div class="d-flex justify-content-end mb-3">
-        <button class="btn btn-primary flex-shrink-0" id="save-ai-btn" type="button">
+        <button class="btn btn-primary settings-save flex-shrink-0" id="save-ai-btn" type="button">
           <i class="fas fa-floppy-disk me-1"></i> Save configuration
         </button>
       </div>
@@ -1236,7 +1271,7 @@
       {% set features = cfg.ai_features.values() | list %}
       <div class="row g-4">
         <div class="col-lg-3">
-          <nav class="card content-card settings-menu" aria-label="AI sections">
+          <nav class="card content-card settings-menu" data-section-nav aria-label="AI sections">
             <a href="#ai-overview"><i class="fas fa-robot"></i>How zsazsa uses AI</a>
             <a href="#ai-openai"><i class="fas fa-cloud"></i>OpenAI</a>
             <a href="#ai-local"><i class="fas fa-server"></i>Local LLM</a>
@@ -1299,6 +1334,13 @@
                 {% if cfg.OPENAI_API_KEY %}{{ remove_secret('OPENAI_API_KEY', 'Remove the stored key') }}{% endif %}
               </div>
               {{ token_usage(cfg.llm_usage) }}
+              <div class="alert alert-info small py-2 mb-3">
+                <i class="fas fa-circle-info me-1"></i>
+                To have OpenAI enforce a limit as well, set a monthly spend limit on this
+                <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">API key</a>, or on its project,
+                in the OpenAI dashboard, with <em>Enforce a hard limit</em> on. A call OpenAI refuses for that limit is
+                asked of the local LLM instead.
+              </div>
               <div class="border-top pt-3">
                 <div class="row g-3">
                   <div class="col-md-6">
@@ -1582,14 +1624,14 @@
                              'fa-' ~ product_icons['Threat landscape report'])] %}
 
       <div class="d-flex justify-content-end mb-3">
-        <button type="submit" class="btn btn-primary">
+        <button type="submit" class="btn btn-primary settings-save">
           <i class="fas fa-floppy-disk me-1"></i> Save configuration
         </button>
       </div>
 
       <div class="row g-4">
         <div class="col-lg-3">
-          <nav class="card content-card settings-menu" aria-label="Context elements sections">
+          <nav class="card content-card settings-menu" data-section-nav aria-label="Context elements sections">
             <a href="#context-overview"><i class="fas fa-tags"></i>How zsazsa tags MISP</a>
             <a href="#context-records"><i class="fas fa-tag"></i>Records</a>
             <a href="#context-products"><i class="fas fa-boxes-stacked"></i>Products</a>
@@ -1717,7 +1759,7 @@
     <div class="tab-pane fade settings-tab {{ 'show active' if active_tab == 'tab-notifications' else '' }}" id="tab-notifications" role="tabpanel">
 
       <div class="d-flex justify-content-end mb-3">
-        <button type="submit" class="btn btn-primary">
+        <button type="submit" class="btn btn-primary settings-save">
           <i class="fas fa-floppy-disk me-1"></i> Save configuration
         </button>
       </div>
@@ -1729,7 +1771,7 @@
       {% set flowintel_logo = url_for('static', filename='flowintel-icon.png') %}
       <div class="row g-4">
         <div class="col-lg-3">
-          <nav class="card content-card settings-menu" aria-label="Notifications sections">
+          <nav class="card content-card settings-menu" data-section-nav aria-label="Notifications sections">
             <a href="#notifications-overview"><i class="fas fa-paper-plane"></i>How products go out</a>
             <a href="#notifications-mattermost"><i class="fas fa-comment-dots"></i>Mattermost</a>
             <a href="#notifications-teams"><i class="fa-brands fa-microsoft"></i>Teams</a>
@@ -1859,16 +1901,16 @@
                     <i class="fas fa-envelope" style="color:#0078f1;"></i>
                     <span class="fw-semibold ec-display-name">{{ ch.name }}</span>
                     <span class="badge bg-light text-dark ms-1 ec-display-recipient">{{ ch.recipient }}</span>
-                    <span class="badge {{ 'bg-success' if ch.enabled else 'bg-secondary' }} ms-1 ec-display-enabled">
+                    <span class="settings-state {{ 'settings-state-on' if ch.enabled else 'settings-state-off' }} ec-display-enabled">
                       {{ 'Enabled' if ch.enabled else 'Disabled' }}
                     </span>
                     <div class="ms-auto d-flex gap-2 align-items-center">
-                      <button type="button" class="btn btn-sm btn-outline-secondary toggle-ec-form">Edit</button>
-                      <button type="button" class="btn btn-sm btn-outline-secondary ping-ec-btn" title="Send a test email to this recipient">
+                      <button type="button" class="btn btn-xs btn-outline-secondary toggle-ec-form" title="Edit" aria-label="Edit" aria-pressed="false"><i class="fas fa-pen"></i></button>
+                      <button type="button" class="btn btn-xs btn-outline-secondary ping-ec-btn" title="Send a test email to this recipient">
                         <i class="fas fa-paper-plane"></i>
                       </button>
                       <span class="ping-ec-result small"></span>
-                      <button type="button" class="btn btn-sm btn-outline-danger delete-ec-btn">Delete</button>
+                      <button type="button" class="btn btn-xs btn-outline-danger delete-ec-btn" title="Delete" aria-label="Delete"><i class="fas fa-trash"></i></button>
                     </div>
                   </div>
                   <div class="card-body ec-form" style="display:none;">
@@ -1941,16 +1983,16 @@
                   <div class="card-header d-flex align-items-center gap-2 px-3 py-2">
                     <img src="{{ url_for('static', filename='flowintel-icon.png') }}" alt="Flowintel" style="height:16px;width:auto;">
                     <span class="fw-semibold fi-display-name">{{ fi.name }}</span>
-                    <span class="badge {{ 'bg-success' if fi.enabled else 'bg-secondary' }} ms-1 fi-display-enabled">
+                    <span class="settings-state {{ 'settings-state-on' if fi.enabled else 'settings-state-off' }} fi-display-enabled">
                       {{ 'Enabled' if fi.enabled else 'Disabled' }}
                     </span>
                     <div class="ms-auto d-flex gap-2 align-items-center">
-                      <button type="button" class="btn btn-sm btn-outline-secondary toggle-fi-form">Edit</button>
-                      <button type="button" class="btn btn-sm btn-outline-secondary test-fi-connection-btn" title="Check connectivity to this Flowintel instance">
+                      <button type="button" class="btn btn-xs btn-outline-secondary toggle-fi-form" title="Edit" aria-label="Edit" aria-pressed="false"><i class="fas fa-pen"></i></button>
+                      <button type="button" class="btn btn-xs btn-outline-secondary test-fi-connection-btn" title="Check connectivity to this Flowintel instance">
                         <i class="fas fa-plug"></i>
                       </button>
                       <span class="test-fi-connection-result small"></span>
-                      <button type="button" class="btn btn-sm btn-outline-danger delete-fi-btn">Delete</button>
+                      <button type="button" class="btn btn-xs btn-outline-danger delete-fi-btn" title="Delete" aria-label="Delete"><i class="fas fa-trash"></i></button>
                     </div>
                   </div>
                   <div class="card-body fi-form" style="display:none;">
@@ -2106,7 +2148,7 @@
 
       <div class="row g-4">
         <div class="col-lg-3">
-          <nav class="card content-card settings-menu" aria-label="Styling sections">
+          <nav class="card content-card settings-menu" data-section-nav aria-label="Styling sections">
             <a href="#styling-preview"><i class="fas fa-file-pdf"></i>How a report looks</a>
             <a href="#styling-theme"><i class="fas fa-swatchbook"></i>Theme</a>
             <a href="#styling-organisation"><i class="fas fa-building"></i>Organisation</a>
@@ -2632,7 +2674,7 @@
   function setBadge(row, enabled) {
     const badge = row.querySelector('.channel-display-enabled');
     badge.textContent = enabled ? 'Enabled' : 'Disabled';
-    badge.className = 'badge ms-1 channel-display-enabled ' + (enabled ? 'bg-success' : 'bg-secondary');
+    badge.className = 'settings-state channel-display-enabled ' + (enabled ? 'settings-state-on' : 'settings-state-off');
   }
 
   function bindSection(section) {
@@ -2650,7 +2692,8 @@
       toggleBtn.addEventListener('click', () => {
         const open = form.style.display !== 'none';
         form.style.display = open ? 'none' : '';
-        toggleBtn.textContent = open ? 'Edit' : 'Close';
+        toggleBtn.classList.toggle('active', !open);
+        toggleBtn.setAttribute('aria-pressed', String(!open));
       });
 
       const urlToggle = row.querySelector('.api-key-toggle');
@@ -2834,7 +2877,8 @@
       toggleBtn.addEventListener('click', () => {
         const open = form.style.display !== 'none';
         form.style.display = open ? 'none' : '';
-        toggleBtn.textContent = open ? 'Edit' : 'Close';
+        toggleBtn.classList.toggle('active', !open);
+        toggleBtn.setAttribute('aria-pressed', String(!open));
       });
     }
 
@@ -2889,7 +2933,7 @@
           row.querySelector('.ec-display-recipient').textContent = recipient;
           const badge = row.querySelector('.ec-display-enabled');
           badge.textContent = enabled ? 'Enabled' : 'Disabled';
-          badge.className = 'badge ms-1 ec-display-enabled ' + (enabled ? 'bg-success' : 'bg-secondary');
+          badge.className = 'settings-state ec-display-enabled ' + (enabled ? 'settings-state-on' : 'settings-state-off');
           saveResult.textContent = 'Saved';
           saveResult.className = 'save-ec-result small text-success';
           setTimeout(() => { saveResult.textContent = ''; }, 3000);
@@ -2927,24 +2971,29 @@
         tpl.innerHTML = `
           <div class="card-header d-flex align-items-center gap-2 px-3 py-2">
             <i class="fas fa-envelope" style="color:#0078f1;"></i>
-            <span class="fw-semibold ec-display-name">${name}</span>
-            <span class="badge bg-light text-dark ms-1 ec-display-recipient">${recipient}</span>
-            <span class="badge ${enabled ? 'bg-success' : 'bg-secondary'} ms-1 ec-display-enabled">${enabled ? 'Enabled' : 'Disabled'}</span>
+            <span class="fw-semibold ec-display-name"></span>
+            <span class="badge bg-light text-dark ms-1 ec-display-recipient"></span>
+            <span class="settings-state ${enabled ? 'settings-state-on' : 'settings-state-off'} ec-display-enabled">${enabled ? 'Enabled' : 'Disabled'}</span>
             <div class="ms-auto d-flex gap-2 align-items-center">
-              <button type="button" class="btn btn-sm btn-outline-secondary toggle-ec-form">Edit</button>
-              <button type="button" class="btn btn-sm btn-outline-secondary ping-ec-btn" title="Send a test email to this recipient"><i class="fas fa-paper-plane"></i></button>
+              <button type="button" class="btn btn-xs btn-outline-secondary toggle-ec-form" title="Edit" aria-label="Edit" aria-pressed="false"><i class="fas fa-pen"></i></button>
+              <button type="button" class="btn btn-xs btn-outline-secondary ping-ec-btn" title="Send a test email to this recipient"><i class="fas fa-paper-plane"></i></button>
               <span class="ping-ec-result small"></span>
-              <button type="button" class="btn btn-sm btn-outline-danger delete-ec-btn">Delete</button>
+              <button type="button" class="btn btn-xs btn-outline-danger delete-ec-btn" title="Delete" aria-label="Delete"><i class="fas fa-trash"></i></button>
             </div>
           </div>
           <div class="card-body ec-form" style="display:none;">
             <div class="row g-3">
-              <div class="col-sm-5"><label class="form-label">Name</label><input type="text" class="form-control ec-name" value="${name}"></div>
-              <div class="col-sm-7"><label class="form-label">Recipient email address</label><input type="email" class="form-control font-monospace ec-recipient" value="${recipient}"></div>
+              <div class="col-sm-5"><label class="form-label">Name</label><input type="text" class="form-control ec-name"></div>
+              <div class="col-sm-7"><label class="form-label">Recipient email address</label><input type="email" class="form-control font-monospace ec-recipient"></div>
               <div class="col-sm-5"><div class="form-check form-switch mt-2"><input class="form-check-input ec-enabled" type="checkbox" ${enabled ? 'checked' : ''}><label class="form-check-label">Enabled</label></div></div>
             </div>
             <div class="d-flex gap-2 mt-3"><button type="button" class="btn btn-sm btn-primary save-ec-btn">Save</button><span class="save-ec-result small align-self-center"></span></div>
           </div>`;
+        // What was typed goes in as text and values, never as markup.
+        tpl.querySelector('.ec-display-name').textContent = name;
+        tpl.querySelector('.ec-display-recipient').textContent = recipient;
+        tpl.querySelector('.ec-name').value = name;
+        tpl.querySelector('.ec-recipient').value = recipient;
         list.appendChild(tpl);
         bindRow(tpl);
         nameEl.value = ''; recipientEl.value = ''; enabledEl.checked = true;
@@ -3232,7 +3281,8 @@
       toggleBtn.addEventListener('click', () => {
         const open = form.style.display !== 'none';
         form.style.display = open ? 'none' : '';
-        toggleBtn.textContent = open ? 'Edit' : 'Close';
+        toggleBtn.classList.toggle('active', !open);
+        toggleBtn.setAttribute('aria-pressed', String(!open));
       });
     }
 
@@ -3287,7 +3337,7 @@
           row.querySelector('.fi-display-name').textContent = name;
           const badge = row.querySelector('.fi-display-enabled');
           badge.textContent = enabled ? 'Enabled' : 'Disabled';
-          badge.className = 'badge ms-1 fi-display-enabled ' + (enabled ? 'bg-success' : 'bg-secondary');
+          badge.className = 'settings-state fi-display-enabled ' + (enabled ? 'settings-state-on' : 'settings-state-off');
           saveResult.textContent = 'Saved';
           saveResult.className = 'save-fi-result small text-success';
           setTimeout(() => { saveResult.textContent = ''; }, 3000);
@@ -3356,19 +3406,19 @@
         tpl.innerHTML = `
           <div class="card-header d-flex align-items-center gap-2 px-3 py-2">
             <img src="{{ url_for('static', filename='flowintel-icon.png') }}" alt="Flowintel" style="height:16px;width:auto;">
-            <span class="fw-semibold fi-display-name">${name}</span>
-            <span class="badge ${enabled ? 'bg-success' : 'bg-secondary'} ms-1 fi-display-enabled">${enabled ? 'Enabled' : 'Disabled'}</span>
+            <span class="fw-semibold fi-display-name"></span>
+            <span class="settings-state ${enabled ? 'settings-state-on' : 'settings-state-off'} fi-display-enabled">${enabled ? 'Enabled' : 'Disabled'}</span>
             <div class="ms-auto d-flex gap-2 align-items-center">
-              <button type="button" class="btn btn-sm btn-outline-secondary toggle-fi-form">Edit</button>
-              <button type="button" class="btn btn-sm btn-outline-secondary test-fi-connection-btn" title="Check connectivity to this Flowintel instance"><i class="fas fa-plug"></i></button>
+              <button type="button" class="btn btn-xs btn-outline-secondary toggle-fi-form" title="Edit" aria-label="Edit" aria-pressed="false"><i class="fas fa-pen"></i></button>
+              <button type="button" class="btn btn-xs btn-outline-secondary test-fi-connection-btn" title="Check connectivity to this Flowintel instance"><i class="fas fa-plug"></i></button>
               <span class="test-fi-connection-result small"></span>
-              <button type="button" class="btn btn-sm btn-outline-danger delete-fi-btn">Delete</button>
+              <button type="button" class="btn btn-xs btn-outline-danger delete-fi-btn" title="Delete" aria-label="Delete"><i class="fas fa-trash"></i></button>
             </div>
           </div>
           <div class="card-body fi-form" style="display:none;">
             <div class="row g-3">
-              <div class="col-sm-5"><label class="form-label">Name</label><input type="text" class="form-control fi-name" value="${name}"></div>
-              <div class="col-sm-7"><label class="form-label">URL</label><input type="text" class="form-control fi-url" value="${url}"></div>
+              <div class="col-sm-5"><label class="form-label">Name</label><input type="text" class="form-control fi-name"></div>
+              <div class="col-sm-7"><label class="form-label">URL</label><input type="text" class="form-control fi-url"></div>
               <div class="col-sm-7"><label class="form-label">API key</label>
                 <div class="input-group"><input type="password" class="form-control font-monospace api-key-input fi-api-key" placeholder="${apiKey ? 'Configured, leave blank to keep' : ''}" autocomplete="new-password">
                 <button class="btn btn-outline-secondary api-key-toggle" type="button" title="Show/hide"><i class="fas fa-eye"></i></button></div>
@@ -3388,6 +3438,10 @@
             </div>
             <div class="d-flex gap-2 mt-3"><button type="button" class="btn btn-sm btn-primary save-fi-btn">Save</button><span class="save-fi-result small align-self-center"></span></div>
           </div>`;
+        // What was typed goes in as text and values, never as markup.
+        tpl.querySelector('.fi-display-name').textContent = name;
+        tpl.querySelector('.fi-name').value = name;
+        tpl.querySelector('.fi-url').value = url;
         list.insertBefore(tpl, list.firstChild);
         bindRow(tpl);
         // Carry the just-saved case-template selections onto the new row so it
@@ -3460,94 +3514,118 @@
   }
 })();
 
-/* ── Threat actor types dynamic table ─────────────────────────────── */
-(function() {
-  var initialData = {{ cfg.THREAT_ACTOR_TYPES | tojson }};
-  var tbody = document.getElementById('tat-tbody');
-  var jsonInput = document.getElementById('tat-json');
-  var addBtn = document.getElementById('add-tat-btn');
-  if (!tbody || !jsonInput) return;
-
-  function syncJson() {
-    var types = [];
-    tbody.querySelectorAll('tr').forEach(function(row) {
-      var nameEl = row.querySelector('.tat-name');
-      var descEl = row.querySelector('.tat-desc');
-      var name = (nameEl ? nameEl.value : '').trim();
-      var desc = (descEl ? descEl.value : '').trim();
-      if (name || desc) types.push({name: name, description: desc});
+/* ── Product types and threat types ────────────────────────────────── */
+// The list of names is what the analyst edits; the hidden field it fills,
+// one name per line, is what is saved.
+function plainList(prefix, savedId, what) {
+  var list = document.getElementById(prefix + '-list');
+  var saved = document.getElementById(savedId);
+  var added = document.getElementById(prefix + '-new');
+  if (!list || !saved) return;
+  function sync() {
+    var names = [];
+    list.querySelectorAll('.' + prefix + '-name').forEach(function(input) {
+      var name = input.value.trim();
+      if (name && names.indexOf(name) === -1) names.push(name);
     });
-    jsonInput.value = JSON.stringify(types);
+    saved.value = names.join('\n');
+    // A name added or removed is a change too: the Save button and the
+    // warning on leaving go by these events.
+    saved.dispatchEvent(new Event('change', {bubbles: true}));
   }
-
-  function makeRow(name, desc) {
-    var tr = document.createElement('tr');
-
-    var tdName = document.createElement('td');
-    tdName.style.verticalAlign = 'top';
-    tdName.style.padding = '.4rem .75rem';
-    var nameInput = document.createElement('input');
-    nameInput.type = 'text';
-    nameInput.className = 'form-control form-control-sm tat-name';
-    nameInput.value = name;
-    nameInput.placeholder = 'Type name';
-    nameInput.addEventListener('input', syncJson);
-    tdName.appendChild(nameInput);
-
-    var tdDesc = document.createElement('td');
-    tdDesc.style.padding = '.4rem .5rem .4rem .75rem';
-    var descArea = document.createElement('textarea');
-    descArea.className = 'form-control form-control-sm tat-desc';
-    descArea.rows = 3;
-    descArea.placeholder = 'Description';
-    descArea.style.resize = 'vertical';
-    descArea.textContent = desc;
-    descArea.addEventListener('input', syncJson);
-    tdDesc.appendChild(descArea);
-
-    var tdDel = document.createElement('td');
-    tdDel.style.verticalAlign = 'top';
-    tdDel.style.padding = '.4rem .5rem';
-    var delBtn = document.createElement('button');
-    delBtn.type = 'button';
-    delBtn.className = 'btn btn-xs btn-outline-danger';
-    delBtn.title = 'Remove this type';
-    delBtn.innerHTML = '<i class="fas fa-xmark"></i>';
-    delBtn.addEventListener('click', function() {
-      var typeName = nameInput.value.trim();
-      if (typeName && !window.confirm('Remove the threat actor type "' + typeName + '"? It goes once you save.')) return;
-      tr.remove();
-      syncJson();
-      // Removing a row is a change too: the Save button and the warning on
-      // leaving go by these events.
-      jsonInput.dispatchEvent(new Event('change', {bubbles: true}));
-    });
-    tdDel.appendChild(delBtn);
-
-    tr.appendChild(tdName);
-    tr.appendChild(tdDesc);
-    tr.appendChild(tdDel);
-    return tr;
+  function add() {
+    var name = added.value.trim();
+    if (!name) return;
+    var row = document.getElementById(prefix + '-row').content.firstElementChild.cloneNode(true);
+    row.querySelector('.' + prefix + '-name').value = name;
+    row.querySelector('.' + prefix + '-remove').setAttribute('aria-label', 'Remove ' + name);
+    list.appendChild(row);
+    added.value = '';
+    sync();
   }
-
-  (initialData || []).forEach(function(t) {
-    tbody.appendChild(makeRow(t.name || '', t.description || ''));
+  list.addEventListener('input', sync);
+  list.addEventListener('click', function(e) {
+    var remove = e.target.closest('.' + prefix + '-remove');
+    if (!remove) return;
+    var row = remove.closest('.' + prefix + '-row');
+    var name = row.querySelector('.' + prefix + '-name').value.trim();
+    if (name && !window.confirm('Remove the ' + what + ' "' + name + '"? It goes once you save.')) return;
+    row.remove();
+    sync();
   });
-  syncJson();
+  document.getElementById(prefix + '-add').addEventListener('click', add);
+  added.addEventListener('keydown', function(e) {
+    // Enter adds the name rather than saving the whole page.
+    if (e.key === 'Enter') { e.preventDefault(); add(); }
+  });
+}
+plainList('product-type', 'product_types', 'product type');
+plainList('threat-type', 'threat_landscape_threat_types', 'threat type');
 
-  if (addBtn) {
-    addBtn.addEventListener('click', function() {
-      var row = makeRow('', '');
-      tbody.appendChild(row);
-      row.querySelector('.tat-name').focus();
-      syncJson();
+/* ── Threat actor types and story kinds ────────────────────────────── */
+// Each list is edited as the product types are; the hidden field it fills
+// with JSON is what is saved. A row without a name or meaning is not saved.
+function namedList(prefix, what) {
+  var list = document.getElementById(prefix + '-list');
+  var saved = document.getElementById(prefix + '-json');
+  var added = document.getElementById(prefix + '-new');
+  if (!list || !saved) return;
+  function write() {
+    var items = [];
+    list.querySelectorAll('.named-row').forEach(function(row) {
+      var item = {name: row.querySelector('.named-name').value.trim(),
+                  description: row.querySelector('.named-desc').value.trim()};
+      var tick = row.querySelector('.named-ticked');
+      if (tick) item.ticked = tick.checked;
+      if (item.name || item.description) items.push(item);
     });
+    saved.value = JSON.stringify(items);
   }
-
-  /* Sync before the enclosing form submits */
-  var form = tbody.closest('form');
-  if (form) form.addEventListener('submit', syncJson);
-})();
+  function sync() {
+    write();
+    // A row added or removed is a change too: the Save button and the
+    // warning on leaving go by these events.
+    saved.dispatchEvent(new Event('change', {bubbles: true}));
+  }
+  function add() {
+    var name = added.value.trim();
+    if (!name) return;
+    var row = document.getElementById(prefix + '-row').content.firstElementChild.cloneNode(true);
+    row.querySelector('.named-name').value = name;
+    row.querySelector('.named-remove').setAttribute('aria-label', 'Remove ' + name);
+    list.appendChild(row);
+    added.value = '';
+    sync();
+    row.querySelector('.named-desc').focus();
+  }
+  list.addEventListener('input', function(e) {
+    if (e.target.classList.contains('named-name')) {
+      e.target.closest('.named-row').querySelector('.named-remove')
+        .setAttribute('aria-label', 'Remove ' + e.target.value.trim());
+    }
+    sync();
+  });
+  list.addEventListener('change', sync);
+  list.addEventListener('click', function(e) {
+    var remove = e.target.closest('.named-remove');
+    if (!remove) return;
+    var row = remove.closest('.named-row');
+    var name = row.querySelector('.named-name').value.trim();
+    if (name && !window.confirm('Remove the ' + what + ' "' + name + '"? It goes once you save.')) return;
+    row.remove();
+    sync();
+  });
+  document.getElementById(prefix + '-add').addEventListener('click', add);
+  added.addEventListener('keydown', function(e) {
+    // Enter adds the row rather than saving the whole page.
+    if (e.key === 'Enter') { e.preventDefault(); add(); }
+  });
+  write();
+  var form = list.closest('form');
+  if (form) form.addEventListener('submit', write);
+}
+namedList('tat', 'threat actor type');
+namedList('kind', 'story kind');
 
 /* ── Migration runner ─────────────────────────────────────────────── */
 (function() {
@@ -3684,4 +3762,5 @@ window.cfgDirty = (function() {
 })();
 
 </script>
+{% include "_section_nav_js.html" %}
 {% endblock %}

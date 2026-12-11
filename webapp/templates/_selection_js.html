@@ -4,31 +4,36 @@
 (function() {
   var form = document.getElementById('selection-form');
   if (!form) return;
-  var boxes = Array.prototype.slice.call(document.querySelectorAll('.row-select-cb'));
   var all = document.getElementById('select-all-cb');
   var idle = document.getElementById('selection-idle');
 
+  // Read each time: a row approved or rejected in place loses its box.
+  function boxes() {
+    return Array.prototype.slice.call(document.querySelectorAll('.row-select-cb'));
+  }
+
   function ticked() {
-    return boxes.filter(function(box) { return box.checked; });
+    return boxes().filter(function(box) { return box.checked; });
   }
 
   function update() {
-    var count = ticked().length;
+    var count = ticked().length, total = boxes().length;
     form.classList.toggle('d-none', !count);
     form.classList.toggle('d-inline-flex', !!count);
     idle.classList.toggle('d-none', !!count);
     form.querySelector('.selection-count').textContent = count;
     if (all) {
-      all.checked = count > 0 && count === boxes.length;
-      all.indeterminate = count > 0 && count < boxes.length;
+      all.checked = count > 0 && count === total;
+      all.indeterminate = count > 0 && count < total;
+      all.disabled = !total;
     }
   }
 
-  boxes.forEach(function(box) { box.addEventListener('change', update); });
+  boxes().forEach(function(box) { box.addEventListener('change', update); });
   if (all) {
-    all.disabled = !boxes.length;
+    all.disabled = !boxes().length;
     all.addEventListener('change', function() {
-      boxes.forEach(function(box) { box.checked = all.checked; });
+      boxes().forEach(function(box) { box.checked = all.checked; });
       update();
     });
   }

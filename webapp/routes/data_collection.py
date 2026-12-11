@@ -12,6 +12,7 @@ import logging
 import re
 import threading
 import time
+import urllib.parse
 from collections import Counter
 
 import urllib3
@@ -21,12 +22,13 @@ from pymisp import MISPEvent, PyMISP
 
 import config
 from analyser import event_state, relevance, settings, tagger
-from core import ai_connector
+from core import ai_connector, indicators, vuln_lookup
 from core.db import log_pipeline_run_start, log_pipeline_run_end
 from webapp import (analyser_pipeline, audit, collection_cache, job_store, matching as _matching,
                     misp_session, misp_store, newsletter_ingest, newsletter_parsers, scraper_queue)
+from webapp.models import TLP_LEVELS
 from webapp.rate_limit import rate_limited
-from webapp.utils import json_body as _json_object, scraper_enabled
+from webapp.utils import json_body as _json_object, matching, ordered_counts, record_title, scraper_enabled
 
 _UUID_RE = re.compile(
     r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
@@ -73,6 +75,12 @@ def _misp_response_errors(resp) -> str | None:
     return None
 
 
+def _text_on(colour):
+    """Black or white, whichever reads on a tag of this colour, as MISP picks it."""
+    r, g, b = (int(colour[i:i + 2], 16) for i in (1, 3, 5))
+    return "#000000" if (r * 299 + g * 587 + b * 114) / 1000 > 128 else "#ffffff"
+
+
 def _extract_event_detail(event) -> dict:
     """Pull rich display fields from a fully-loaded MISPEvent object."""
     org_name = orgc_name = ""
@@ -85,7 +93,10 @@ def _extract_event_detail(event) -> dict:
 
     tags = []
     for t in getattr(event, "tags", []) or []:
-        tags.append({"name": t.name, "colour": getattr(t, "colour", "#aaa") or "#aaa"})
+        colour = getattr(t, "colour", "") or ""
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", colour):
+            colour = "#aaaaaa"
+        tags.append({"name": t.name, "colour": colour, "text": _text_on(colour)})
 
     galaxies = []
     for g in getattr(event, "galaxies", []) or []:
@@ -147,7 +158,7 @@ def _build_list_context() -> dict:
     label_map = {s["id"]: s["label"] for s in sources}
     all_source_ids = [s["id"] for s in sources]
 
-    events = collection_cache.get_events(all_source_ids, [], 2000)
+    events = collection_cache.get_events(all_source_ids, [], None)
     kind_map = {s["id"]: s["kind"] for s in sources}
     for ev in events:
         ev["source_label"] = label_map.get(ev["source_id"], ev["source_id"])
@@ -229,8 +240,11 @@ def _build_list_context() -> dict:
         briefing_excluded_uuids=briefing_excluded_uuids,
         briefing_pending_reject_uuids=briefing_pending_reject_uuids,
         collection_tag_strip_prefixes=getattr(config, "COLLECTION_TAG_STRIP_PREFIXES", []) or [],
-        collection_tag_hide_prefixes=getattr(config, "COLLECTION_TAG_HIDE_PREFIXES", []) or [],
+        # A threat report's story shows "From threat report" with its provider instead of these.
+        collection_tag_hide_prefixes=(getattr(config, "COLLECTION_TAG_HIDE_PREFIXES", []) or [])
+        + [misp_store.REPORT_TAG_PREFIX, misp_store.REPORT_KIND_TAG_PREFIX, misp_store.PROVIDER_TAG_PREFIX],
         scope_galaxy=misp_store.scope_galaxy_items(),
+        extractions=collection_cache.get_extractions(),
         draft_briefings=_draft_briefings(),
         events_being_summarised=_events_being_summarised(),
         summarisable_source_ids={s["id"] for s in sources if _may_summarise(s)},
@@ -385,6 +399,7 @@ def pull():
 
     row = collection_cache._extract_row(event, source_id)
     row["report_count"] = len(reports)
+    row["report_indicator_count"] = collection_cache.report_indicator_count(reports)
     collection_cache.insert_event(row)
 
     audit.record(
@@ -433,6 +448,35 @@ def _event_with_reports(src, uuid):
     return event, report_views, None
 
 
+def _lookup_event(src, uuid):
+    """What the indicator lookup on an event's page knows of the event: the
+    lookup server it lives on, to start from, and whether the answer may be
+    added to it as a report, as an AI summary may."""
+    url = (src.get("url") or "").rstrip("/")
+    return {"uuid": uuid, "source": src["id"], "writable": _may_summarise(src),
+            "server": next((s["id"] for s in misp_store.lookup_servers() if s["url"] == url), ""),
+            "reportUrl": url_for("data_collection.lookup_report", uuid=uuid)}
+
+
+def _standing(tags):
+    """Where an event stands, read from its tags: its TLP and workflow state,
+    the product queues it is tagged for (zsazsa:product="<label>"), and the
+    Admiralty reliability of its source."""
+    names = [t["name"] for t in tags]
+
+    def value(prefix):
+        found = next((n for n in names if n.lower().startswith(prefix)), "")
+        return found[len(prefix):].strip('"')
+
+    queues = [n[len("zsazsa:product="):].strip('"') for n in names if n.startswith("zsazsa:product=")]
+    return {
+        "tlp": value("tlp:"),
+        "workflow": value("workflow:state="),
+        "queues": queues,
+        "reliability": value("admiralty-scale:source-reliability=").upper(),
+    }
+
+
 @bp.route("/<string:uuid>")
 def detail(uuid):
     source_id = request.args.get("source") or _SCRAPER_SOURCE_ID
@@ -440,15 +484,38 @@ def detail(uuid):
     event, reports, error = _event_with_reports(src, uuid)
     if error:
         return error
+    detail = _extract_event_detail(event)
+    article_url = misp_store.extract_source_url(event)
     return render_template(
         "data_collection/detail.html",
-        event=_extract_event_detail(event),
+        event=detail,
+        standing=_standing(detail["tags"]),
+        article_url=article_url if article_url.startswith(("https://", "http://")) else "",
         reports=reports,
         misp_url=f"{src['url'].rstrip('/')}/events/view/{event.uuid}",
         source_label=src["label"],
         source_id=source_id,
         draft_briefings=_draft_briefings(),
+        lookup_event=_lookup_event(src, event.uuid),
+        extraction=_extraction(event.uuid, reports),
     )
+
+
+def _extraction(uuid: str, reports) -> dict:
+    """What the page says about extracting the event into a MISP event: its
+    draft, the job reading it, or whether there is an article to read. The
+    draft comes from the collection cache, which the sweep keeps in line with
+    zsazsa's MISP, so a page does not search MISP for it."""
+    from webapp import article_events
+
+    job = article_events.running_job(uuid)
+    found = {"job": job["id"] if job else "",
+             "has_article": any(collection_cache.is_article(r["name"], r["content"]) for r in reports)}
+    listed = collection_cache.get_extractions().get(uuid)
+    if listed:
+        found["draft"] = {"uuid": listed["draft"], "state": "pushed" if listed["pushed_to"] else "review",
+                          "pushed_to": listed["pushed_to"]}
+    return found
 
 
 def _tag_event_scope(misp, event, context: dict) -> list:
@@ -531,7 +598,7 @@ def _publish_again(misp, event) -> bool:
 
 
 def _generate_ai_summary(misp, event, source_id, user="", kind="scraper"):
-    """Generate an LLM summary from an event's first MISP report and save it back to MISP.
+    """Generate an LLM summary of an event's article and save it back to MISP.
 
     Runs on a worker thread, so ``user`` is the analyst who asked for it, for
     the audit entry. On another MISP server (``kind`` "misp") only
@@ -547,14 +614,11 @@ def _generate_ai_summary(misp, event, source_id, user="", kind="scraper"):
         logger.warning("Could not load reports for %s: %s", uuid, exc)
         return False, "Could not load event reports", 502
 
-    # A summary zsazsa wrote earlier, of a report or of the event, is not the article.
-    reports = [r for r in reports if not collection_cache.is_ai_summary_report(getattr(r, "name", ""))]
-    if not reports:
-        return False, "No reports attached to this event", 400
-
-    report_content = getattr(reports[0], "content", "") or ""
-    if not report_content.strip():
-        return False, "First report has no content", 400
+    # As the analyser picks it: not a report zsazsa wrote, nor a deleted one.
+    article = collection_cache.article_report(reports)
+    if article is None:
+        return False, "No report on this event has an article to summarise", 400
+    report_content = article.content
 
     ev_tags = [t.name for t in getattr(event, "tags", []) or []]
 
@@ -572,15 +636,15 @@ def _generate_ai_summary(misp, event, source_id, user="", kind="scraper"):
         return False, summary, 400
 
     try:
-        misp_store.add_ai_summary_report(misp, event.id, event.info or uuid, summary,
-                                         distribution=0 if kind == "misp" else 5)
+        misp_store.add_own_report(misp, event.id, event.info or uuid, summary,
+                                  distribution=0 if kind == "misp" else 5)
     except Exception as exc:
         logger.warning("Could not add summary report to %s: %s", uuid, exc)
         return False, "Could not save summary to MISP.", 502
 
     collection_cache.mark_ai_summary(uuid, source_id)
 
-    details = "LLM summary created from first MISP report"
+    details = "LLM summary created from the article"
     message = "Summary created and added to MISP event"
     if kind == "misp":
         if not _publish_again(misp, event):
@@ -637,7 +701,7 @@ def _generate_event_summary(misp, event, misp_json, source_id, user=""):
     # what the event says either.
     misp_json = {**misp_json, "EventReport": [
         r for r in misp_json.get("EventReport") or []
-        if not r.get("deleted") and not collection_cache.is_ai_summary_report(r.get("name"))]}
+        if not r.get("deleted") and not collection_cache.is_own_report(r.get("name"))]}
     try:
         summary = ai_connector.summarise_event(ai_connector.settings(), misp_json)
     except ai_connector.ModuleError as exc:
@@ -645,8 +709,8 @@ def _generate_event_summary(misp, event, misp_json, source_id, user=""):
         return False, f"The AI-connector module did not summarise the event. {exc}", 502
 
     try:
-        misp_store.add_ai_summary_report(misp, event.id, event.info or uuid, summary, distribution=0,
-                                         prefix=collection_cache.AI_EVENT_SUMMARY_PREFIX)
+        misp_store.add_own_report(misp, event.id, event.info or uuid, summary, distribution=0,
+                                  prefix=collection_cache.AI_EVENT_SUMMARY_PREFIX)
     except Exception as exc:
         logger.warning("Could not add event summary report to %s: %s", uuid, exc)
         return False, "Could not save the event summary to MISP.", 502
@@ -662,7 +726,7 @@ def _generate_event_summary(misp, event, misp_json, source_id, user=""):
     return True, message, 200
 
 
-# "report" summarises the first report with zsazsa's own LLM, "event" has the
+# "report" summarises the article with zsazsa's own LLM, "event" has the
 # AI-connector MISP module summarise the whole event, and "both" does the two.
 _SUMMARY_MODES = ("report", "event", "both")
 
@@ -702,6 +766,70 @@ def summarise(uuid):
     return jsonify({"ok": True, "job_id": job["id"]})
 
 
+@bp.route("/<string:uuid>/lookup-report", methods=["POST"])
+@rate_limited("collection_lookup_report", limit=30, window_s=60)
+def lookup_report(uuid):
+    """Add what an indicator lookup found to the event as a report, for our
+    organisation alone.
+
+    POST JSON: {"source", "kind", "value", "server"} as the lookup was asked.
+    The lookup runs again here, so the report holds what MISP answers rather
+    than what the page sent. Offered where an AI summary may be added: the
+    scraper, the manual entries, and another MISP server that allows adding
+    reports, where the event is then published again.
+    """
+    data, err = _json_object()
+    if err:
+        return err
+    source_id = data.get("source") or _SCRAPER_SOURCE_ID
+    src = _find_source(source_id)
+    if src is None or not _may_summarise(src):
+        return jsonify({"ok": False, "error": "Reports can only be added to scraper and manual events, and on "
+                                              "MISP servers that allow adding reports."}), 400
+    if not _is_collected(uuid, source_id):
+        return jsonify({"ok": False, "error": "Event not found"}), 404
+    kind, server = data.get("kind"), data.get("server")
+    value = indicators.parse(kind, data.get("value"))
+    if value is None:
+        return jsonify({"ok": False, "error": "That is not an indicator zsazsa looks up."}), 400
+    if kind == "cve":
+        info = vuln_lookup.lookup_cve(value)
+        if info is None:
+            return jsonify({"ok": False, "error": "Vulnerability-Lookup did not answer."}), 502
+        where, content = "Vulnerability-Lookup", misp_store.cve_report_content(value, info)
+    else:
+        where = misp_store.lookup_server_label(server)
+        if where is None:
+            return jsonify({"ok": False, "error": "Unknown MISP server."}), 400
+        try:
+            rows, more, failures = misp_store.lookup_indicator(value, server)
+        except RuntimeError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 502
+        content = misp_store.lookup_report_content(value, where, rows, more, failures)
+
+    misp, why = _connect_source(src)
+    if misp is None:
+        return jsonify({"ok": False, "error": why}), 502
+    try:
+        event = misp.get_event(uuid, pythonify=True)
+        if not event or isinstance(event, dict):
+            return jsonify({"ok": False, "error": "Event not found"}), 404
+        name = misp_store.add_own_report(misp, event.id, f"{value} on {where}", content, distribution=0,
+                                         prefix=collection_cache.LOOKUP_REPORT_PREFIX)
+    except Exception as exc:
+        logger.warning("Could not add the lookup of %r to %s: %s", value, uuid, exc)
+        return jsonify({"ok": False, "error": "Could not add the report to the MISP event."}), 502
+    message = f'Added to this event as the report "{name}", for your organisation only.'
+    if src["kind"] == "misp" and not _publish_again(misp, event):
+        message += _NOT_PUBLISHED_AGAIN
+    _refresh_cached_event(uuid, source_id, misp, context="lookup report")
+    audit.record("add-lookup-report", "misp-event", entity_id=uuid, entity_label=event.info or uuid,
+                 details=f"Lookup of {value} on {where}")
+    # The page shows the report straight away, without a reload.
+    today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    return jsonify({"ok": True, "message": message, "report": {"name": name, "content": content, "date": today}})
+
+
 @bp.route("/<string:uuid>/preview")
 def preview(uuid):
     source_id = request.args.get("source") or _SCRAPER_SOURCE_ID
@@ -711,6 +839,9 @@ def preview(uuid):
         message, status = error
         return jsonify({"ok": False, "error": message}), status
     misp_url = f"{src['url'].rstrip('/')}/events/view/{uuid}"
+    extraction = _extraction(event.uuid, reports)
+    if "draft" in extraction:
+        extraction["review_url"] = url_for("article_events.review", uuid=extraction["draft"]["uuid"])
     return jsonify({
         "ok": True,
         "event": _extract_event_detail(event),
@@ -718,6 +849,8 @@ def preview(uuid):
         "misp_url": misp_url,
         "detail_url": misp_url,
         "source_label": src["label"],
+        "lookup_event": _lookup_event(src, event.uuid),
+        "extraction": extraction,
     })
 
 
@@ -746,6 +879,8 @@ def manual_new():
             "tlp": request.form.get("tlp", "amber"),
             "source_reference": request.form.get("source_reference", "").strip(),
             "source_provider": request.form.get("source_provider", "").strip(),
+            "source_reliability": request.form.get("source_reliability", "").strip(),
+            "information_credibility": request.form.get("information_credibility", "").strip(),
             "summary": request.form.get("summary", "").strip(),
             "description": request.form.get("description", ""),
             "references": [u for u in request.form.getlist("reference") if u.strip()],
@@ -786,13 +921,25 @@ def manual_new():
     ctx = {
         "manual_sources": manual_sources,
         "today": str(datetime.date.today()),
-        "tlp_levels": misp_store.FIA_TLP_LEVELS,
+        "tlp_levels": TLP_LEVELS,
+        "reliabilities": misp_store.FIA_RELIABILITIES,
+        "credibilities": misp_store.FIA_CREDIBILITIES,
         "galaxy_countries": misp_store.galaxy_geography(),
         "galaxy_sectors": misp_store.galaxy_sectors(),
         "galaxy_threat_actors": misp_store.galaxy_threat_actors(),
         "galaxy_mitre_attack": misp_store.galaxy_mitre_attack_patterns(),
     }
     return render_template("data_collection/manual_entry.html", **ctx)
+
+
+def _number_articles(articles: list) -> list:
+    """Each article with the index its form fields are named by and the site its
+    address is on, which the review page shows and filters by."""
+    for idx, article in enumerate(articles):
+        article["idx"] = idx
+        host = urllib.parse.urlsplit(article.get("primary_url") or "").hostname or ""
+        article["site"] = host.removeprefix("www.")
+    return articles
 
 
 def _group_by_section(articles: list) -> list:
@@ -828,8 +975,7 @@ def newsletter_new():
                 if not parsed["articles"]:
                     flash("No articles found in the pasted text.", "warning")
                 else:
-                    for idx, article in enumerate(parsed["articles"]):
-                        article["idx"] = idx
+                    _number_articles(parsed["articles"])
                     return render_template(
                         "data_collection/newsletter_review.html",
                         source=source,
@@ -840,15 +986,55 @@ def newsletter_new():
                         sections=_group_by_section(parsed["articles"]),
                     )
 
-    return render_template("data_collection/newsletter_new.html", sources=sources)
+    return render_template("data_collection/newsletter_new.html", sources=sources,
+                           pending=misp_store.list_pending_newsletters())
 
 
 # The queue arrives newest first. These are what the column headers offer on
 # top of that; anything else leaves the order alone.
 _PENDING_SORT_KEYS = {
-    "title": lambda n: n["info"].lower(),
+    "title": lambda n: n["title"].lower(),
     "date": lambda n: n["date"],
 }
+
+
+# A mail's subject opens with the list it came through, "[IT-ISAC] Open Source
+# News", which names the newsletter for one archived before the parser was tagged.
+_LIST_LABEL = re.compile(r"^\[([^\]]+)\]\s*")
+# What "Ignore those older than" on a newsletter's lane takes out of the queue.
+_STALE_DAYS = 60
+# How long a newsletter has waited, as the bar above the queue splits it. Its
+# last part is what that button takes out.
+_WAITING = (("under 30 days", 0, 30), ("30 to 60 days", 30, _STALE_DAYS + 1),
+            ("over 60 days", _STALE_DAYS + 1, None))
+
+
+def _waiting_days(date, today):
+    try:
+        return (today - datetime.date.fromisoformat(date)).days
+    except ValueError:
+        return None
+
+
+def _pending_view(n, today):
+    """A queue entry with its newsletter, its subject without the list name and
+    the zsazsa marker, the month it came in and how many days it has waited."""
+    title = record_title(n["info"])
+    label = _LIST_LABEL.match(title)
+    if label:
+        title = title[label.end():]
+    return {**n, "title": title or n["info"], "month": n["date"][:7],
+            "newsletter": n.get("parser") or (label.group(1) if label else "Other newsletters"),
+            "waiting": _waiting_days(n["date"], today)}
+
+
+def _is_stale(n):
+    return n["waiting"] is not None and n["waiting"] > _STALE_DAYS
+
+
+def _waiting_bucket(days):
+    return next((name for name, low, high in _WAITING
+                 if days is not None and days >= low and (high is None or days < high)), "")
 
 
 @bp.route("/newsletter/pending")
@@ -856,12 +1042,65 @@ def newsletter_pending():
     """List newsletters archived by the IMAP collector that await manual review."""
     sort = (request.args.get("sort") or "").strip()
     direction = (request.args.get("dir") or "asc").strip()
-    pending = misp_store.list_pending_newsletters()
+    newsletter_filter = (request.args.get("newsletter") or "").strip()
+    month_filter = (request.args.get("month") or "").strip()
+    today = datetime.date.today()
+    everything = [_pending_view(n, today) for n in misp_store.list_pending_newsletters()]
+    tests = {}
+    if newsletter_filter:
+        tests["newsletter"] = lambda n: n["newsletter"] == newsletter_filter
+    if month_filter:
+        tests["month"] = lambda n: n["month"] == month_filter
+    pending = matching(everything, tests)
     key = _PENDING_SORT_KEYS.get(sort)
     if key:
         pending.sort(key=key, reverse=(direction == "desc"))
-    return render_template("data_collection/newsletter_pending.html",
-                           pending=pending, sort=sort, dir=direction)
+    lanes = {}
+    for n in pending:
+        lanes.setdefault(n["newsletter"], []).append(n)
+    return render_template(
+        "data_collection/newsletter_pending.html",
+        pending=pending, total=len(everything), sort=sort, dir=direction,
+        lanes=sorted(lanes.items(), key=lambda lane: -len(lane[1])),
+        newsletter_filter=newsletter_filter, month_filter=month_filter,
+        newsletters=sorted({n["newsletter"] for n in everything}),
+        months=sorted({n["month"] for n in everything}, reverse=True),
+        newsletter_counts=ordered_counts(n["newsletter"] for n in matching(everything, tests, skip="newsletter")),
+        month_counts=sorted(Counter(n["month"] for n in matching(everything, tests, skip="month")).items(), reverse=True),
+        waiting_counts=ordered_counts((_waiting_bucket(n["waiting"]) for n in pending if n["waiting"] is not None),
+                                      [name for name, _low, _high in _WAITING]),
+        stale_days=_STALE_DAYS,
+        # From the whole queue, not the rows shown: the button takes every one.
+        stale_counts=Counter(n["newsletter"] for n in everything if _is_stale(n)),
+    )
+
+
+@bp.route("/newsletter/pending/ignore-stale", methods=["POST"])
+def newsletter_ignore_stale():
+    """Drop the newsletters of one newsletter that have waited too long, collecting none of them."""
+    newsletter = (request.form.get("newsletter") or "").strip()
+    today = datetime.date.today()
+    stale = [n for n in (_pending_view(n, today) for n in misp_store.list_pending_newsletters())
+             if n["newsletter"] == newsletter and _is_stale(n)]
+    if not stale:
+        flash(f"No {newsletter or 'such'} newsletters have waited longer than {_STALE_DAYS} days.", "info")
+        return redirect(url_for("data_collection.newsletter_pending"))
+    ignored = 0
+    for n in stale:
+        try:
+            misp_store.ignore_newsletter(n["uuid"])
+        except Exception:
+            logger.exception("could not ignore newsletter %s", n["uuid"])
+            continue
+        audit.record("ignore", "newsletter-import", entity_id=n["uuid"], entity_label=n["info"])
+        ignored += 1
+    if ignored < len(stale):
+        flash(f"{ignored} of {len(stale)} {newsletter} newsletters were taken out of the queue; "
+              "the others could not be, see the application log.", "warning")
+    else:
+        flash(f"{ignored} {newsletter} newsletter{'s' if ignored != 1 else ''} older than {_STALE_DAYS} days "
+              "no longer waiting for review.", "info")
+    return redirect(url_for("data_collection.newsletter_pending"))
 
 
 @bp.route("/newsletter/pending/<string:uuid>/ignore", methods=["POST"])
@@ -934,10 +1173,16 @@ def newsletter_review_pending(uuid):
         logger.exception("could not parse pending newsletter %s (%s)", uuid, item["parser"])
         flash("Could not parse this newsletter.", "warning")
         return redirect(url_for("data_collection.newsletter_pending"))
-    for idx, article in enumerate(parsed["articles"]):
-        article["idx"] = idx
+    _number_articles(parsed["articles"])
+    # Where it stands in the queue: when it came in, and the one after it.
+    queue = [_pending_view(n, datetime.date.today()) for n in misp_store.list_pending_newsletters()]
+    here = next((i for i, n in enumerate(queue) if n["uuid"] == uuid), None)
     return render_template(
         "data_collection/newsletter_review.html",
+        queued=queue[here] if here is not None else None,
+        next_waiting=queue[here + 1] if here is not None and here + 1 < len(queue) else None,
+        misp_url=f"{config.MISP_WEBAPP_URL.rstrip('/')}/events/view/{uuid}",
+        ignore_url=url_for("data_collection.newsletter_ignore", uuid=uuid),
         source=feed,
         raw=item["raw_email"],
         report_title=parsed.get("report_title", ""),
@@ -1043,7 +1288,12 @@ def manual_detail(uuid):
     if event is None:
         return "Event not found", 404
     misp_url = f"{config.MISP_WEBAPP_URL.rstrip('/')}/events/view/{uuid}"
-    return render_template("data_collection/manual_detail.html", event=event, misp_url=misp_url)
+    # The cache knows which manual source the entry is under; the event does not say.
+    cached = collection_cache.get_events_by_uuids([uuid])
+    src = _find_source(cached[0]["source_id"]) if cached else None
+    return render_template("data_collection/manual_detail.html", event=event, misp_url=misp_url,
+                           lookup_event=_lookup_event(src, uuid) if src else None, source_id=src["id"] if src else "",
+                           extraction=_extraction(uuid, event["reports"]) if src else {})
 
 
 @bp.route("/manual/<string:uuid>/attach", methods=["POST"])
@@ -1416,41 +1666,77 @@ def _apply_dismiss_tag(misp, event, source_id: str) -> tuple[bool, str]:
 def queue_for_tlr():
     """Tag one or more collection events as candidates for the threat landscape report.
 
-    Applies zsazsa:product="threat-landscape-report" and advances workflow state
-    from 'incomplete' to 'ongoing'. Events already at 'complete' are not regressed.
-
-    POST JSON: {"events": [{"uuid": "...", "sourceId": "..."}]}
+    Only events the collection page lists can be queued here: the ids come from
+    the request. POST JSON: {"events": [{"uuid": "...", "sourceId": "..."}]}
     """
     data, err = _json_object()
     if err:
         return err
     events = data.get("events") or []
-    if not events:
+    if not isinstance(events, list) or not events:
         return jsonify({"ok": False, "error": "No events provided"}), 400
+    picked = [(str(ev.get("uuid") or "").strip(), str(ev.get("sourceId") or _SCRAPER_SOURCE_ID).strip())
+              if isinstance(ev, dict) else ("", "") for ev in events]
+    return jsonify(queue_events_for_tlr(picked, collected_only=True, audit_type="collection-tlr-queue"))
 
-    tagged = 0
-    for ev in events:
-        uuid = (ev.get("uuid") or "").strip()
-        source_id = (ev.get("sourceId") or _SCRAPER_SOURCE_ID).strip()
-        if not uuid or not _is_collected(uuid, source_id):
-            continue
 
-        misp_client, err_msg = _misp_for_source(source_id)
-        if misp_client is None:
-            logger.warning("queue_for_tlr: no MISP client for source %s: %s", source_id, err_msg)
-            continue
+def queue_events_for_tlr(events, collected_only, audit_type, audit_id=None, audit_label=None):
+    """Put (uuid, source_id) pairs in the threat landscape queue.
 
-        misp_store._tag_scraper_event_as_product_source(
-            uuid, "threat-landscape-report", misp_client=misp_client
-        )
+    Applies zsazsa:product="threat-landscape-report" and advances workflow state
+    from 'incomplete' to 'ongoing'. Events already at 'complete' are not regressed.
+    With ``collected_only`` an event the collection page does not list is
+    refused; without it, as for the stored sources of a product, an event older
+    than the collection window is queued and cached, and the cache keeps it from
+    then on. Returns the JSON answer, whose message names each event that could
+    not be queued and why.
+    """
+    tagged, problems = 0, []
+    for uuid, source_id in events:
+        problem = _queue_one_for_tlr(uuid, source_id, collected_only)
+        if problem:
+            problems.append(f"{_event_label(uuid)}: {problem}")
+            # Quoted: the ids come from the request, and a line break in one
+            # would start a log record of its own.
+            logger.warning("queue for the threat landscape: %r from %r not queued: %r", uuid, source_id, problem)
+        else:
+            tagged += 1
 
-        # Refresh cache so the product badge is visible immediately
-        _refresh_cached_event(uuid, source_id, misp_client, context="queue_for_tlr")
-        tagged += 1
+    message = f"{tagged} event{'s' if tagged != 1 else ''} queued for the threat landscape report."
+    if problems:
+        message += f" Not queued: {'; '.join(problems)}."
+    audit.record("tag", audit_type, entity_id=audit_id, entity_label=audit_label,
+                 details=f"queued {tagged} event(s) for threat landscape"
+                         + (f"; not queued: {'; '.join(problems)}" if problems else ""))
+    return {"ok": not problems, "tagged": tagged, "errors": len(problems), "message": message}
 
-    audit.record("tag", "collection-tlr-queue",
-                 details=f"queued {tagged} event(s) for threat landscape")
-    return jsonify({"ok": True, "tagged": tagged})
+
+def _queue_one_for_tlr(uuid, source_id, collected_only):
+    """Queue one event for the threat landscape. Returns why not, or ""."""
+    if not uuid:
+        return "no event was named"
+    cached = [row["source_id"] for row in collection_cache.get_events_by_uuids([uuid])]
+    if collected_only and source_id not in cached:
+        return f"it is not on Data collection under the source {source_id}"
+    if cached and source_id not in cached:
+        # A product of the analyser names a manual entry's source "webapp";
+        # Data collection lists it under the manual source it came in through.
+        source_id = cached[0]
+    misp_client, why = _misp_for_source(source_id)
+    if misp_client is None:
+        return f"the source {source_id} cannot be reached: {why}"
+    problem = misp_store.product_source_problem(uuid, "threat-landscape-report", misp_client=misp_client)
+    # The helper patches the confirmed tags into the cache. An event older than
+    # the collection window is not in it yet, so it is read and cached here.
+    if not problem and not cached:
+        _refresh_cached_event(uuid, source_id, misp_client, context="queueing it for the threat landscape")
+    return problem
+
+
+def _event_label(uuid):
+    """The title of a cached event, or its uuid when it is not cached."""
+    rows = collection_cache.get_events_by_uuids([uuid]) if uuid else []
+    return f'"{rows[0]["info"]}"' if rows and rows[0].get("info") else (uuid or "an event")
 
 
 @bp.route("/bulk-reject-excluded", methods=["POST"])
@@ -1480,7 +1766,7 @@ def bulk_reject_excluded():
     }
 
     all_source_ids = [s["id"] for s in _sources()]
-    events = collection_cache.get_events(all_source_ids, [], 2000)
+    events = collection_cache.get_events(all_source_ids, [], None)
     if requested_uuids:
         events = [ev for ev in events if (ev.get("uuid") or "") in requested_uuids]
 

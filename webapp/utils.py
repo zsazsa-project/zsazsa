@@ -1,13 +1,14 @@
 """Shared request-parsing and config-normalization utilities."""
 
 import ast
+import html
 import re
 from collections import Counter, namedtuple
 from datetime import date, datetime
 
 import config
 from webapp.models import TLP_LEVELS
-from flask import jsonify, request
+from flask import flash, jsonify, redirect, request
 from markdown_it import MarkdownIt
 from werkzeug.routing import BuildError
 
@@ -40,16 +41,94 @@ def md_to_html_inline(text: str) -> str:
     return _md.renderInline(text or "")
 
 
-def mute_lead_labels(html: str, open_tag: str = '<span class="pretext">') -> str:
-    """Set the "Label:" opening a line back from the content it introduces.
+def mark_lead_labels(html: str, open_tag: str = '<span class="pretext">') -> str:
+    """Wrap the "Label:" opening a line in ``open_tag``, so it is shown like the
+    bold labels of product markdown.
 
-    Briefing stories write those labels as plain prose, so unlike the bold
-    labels in product markdown there is no tag to match; the substitution runs
-    on the rendered HTML instead. E-mail passes an inline-styled span, having no
-    stylesheet to carry the class.
+    Briefing stories write those labels as plain prose, so there is no tag to
+    match; the substitution runs on the rendered HTML instead. E-mail passes an
+    inline-styled span, having no stylesheet for the class.
     """
     return _LEAD_LABEL_RE.sub(
         lambda m: f"{m.group(1)}{m.group(2)}{open_tag}{m.group(3)}</span>", html or "")
+
+
+# The same label at the start of a source line, before it is rendered.
+_LEAD_LABEL_LINE_RE = re.compile(r"^( {0,3})([A-Za-z][A-Za-z ]{1,33}:)(?=[ \t])")
+_FENCE_RE = re.compile(r"^ {0,3}(```|~~~)")
+
+
+def bold_lead_labels(text: str) -> str:
+    """Write the labels mark_lead_labels() would set in bold as **Label:** in
+    the Markdown itself, so the editor shows the text as it will look.
+
+    For story drafts and for what a briefing stored before the labels were
+    written this way. Lines in a fenced code block are left as they are.
+    """
+    return _outside_code(text, lambda line: _LEAD_LABEL_LINE_RE.sub(r"\1**\2**", line))
+
+
+def _outside_code(text: str, change) -> str:
+    """The text with ``change`` made to each line that is not in fenced code."""
+    lines = (text or "").split("\n")
+    fence = None
+    for i, line in enumerate(lines):
+        opening = _FENCE_RE.match(line)
+        if fence:
+            if opening and opening.group(1) == fence:
+                fence = None
+        elif opening:
+            fence = opening.group(1)
+        else:
+            lines[i] = change(line)
+    return "\n".join(lines)
+
+
+# A line that is already Markdown of its own: a list item, heading, quote,
+# table row or code fence.
+_MARKDOWN_BLOCK_RE = re.compile(r"^\s*([-*+]\s|\d+[.)]\s|#|>|\||```|~~~)")
+
+
+def markdown_list(lines) -> str:
+    """The text of a field that used to keep one item per line, for its editor.
+
+    Saved before the field was Markdown, the lines are bare items, which the
+    products showed as bullets; they open as a "- " list so they still read as
+    one. Text with a blank line or a line that is Markdown already is left as
+    it was written.
+    """
+    lines = list(lines or [])
+    if any(not line.strip() or _MARKDOWN_BLOCK_RE.match(line) for line in lines):
+        return "\n".join(lines)
+    return "\n".join(f"- {line}" for line in lines)
+
+
+_LIST_ITEM_RE = re.compile(r"^(?:[-*+]|\d+[.)])\s", re.M)
+
+
+def list_item_count(lines) -> int:
+    """How many items such a field has: the items of its top-level list, or
+    one for text that is not a list."""
+    text = markdown_list(lines)
+    return len(_LIST_ITEM_RE.findall(text)) or int(bool(text.strip()))
+
+
+_HEADING_RE = re.compile(r"^( {0,3})(#{1,6})(?=[ \t]|$)")
+
+
+def nest_headings(text: str, levels: int = 2) -> str:
+    """Move the headings an analyst wrote ``levels`` down, under the "## "
+    sections of the product the text goes into, so a heading in a field does
+    not start a section of the mail of its own. Fenced code is left alone."""
+    return _outside_code(text, lambda line: _HEADING_RE.sub(
+        lambda m: m.group(1) + "#" * min(6, len(m.group(2)) + levels), line))
+
+
+def md_to_text(text: str) -> str:
+    """Markdown as plain text, for a place that shows no formatting, such as
+    the Diamond Model."""
+    plain = html.unescape(re.sub(r"<[^>]+>", "", md_to_html(text)))
+    return re.sub(r"\n{2,}", "\n", plain).strip()
 
 
 def human_size(size) -> str:
@@ -149,6 +228,25 @@ def json_body():
     return body, None
 
 
+def review_answer(return_url: str, messages: list, state: str = "", published: str = ""):
+    """The answer to an approve or a reject of a product.
+
+    A product list sends them from a script with X-Requested-With set, and
+    shows the answer in the row instead of reloading, so the analyst keeps
+    their place in the list. It gets JSON. A plain form post gets ``messages``
+    flashed and a redirect to ``return_url``. ``state`` is the product's state
+    once the action went through, empty when it was refused or failed.
+    ``published`` is the date the list now shows in the row's Published
+    column, YYYY-MM-DD, empty when it shows none.
+    """
+    if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+        return jsonify({"ok": bool(state), "state": state, "published": published,
+                        "messages": [{"category": c, "text": t} for c, t in messages]})
+    for category, text in messages:
+        flash(text, category)
+    return redirect(return_url)
+
+
 def parse_bool(value, default: bool) -> bool:
     if value is None:
         return default
@@ -244,22 +342,35 @@ def sort_products(items: list, sort: str, direction: str) -> list:
 
 PRODUCT_TAG_PREFIX = 'zsazsa:ctiproduct='
 
+# What zsazsa puts before the title of each record it files in MISP.
+_INFO_PREFIX = re.compile(r"^\[zsazsa:[^\]]*\]\s*")
+
+
+def record_title(info: str) -> str:
+    """A MISP event title without zsazsa's "[zsazsa:fia]" marker, for a page
+    that already says what kind of record it lists."""
+    return _INFO_PREFIX.sub("", info or "")
+
+
 # The CTI products that have their own pages, by display name: the config tag
-# holding the tag value, the built-in value, and the detail endpoint.
+# holding the tag value, the built-in value, the detail endpoint and the list endpoint.
 _PRODUCT_TYPES = {
-    "Flash intel alert": ("TAG_FLASH_INTEL", "flash-intel", "flash_intel.detail"),
-    "Vulnerability advisory": ("TAG_VEA", "vea", "vea.detail"),
-    "Daily threat briefing": ("TAG_BRIEFING", "daily-briefing", "daily_briefing.detail"),
-    "Threat landscape report": ("TAG_TLR", "threat-landscape-report", "threat_landscape.detail"),
-    "Indicator feed": ("TAG_INDICATOR_FEED", "indicator-feed", "indicator_feed.detail"),
-    "Threat actor profile": ("TAG_THREAT_ACTOR_PROFILE", "threat-actor-profile", "threat_actor_profile.detail"),
-    "Detection engineering request": ("TAG_DETECTION_ENG", "detection-eng-request", "detection_eng.detail"),
+    "Flash intel alert": ("TAG_FLASH_INTEL", "flash-intel", "flash_intel.detail", "flash_intel.review"),
+    "Vulnerability advisory": ("TAG_VEA", "vea", "vea.detail", "vea.review"),
+    "Daily threat briefing": ("TAG_BRIEFING", "daily-briefing", "daily_briefing.detail", "daily_briefing.list_briefings"),
+    "Threat landscape report": ("TAG_TLR", "threat-landscape-report", "threat_landscape.detail",
+                                "threat_landscape.review"),
+    "Indicator feed": ("TAG_INDICATOR_FEED", "indicator-feed", "indicator_feed.detail", "indicator_feed.index"),
+    "Threat actor profile": ("TAG_THREAT_ACTOR_PROFILE", "threat-actor-profile", "threat_actor_profile.detail",
+                             "threat_actor_profile.review"),
+    "Detection engineering request": ("TAG_DETECTION_ENG", "detection-eng-request", "detection_eng.detail",
+                                      "detection_eng.review"),
 }
 
 # Names used before the product was renamed, still stored on older events.
 _PRODUCT_TYPE_ALIASES = {"vulnerability exploitation advisory": "vulnerability advisory"}
 
-_ProductType = namedtuple("_ProductType", "label tag_value endpoint")
+_ProductType = namedtuple("_ProductType", "label tag_value endpoint list_endpoint")
 
 
 def fill_product_tag_defaults():
@@ -269,7 +380,7 @@ def fill_product_tag_defaults():
     and saving the Settings page is what adds it. Until then every page that
     reads the setting would fail, so the product gets the tag zsazsa ships with.
     """
-    for config_attr, builtin, _endpoint in _PRODUCT_TYPES.values():
+    for config_attr, builtin, _endpoint, _list_endpoint in _PRODUCT_TYPES.values():
         if not getattr(config, config_attr, ""):
             setattr(config, config_attr, f'{PRODUCT_TAG_PREFIX}"{builtin}"')
 
@@ -294,10 +405,10 @@ def _find_product_type(product_type: str):
     """
     wanted = (product_type or "").strip().lower()
     wanted = _PRODUCT_TYPE_ALIASES.get(wanted, wanted)
-    for label, (config_attr, builtin, endpoint) in _PRODUCT_TYPES.items():
+    for label, (config_attr, builtin, endpoint, list_endpoint) in _PRODUCT_TYPES.items():
         tag_value = _configured_tag_value(config_attr, builtin)
         if wanted in (label.lower(), tag_value.lower()):
-            return _ProductType(label, tag_value, endpoint)
+            return _ProductType(label, tag_value, endpoint, list_endpoint)
     return None
 
 
@@ -311,6 +422,14 @@ def product_type_label(product_type: str) -> str:
     """Return the display name for a product type given by its tag value."""
     found = _find_product_type(product_type)
     return found.label if found else (product_type or "").strip()
+
+
+def product_list_url(product_type: str) -> str:
+    """Return the URL of a product type's own list, or "" when it has none."""
+    from flask import url_for
+
+    found = _find_product_type(product_type)
+    return url_for(found.list_endpoint) if found else ""
 
 
 def product_detail_url(product_type: str, entity_id: str, fallback_url: str = "") -> str:

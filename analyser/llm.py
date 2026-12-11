@@ -10,6 +10,7 @@ import requests
 
 import config
 from analyser import settings
+from webapp.utils import bold_lead_labels
 
 logger = logging.getLogger(__name__)
 
@@ -64,8 +65,8 @@ _UNTRUSTED_FENCE = "===== UNTRUSTED SOURCE MATERIAL ====="
 def _untrusted_block(text: str) -> str:
     """Wrap scraped, third-party content in a labelled fence for a prompt.
 
-    Article and story text comes from external sites and feeds, so it can carry
-    text crafted to read as instructions to the model. Delimiting it and telling
+    Article and story text comes from external sites and feeds, so it can
+    contain text crafted to read as instructions to the model. Delimiting it and telling
     the model to treat it only as data reduces the chance a scraped article
     steers the output. This is a mitigation, not a guarantee - a model can still
     be led astray - so generated products stay subject to the usual review
@@ -136,8 +137,14 @@ def feature_model(feature: str) -> str:
     return _provider_and_model(_feature_cfg(feature))[1]
 
 
-def _call(system: str, user: str, max_tokens: int, feature: str = "unknown", cfg: dict = None) -> str:
-    """Run one completion for a feature, using that feature's provider, model and temperature."""
+def _call(system: str, user: str, max_tokens: int, feature: str = "unknown", cfg: dict = None,
+          json_object: bool = False) -> str:
+    """Run one completion for a feature, using that feature's provider, model and temperature.
+
+    ``json_object`` asks OpenAI for its JSON mode, which only answers valid
+    JSON. Not a local server: one that refuses it with anything but a 400
+    naming it would fail every call rather than be asked again without it.
+    """
     cfg = cfg or {}
     effective_provider, effective_model = _provider_and_model(cfg)
     kwargs = {
@@ -157,6 +164,8 @@ def _call(system: str, user: str, max_tokens: int, feature: str = "unknown", cfg
     # it too, and ignores its own 'think' on this endpoint), and older models
     # do not know it. A model that refuses one is asked again without it.
     optional = {"reasoning_effort": "none"}
+    if json_object and effective_provider == "openai":
+        optional["response_format"] = {"type": "json_object"}
     if cfg.get("temperature") is not None:
         optional["temperature"] = cfg["temperature"]
     refused = _refused_parameters.setdefault((effective_provider, effective_model), set())
@@ -227,8 +236,11 @@ def _json_object(text: str, feature: str) -> dict | None:
     """
     try:
         parsed = json.loads(_unfence(text))
-    except json.JSONDecodeError:
-        logger.error("%s returned invalid JSON: %s", feature, text[:200])
+    except json.JSONDecodeError as exc:
+        # Where it broke, which the start of a long answer does not show, on one
+        # line: an answer can quote an article, and an article can steer it.
+        logger.error("%s returned invalid JSON, %s at character %d: %r", feature, exc.msg, exc.pos,
+                     exc.doc[max(0, exc.pos - 100):exc.pos + 100])
         return None
     if not isinstance(parsed, dict):
         logger.error("%s returned %s where a JSON object was asked for", feature, type(parsed).__name__)
@@ -292,13 +304,15 @@ def judge_relevance(system: str, title: str, summary: str, article: str) -> dict
     # the grounds check looks for, not its escaped form.
     material = f"Title: {title}\n\nSummary:\n{summary or '(none)'}\n\nArticle:\n{article}"
     text = _call(system, _untrusted_block(material), 1500, feature="judge_relevance",
-                 cfg=_feature_cfg("judge_relevance"))
+                 cfg=_feature_cfg("judge_relevance"), json_object=True)
     parsed = _json_object(text, "judge_relevance")
     if parsed is None:
         return None
-    if not all(_product_answer(parsed.get(product)) for product in ("alert", "briefing")):
-        logger.error("judge_relevance returned an invalid answer shape")
-        return None
+    for product in ("alert", "briefing"):
+        problem = _product_answer_problem(parsed.get(product))
+        if problem:
+            logger.error("judge_relevance returned an invalid answer shape: its %s %s", product, problem)
+            return None
     scores = parsed.get("scores") if isinstance(parsed.get("scores"), dict) else {}
     published = parsed.get("publication_date")
     return {
@@ -313,14 +327,22 @@ def judge_relevance(system: str, title: str, summary: str, article: str) -> dict
     }
 
 
-def _product_answer(answer) -> bool:
-    """Whether a product's part of the relevance answer has the shape asked for."""
-    return (isinstance(answer, dict)
-            and type(answer.get("relevant")) is bool
-            and isinstance(answer.get("reason"), str)
-            and isinstance(answer.get("grounds"), list)
-            and all(isinstance(g, dict) and isinstance(g.get("name"), str) and isinstance(g.get("quote"), str)
-                    for g in answer["grounds"]))
+def _product_answer_problem(answer) -> str:
+    """What is wrong with the shape of a product's part of the relevance
+    answer, for the log, or "" when it is as asked for. It names the field,
+    never its value, which can be the article's text."""
+    if not isinstance(answer, dict):
+        return "part is missing or not an object"
+    if type(answer.get("relevant")) is not bool:
+        return f'"relevant" is a {type(answer.get("relevant")).__name__}, not true or false'
+    if not isinstance(answer.get("reason"), str):
+        return 'has no "reason"'
+    if not isinstance(answer.get("grounds"), list):
+        return 'has no list of "grounds"'
+    for n, g in enumerate(answer["grounds"], start=1):
+        if not (isinstance(g, dict) and isinstance(g.get("name"), str) and isinstance(g.get("quote"), str)):
+            return f'ground {n} has no "name" or "quote"'
+    return ""
 
 
 def generate_fia_draft(
@@ -328,15 +350,18 @@ def generate_fia_draft(
     event_info: str = "",
     event_date: str = "",
     source_reliability: str = "",
+    information_credibility: str = "",
     focus_points: dict | None = None,
-    matched_points: list | None = None,
+    grounds: list | None = None,
     feature: str = "generate_fia_draft",
 ) -> str:
     """Generate a Flash Intel Alert draft from article content.
 
     The Build with AI button and the analyser both use it, each as its own
     feature: the analyser's is "generate_flash_intel", with the focus points
-    and requirements the article was let in on as ``matched_points``.
+    and requirements the article was let in on as ``grounds``, (name, quote)
+    pairs. The model bases the relevance on the quoted passages, and its
+    confidence on them and on the Admiralty ratings.
     """
     if focus_points is None:
         focus_points = configured_focus_points()
@@ -356,12 +381,16 @@ def generate_fia_draft(
         _resolve_prompt(fc.get("prompt") or "flash_intel_generate.md"),
         "\n\n".join(extra_parts),
     )
-    matched_line = f"Matched focus points: {json.dumps(matched_points)}\n" if matched_points else ""
+    # The quotes are the article's words, so they are fenced like the article.
+    grounds_text = "\n".join(f'- {name}: "{quote}"' for name, quote in grounds or ())
+    grounds_part = (f"Grounds the article was selected on, each focus point or requirement with the passage "
+                    f"that concerns it:\n{_untrusted_block(grounds_text)}\n") if grounds_text else ""
     user_message = (
         f"Event title: {event_info}\n"
         f"Event date: {event_date or 'unknown'}\n"
         f"Source reliability (Admiralty Scale): {source_reliability or 'unknown'}\n"
-        f"{matched_line}\n"
+        f"Information credibility (Admiralty Scale): {information_credibility or 'unknown'}\n"
+        f"{grounds_part}\n"
         f"Article content:\n{_untrusted_block(content[:12000])}"
     )
     return _call(system, user_message, 2048, feature=feature, cfg=fc)
@@ -400,7 +429,9 @@ def draft_briefing_story(article_content: str, focus_points: dict = None, threat
             suggested_actor_type = candidate
         raw = _ACTOR_TYPE_LINE_RE.sub("", raw).strip()
 
-    return raw, suggested_actor_type
+    # The prompt asks for plain prose, so the labels are set in bold here, where
+    # the analyst sees them in the editor, rather than only when it is shown.
+    return bold_lead_labels(raw), suggested_actor_type
 
 
 def draft_briefing_summary(stories: list[dict], scope_summary: list = None, date: str = "") -> str:
@@ -615,10 +646,26 @@ def draft_vea_sections(cve_id: str, product_info: str = "", article_content: str
     return _json_object(text, "draft_vea_sections") or {}
 
 
+def _section_line(item) -> str:
+    """One item of a section sent as a list. A model asked for Markdown
+    sometimes sends objects instead, such as {"actor_name", "source_count",
+    "activity_change"}: the first text is the bullet's title, the numbers go
+    in brackets after it and the rest of the text follows."""
+    if not isinstance(item, dict):
+        return str(item)
+    texts = [v.strip() for v in item.values() if isinstance(v, str) and v.strip()]
+    if not texts:
+        return ""
+    counts = [f"{k.replace('_', ' ')} {v}" for k, v in item.items()
+              if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    line = f"- **{texts[0]}**" + (f" ({', '.join(counts)})" if counts else "")
+    return line + (f": {' '.join(texts[1:])}" if texts[1:] else "")
+
+
 def _flatten_sections(sections: dict) -> dict:
     """Join list values into newline-separated text, as the product forms expect."""
     return {
-        k: "\n".join(str(item) for item in v) if isinstance(v, list) else v
+        k: "\n".join(line for line in map(_section_line, v) if line) if isinstance(v, list) else v
         for k, v in sections.items()
     }
 
@@ -640,14 +687,112 @@ def draft_tap_sections(actors: list, context: dict) -> dict:
     return _flatten_sections(_json_object(text, "draft_tap_sections") or {})
 
 
-def draft_landscape_trends(reporting_period: str, events: list) -> dict:
-    """Draft threat landscape report sections from the events queued for the period."""
+# What the trend draft is given to read, in characters of JSON.
+_TRENDS_INPUT_CHARS = 14000
+
+
+def _trends_input(payload: dict) -> str:
+    """The trend draft's material as JSON within _TRENDS_INPUT_CHARS.
+
+    Trimmed rather than cut, so the model never reads half an object: the
+    stories' summaries are shortened first, then the oldest events go, then
+    the last stories of the longest document. The events come newest first.
+    """
+    def text():
+        return json.dumps(payload, ensure_ascii=True)
+
+    stories = [story for doc in payload["documents"] for story in doc["stories"]]
+    for limit in (300, 150, 0):
+        if len(text()) <= _TRENDS_INPUT_CHARS:
+            return text()
+        for story in stories:
+            story["summary"] = story["summary"][:limit]
+    while payload["events"] and len(text()) > _TRENDS_INPUT_CHARS:
+        payload["events"].pop()
+    while len(text()) > _TRENDS_INPUT_CHARS and any(doc["stories"] for doc in payload["documents"]):
+        max(payload["documents"], key=lambda doc: len(doc["stories"]))["stories"].pop()
+    return text()
+
+
+def draft_landscape_trends(reporting_period: str, events: list, documents: list = (), kinds: dict = None) -> dict:
+    """Draft threat landscape report sections from the events queued for the
+    period, and the imported reports whose stories are among them. ``kinds``
+    says what each kind of story means, as Settings has them."""
     fc = _feature_cfg("draft_landscape_trends")
     system = _build_system_prompt(_resolve_prompt(fc.get("prompt") or "threat_landscape_trends.md"))
-    payload = {"reporting_period": reporting_period, "events": events}
-    text = _call(system, json.dumps(payload, ensure_ascii=True)[:14000], 4000,
-                 feature="draft_landscape_trends", cfg=fc)
-    return _flatten_sections(_json_object(text, "draft_landscape_trends") or {})
+    payload = {"reporting_period": reporting_period, "events": list(events),
+               "documents": [dict(doc, stories=[dict(s) for s in doc["stories"]]) for doc in documents]}
+    if documents:
+        used = {s["kind"] for doc in documents for s in doc["stories"]}
+        payload["kinds"] = {name: note for name, note in (kinds or {}).items() if name in used}
+    text = _call(system, _trends_input(payload), 4000, feature="draft_landscape_trends", cfg=fc)
+    answer = _json_object(text, "draft_landscape_trends") or {}
+    judgements = answer.pop("key_judgements", None)
+    sections = _flatten_sections(answer)
+    if judgements:
+        sections["key_judgements"] = _key_judgements(judgements)
+    return sections
+
+
+def _key_judgements(items) -> list:
+    """The key judgements of a trend draft that hold: a sentence each, with a
+    confidence of the estimative scale or none."""
+    rows = []
+    for item in items if isinstance(items, list) else []:
+        judgement = " ".join(str(item.get("judgement") or "").split()) if isinstance(item, dict) else ""
+        if judgement:
+            confidence = str(item.get("confidence") or "").strip().lower()
+            rows.append({"judgement": judgement[:400],
+                         "confidence": confidence if confidence in ("low", "moderate", "high") else ""})
+    return rows[:5]
+
+
+def _report_heading(report: dict) -> str:
+    return (f"Report: {report.get('title') or '(untitled)'}\nPublisher: {report.get('provider') or '(unknown)'}\n"
+            f"Published: {report.get('published') or '(unknown)'}")
+
+
+def _kinds_text(kinds: list) -> str:
+    """The kinds of story an analyst set, as the prompts expect them listed."""
+    return "Kinds:\n" + "\n".join(f'- "{k["name"]}": {k["description"]}' for k in kinds)
+
+
+def split_report_stories(report: dict, drafts: str, kinds: list) -> dict | None:
+    """Where the stories of one part of an imported report start, with their
+    titles and kinds, as the model proposes them. None when its answer could
+    not be read. ``drafts`` is the part as text, from webapp.report_stories."""
+    fc = _feature_cfg("split_report_stories")
+    system = _build_system_prompt(_resolve_prompt(fc.get("prompt") or "split_report_stories.md"))
+    # The titles come from the PDF as much as the drafts do.
+    material = _untrusted_block(f"{_report_heading(report)}\n\n{drafts}")
+    text = _call(system, f"{_kinds_text(kinds)}\n\n{material}", 2500, feature="split_report_stories", cfg=fc)
+    return _json_object(text, "split_report_stories")
+
+
+def analyse_report_story(report: dict, story: dict, blocks: str, kinds: list, sectors: list,
+                         threat_types: list) -> dict | None:
+    """The context of one story of an imported report, as the model proposes
+    it, each value with its block. None when its answer could not be read.
+    The caller checks each value against the story and the galaxies."""
+    fc = _feature_cfg("analyse_report_story")
+    system = _build_system_prompt(_resolve_prompt(fc.get("prompt") or "analyse_report_story.md"))
+    story_text = (f"{_report_heading(report)}\nStory: {story['title']}\nKind: {story.get('kind') or 'not set'}\n"
+                  f"Under: {' > '.join(story.get('path') or []) or '(top level)'}\n\n{blocks}")
+    message = (f"{_kinds_text(kinds)}\n\nThreat types: {', '.join(threat_types)}\n"
+               f"Sectors: {', '.join(sectors) or '(any)'}\n\n{_untrusted_block(story_text)}")
+    text = _call(system, message, 2000, feature="analyse_report_story", cfg=fc)
+    return _json_object(text, "analyse_report_story")
+
+
+def extract_article_event(text: str) -> dict | None:
+    """The parts of a MISP event the model reads in an article, along the
+    Diamond Model, each value with its block. None when its answer could not
+    be read. ``text`` is core.article_extract.model_text(); the caller checks
+    every value against the article and the galaxies."""
+    fc = _feature_cfg("extract_article_event")
+    system = _build_system_prompt(_resolve_prompt(fc.get("prompt") or "extract_article_event.md"))
+    answer = _call(system, _untrusted_block(text), 8000, feature="extract_article_event", cfg=fc)
+    return _json_object(answer, "extract_article_event")
 
 
 def review_product_draft(product_type: str, draft: str, source_material: str) -> dict:

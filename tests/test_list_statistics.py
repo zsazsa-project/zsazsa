@@ -3,9 +3,10 @@
 Each list counts what it shows beside its filters, and each field it filters on
 by what the other filters let through, so that a bar still offers every choice;
 a click on one filters the list and sets its dropdown. The RFI list leaves the
-closed ones out until asked for them, or for their status, the PIR list the
-rejected ones and the GIR list the retired ones, and the status board says how
-many there are. An alert or advisory the analyser drafted says why under its
+closed ones out until asked for them, or for a status, the PIR list the
+rejected ones and the GIR list the retired ones, and the banner says how many
+it leaves out. The rows are grouped by status, the left out ones in a group of
+their own when they are shown. An alert or advisory the analyser drafted says why under its
 title.
 
 Records come from the store's own builders, so they have every field the
@@ -81,6 +82,11 @@ class _Page(unittest.TestCase):
     def stats(self, page):
         return page.select_one(".list-stats").get_text(" ", strip=True)
 
+    def lanes(self, page):
+        """The status groups of a list and how many rows each says it has."""
+        return [(th.select_one(".lane-name").get_text(), th.select_one(".lane-count").get_text())
+                for th in page.select("tbody:not([hidden]) tr.lane-head th")]
+
 
 class Lists(_Page):
 
@@ -104,7 +110,8 @@ class Lists(_Page):
             page = self.page("/pirs?intel_level=Strategic")
             must = self.page("/pirs?priority=Must+have")
         self.assertEqual([a["href"] for a in page.select(".list-stats a.chart-filter")],
-                         ["/pirs?intel_level=Strategic&priority=Must+have", "/pirs", "/pirs?intel_level=Operational"])
+                         ["/pirs?intel_level=Strategic&status=Active", "/pirs?intel_level=Strategic&priority=Must+have",
+                          "/pirs", "/pirs?intel_level=Operational"])
         self.assertIn("Intelligence level Strategic 1 Operational 1", self.stats(page))
         self.assertEqual([a.get_text() for a in must.select("tbody .req-id-badge")], ["PIR-001"])
         self.assertEqual(must.select_one('select[name="priority"] option[selected]')["value"], "Must have")
@@ -148,15 +155,14 @@ class Lists(_Page):
         self.assertEqual([a.get_text() for a in page.select("tbody .req-id-badge")], ["PIR-001"])
         show = page.select_one(".list-filters a.btn")
         self.assertEqual((show.get_text(" ", strip=True), show["href"]), ("Show rejected PIRs (2)", "/pirs?rejected=1"))
-        rejected = page.select(".kanban-col")[-1]
-        self.assertEqual(rejected.select_one(".badge").get_text(strip=True), "2")
-        self.assertEqual(rejected.select_one("a.kanban-closed")["href"], "/pirs?rejected=1")
-        self.assertEqual(rejected.select(".kanban-card"), [])
+        self.assertIn("1 PIR, 2 rejected not shown", page.select_one(".record-kpis").get_text(" ", strip=True))
+        self.assertEqual(self.lanes(page), [("Active", "1 PIR")])
 
     def test_the_rejected_pirs_are_shown_when_asked_for(self):
         page = self.pirs("/pirs?rejected=1")
         self.assertEqual(len(page.select("tbody .req-id-badge")), 3)
-        self.assertEqual(len(page.select(".kanban-col")[-1].select(".kanban-card")), 2)
+        self.assertEqual(self.lanes(page), [("Active", "1 PIR"), ("Rejected", "2 PIRs")])
+        self.assertNotIn("not shown", page.select_one(".record-kpis").get_text(" ", strip=True))
         self.assertEqual(page.select_one('.list-filters input[name="rejected"]')["value"], "1")
         self.assertIn("Hide rejected PIRs", page.select_one(".list-filters a.btn").get_text(" ", strip=True))
 
@@ -170,18 +176,39 @@ class Lists(_Page):
         self.assertEqual([a.get_text() for a in page.select("tbody .req-id-badge")], ["GIR-001"])
         show = page.select_one(".list-filters a.btn")
         self.assertEqual((show.get_text(" ", strip=True), show["href"]), ("Show retired GIRs (1)", "/girs?retired=1"))
-        retired = page.select_one('.kanban-col[data-status="Retired"]')
-        self.assertEqual(retired.select_one(".badge").get_text(strip=True), "1")
-        self.assertEqual(retired.select_one("a.kanban-closed")["href"], "/girs?retired=1")
-        self.assertEqual(retired.select(".kanban-card"), [])
+        self.assertIn("1 GIR, 1 retired not shown", page.select_one(".record-kpis").get_text(" ", strip=True))
+        self.assertEqual(self.lanes(page), [("Active", "1 GIR")])
 
     def test_the_retired_girs_are_shown_when_asked_for(self):
         page = self.girs("/girs?retired=1")
         self.assertEqual(len(page.select("tbody .req-id-badge")), 2)
-        retired = page.select_one('.kanban-col[data-status="Retired"]')
-        self.assertEqual(len(retired.select(".kanban-card")), 1)
-        self.assertIsNone(retired.select_one("a.kanban-closed"))
+        self.assertEqual(self.lanes(page), [("Active", "1 GIR"), ("Retired", "1 GIR")])
         self.assertIn("Hide retired GIRs", page.select_one(".list-filters a.btn").get_text(" ", strip=True))
+
+    def test_a_click_on_a_status_filters_the_pirs(self):
+        """The status bar of the PIR list was the one bar that could not be clicked."""
+        page = self.pirs("/pirs?status=Active")
+        self.assertEqual([a.get_text() for a in page.select("tbody .req-id-badge")], ["PIR-001"])
+        self.assertIn("Status Active 1 Rejected 2", self.stats(page))
+        self.assertIn("/pirs", [a["href"] for a in page.select(".list-stats a.chart-filter.selected")])
+        self.assertEqual(page.select_one('.list-filters input[name="status"]')["value"], "Active")
+        self.assertIn("/pirs?status=Active", [a["href"] for a in self.pirs("/pirs").select(".list-stats a.chart-filter")])
+
+    def test_the_rejected_pirs_are_shown_when_filtered_on(self):
+        page = self.pirs("/pirs?status=Rejected")
+        self.assertEqual([a.get_text() for a in page.select("tbody .req-id-badge")], ["PIR-002", "PIR-003"])
+        self.assertEqual(self.lanes(page), [("Rejected", "2 PIRs")])
+        self.assertNotIn("not shown", page.select_one(".record-kpis").get_text(" ", strip=True))
+        self.assertIsNone(page.select_one(".list-filters a.btn-outline-secondary.btn-sm"))
+
+    def test_a_click_on_a_status_filters_the_girs(self):
+        for status, shown in (("Active", ["GIR-001"]), ("Retired", ["GIR-002"])):
+            with self.subTest(status):
+                page = self.girs(f"/girs?status={status}")
+                self.assertEqual([a.get_text() for a in page.select("tbody .req-id-badge")], shown)
+                self.assertIn("Status Active 1 Retired 1", self.stats(page))
+                self.assertNotIn("not shown", page.select_one(".record-kpis").get_text(" ", strip=True))
+        self.assertIn("/girs?status=Active", [a["href"] for a in self.girs("/girs").select(".list-stats a.chart-filter")])
 
     def rfis(self, path):
         rfis = [_rfi(1, "Acknowledged"), _rfi(2, "Closed"), _rfi(3, "Closed")]
@@ -194,19 +221,16 @@ class Lists(_Page):
         self.assertIn("1 RFI open", page.select_one(".list-filters").get_text(" ", strip=True))
         show = page.select_one(".list-filters a.btn")
         self.assertEqual((show.get_text(" ", strip=True), show["href"]), ("Show closed RFIs (2)", "/rfis/?closed=1"))
-        closed = page.select_one('.kanban-col[data-status="Closed"]')
-        self.assertEqual(closed.select_one(".badge").get_text(strip=True), "2")
-        self.assertEqual(closed.select_one("a.kanban-closed")["href"], "/rfis/?closed=1")
-        self.assertEqual(closed.select(".kanban-card"), [])
+        self.assertIn("1 RFI open, 2 closed not shown", page.select_one(".record-kpis").get_text(" ", strip=True))
         self.assertIn("SLA No due date 1", self.stats(page))
 
     def test_they_are_shown_when_asked_for_or_filtered_on(self):
         for path in ("/rfis/?closed=1", "/rfis/?status=Closed"):
             with self.subTest(path):
                 page = self.rfis(path)
-                closed = page.select_one('.kanban-col[data-status="Closed"]')
-                self.assertEqual(len(closed.select(".kanban-card")), 2)
-                self.assertIsNone(closed.select_one("a.kanban-closed"))
+                shown = [a.get_text() for a in page.select("tbody .req-id-badge")]
+                self.assertEqual([i for i in shown if i != "RFI-001"], ["RFI-002", "RFI-003"])
+                self.assertNotIn("not shown", page.select_one(".record-kpis").get_text(" ", strip=True))
         page = self.rfis("/rfis/?closed=1")
         self.assertEqual(page.select_one('.list-filters input[name="closed"]')["value"], "1")
         self.assertIn("Hide closed RFIs", page.select_one(".list-filters a.btn").get_text(" ", strip=True))
@@ -282,7 +306,7 @@ class ProductLists(_Page):
                 with mock.patch.object(misp_store, lister, return_value=records):
                     page = self.page(path + "?tlp=AMBER&audience=SOC")
                     both = self.page(path + "?audience=SOC")
-                table = str(page.select_one("tbody"))
+                table = str(page.select_one("tbody:not([hidden])"))
                 self.assertIn("000000000001", table)
                 self.assertNotIn("000000000002", table)
                 self.assertNotIn("000000000003", table)
@@ -321,10 +345,19 @@ class ProductLists(_Page):
                         priority=priority) for n, priority in ((1, "Critical"), (2, "Low"))]
         with mock.patch.object(misp_store, "list_ders", return_value=ders):
             page = self.page("/products/detection-eng/?priority=Low")
-        self.assertNotIn("DER-00001", str(page.select_one("tbody")))
-        self.assertIn("DER-00002", str(page.select_one("tbody")))
+        self.assertNotIn("DER-00001", str(page.select_one("tbody:not([hidden])")))
+        self.assertIn("DER-00002", str(page.select_one("tbody:not([hidden])")))
         self.assertEqual(page.select_one('select[name="priority"] option[selected]')["value"], "Low")
         self.assertIn("Priority Critical 1 Low 1", self.stats(page))
+
+    def test_a_request_without_a_priority_counts_as_unspecified(self):
+        """It showed as a nameless entry linking to a filter that matched nothing."""
+        ders = [_record(misp_store._der_obj, misp_store._der_ns, n, der_id=f"DER-0000{n}", title=f"Request {n}",
+                        priority=priority) for n, priority in ((1, "High"), (2, ""))]
+        with mock.patch.object(misp_store, "list_ders", return_value=ders):
+            page = self.page("/products/detection-eng/")
+        self.assertIn("Priority High 1 Unspecified 1", self.stats(page))
+        self.assertNotIn("/products/detection-eng/?priority=", [a["href"] for a in page.select(".list-stats a.chart-filter")])
 
     def test_advisories_by_exploitation(self):
         veas = [_vea(1, "approved", observed_exploitation="Yes, in the wild"),
@@ -335,8 +368,9 @@ class ProductLists(_Page):
             page = self.page("/products/vea/")
             kev = self.page("/products/vea/?exploitation=KEV+listed&sort=title&dir=asc")
         self.assertIn("Exploitation Active 1 KEV listed 1 PoC public 1 Unknown 1", self.stats(page))
+        # Grouped by review state, the drafts before the approved ones.
         self.assertEqual([td.get_text(" ", strip=True) for td in page.select("tbody tr[id^=vea-row] td:nth-of-type(6)")],
-                         ["Active", "KEV listed", "PoC public", "Unknown"])
+                         ["PoC public", "Unknown", "Active", "KEV listed"])
         self.assertEqual([a.get_text() for a in kev.select("tbody tr[id^=vea-row] .req-id-badge")], ["VEA-00002"])
         self.assertEqual(kev.select_one('select[name="exploitation"] option[selected]')["value"], "KEV listed")
         self.assertIn("Review state approved 1", self.stats(kev))
@@ -355,21 +389,23 @@ class ProductLists(_Page):
             requests = self.page("/products/detection-eng/?state=draft")
         self.assertIn("State Draft 1 Published 1", self.stats(profiles))
         self.assertEqual(profiles.select_one('select[name="state"] option[selected]')["value"], "Published")
-        self.assertIn("1 profile", profiles.select_one(".list-filters").get_text(" ", strip=True))
-        self.assertIn("Review state draft 1 approved 1 Status In Dev 1 Priority High 1", self.stats(requests))
+        self.assertIn("1 profile shown", profiles.select_one(".record-kpis").get_text(" ", strip=True))
+        self.assertIn("Review state draft 1 approved 1 Engineering In Dev 1 Priority High 1", self.stats(requests))
         self.assertEqual(requests.select_one('select[name="state"] option[selected]')["value"], "draft")
 
     def test_briefings_by_state_and_tlp(self):
         briefings = [_record(misp_store._briefing_obj, misp_store._briefing_ns, n, date=f"2026-10-0{n}",
                              title=f"Briefing {n}", tlp=tlp, review_state=state)
-                     for n, tlp, state in ((1, "amber", "published"), (2, "clear", "published"), (3, "amber", "draft"))]
+                     for n, tlp, state in ((1, "amber", "published"), (2, "clear", "published"), (3, "amber", "draft"),
+                                           (4, "amber", "published"))]
         with mock.patch.object(misp_store, "list_briefings", return_value=briefings), \
              mock.patch.object(job_store, "by_entity", return_value={}):
             page = self.page("/briefing/?tlp=AMBER&sort=title&dir=asc")
+        # Grouped by state, the drafts first, and sorted within each group.
         self.assertEqual([td.get_text(strip=True) for td in page.select("tbody tr[id^=briefing-row] td:nth-of-type(3)")],
-                         ["Briefing 1", "Briefing 3"])
+                         ["Briefing 3", "Briefing 1", "Briefing 4"])
         self.assertEqual(page.select_one('select[name="tlp"] option[selected]')["value"], "AMBER")
-        self.assertIn("Review state draft 1 published 1 TLP CLEAR 1 AMBER 2", self.stats(page))
+        self.assertIn("Review state draft 1 published 2 TLP CLEAR 1 AMBER 3", self.stats(page))
         self.assertIn("/briefing/?tlp=AMBER&sort=title&dir=asc&state=draft",
                       [a["href"] for a in page.select(".list-stats a.chart-filter")])
 
@@ -379,7 +415,7 @@ class ProductLists(_Page):
                                return_value=[_feed(1, "", audience="SOC, CISO"), _feed(2, "")]):
             page = self.page("/products/indicator-feed/")
         self.assertNotIn("Audience", [th.get_text(strip=True) for th in page.select("thead th")])
-        rows = page.select("tbody tr")
+        rows = page.select("tbody tr:not(.lane-head)")
         self.assertEqual([b.get_text() for b in rows[0].select("td:nth-of-type(2) .chip-source")], ["SOC", "CISO"])
         self.assertEqual(rows[1].select(".chip-source"), [])
 

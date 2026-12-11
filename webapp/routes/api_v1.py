@@ -27,6 +27,7 @@ from werkzeug.exceptions import HTTPException
 
 import config
 from webapp import audit, misp_session, misp_store
+from webapp.models import TLP_LEVELS
 from webapp.utils import matching
 
 logger = logging.getLogger(__name__)
@@ -175,11 +176,17 @@ def _one_of(choices):
 def _techniques(name, value):
     """Techniques as the web form stores them, "Windows Management
     Instrumentation - T1047", from that or from the bare ID."""
+    entries = _text_list(name, value)
+    if not entries:
+        return []
     galaxy = misp_store.galaxy_mitre_attack_patterns()
+    # Empty when MISP could not be asked for it, which is no fault of the caller's.
+    if not galaxy:
+        abort(503, "zsazsa cannot read the MITRE ATT&CK techniques at the moment. Try again shortly.")
     # The tactics in it have no T id, so they are only found by their value.
     by_id = {misp_store.technique_id(t): t for t in galaxy if misp_store.technique_id(t)}
     techniques = []
-    for given in _text_list(name, value):
+    for given in entries:
         technique = given if given in galaxy else by_id.get(given.upper())
         if technique is None:
             abort(422, f"{name}: {given} is not a MITRE ATT&CK technique.")
@@ -225,23 +232,23 @@ _DER_FILTERS = {
     "review_state": misp_store.DER_REVIEW_STATES,
     "status": misp_store.DER_STATUSES,
     "priority": misp_store.DER_PRIORITIES,
-    "tlp": misp_store.FIA_TLP_LEVELS,
+    "tlp": TLP_LEVELS,
     "audience": misp_store.STAKEHOLDER_ROLES,
 }
 _FIA_FILTERS = {
     "review_state": misp_store.FIA_REVIEW_STATES,
-    "tlp": misp_store.FIA_TLP_LEVELS,
+    "tlp": TLP_LEVELS,
     "audience": misp_store.STAKEHOLDER_ROLES,
 }
 _VEA_FILTERS = {
     "review_state": misp_store.VEA_REVIEW_STATES,
     "exploitation": misp_store.VEA_EXPLOITATION,
-    "tlp": misp_store.FIA_TLP_LEVELS,
+    "tlp": TLP_LEVELS,
     "audience": misp_store.STAKEHOLDER_ROLES,
 }
 _BRIEFING_FILTERS = {
     "review_state": misp_store.BRIEFING_REVIEW_STATES,
-    "tlp": misp_store.FIA_TLP_LEVELS,
+    "tlp": TLP_LEVELS,
 }
 
 

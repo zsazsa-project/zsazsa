@@ -81,10 +81,31 @@
     </div>
   </div>
   <div class="offcanvas-body p-0">
+    <div id="event-preview-xr" class="px-3 pt-3" hidden>
+      <button type="button" class="btn btn-sm btn-outline-primary mb-3" id="event-preview-xr-start"
+              data-url="{{ url_for('article_events.start') }}" hidden>
+        <i class="fas fa-diagram-project me-1"></i> Extract to MISP event</button>
+      <a href="#" class="btn btn-sm btn-outline-primary mb-3" id="event-preview-xr-draft" hidden>
+        <i class="fas fa-diagram-project me-1"></i> <span></span></a>
+      {% include "data_collection/_extract_progress.html" %}
+    </div>
     <div id="event-preview-loading" class="text-center py-5 d-none">
       <i class="fas fa-spinner fa-spin fa-2x text-muted"></i>
     </div>
     <div id="event-preview-content" class="p-3"></div>
+    {# A report an indicator lookup adds to the event while the preview is open. #}
+    <template id="preview-report-template">
+      <div class="accordion-item border-0 border-top">
+        <h2 class="accordion-header">
+          <button class="accordion-button collapsed py-2 small" type="button" data-bs-toggle="collapse"
+                  aria-expanded="false"><span class="report-name"></span><span class="report-date text-muted ms-2"
+                  style="font-size:.72rem;" title="Report last updated in MISP"></span></button>
+        </h2>
+        <div class="accordion-collapse collapse" data-bs-parent="#preview-reports-acc">
+          <div class="accordion-body pt-1 pb-2"><div class="report-md-body small"></div></div>
+        </div>
+      </div>
+    </template>
   </div>
 </div>
 
@@ -96,7 +117,7 @@
       <span id="table-count">{{ events | length }}</span>
       event<span id="table-count-plural">{{ 's' if events|length != 1 }}</span>
     </span>
-    <div id="title-words" class="title-words" hidden>
+    <div id="title-words" class="title-words is-empty">
       <span class="title-words-caption">Top words in titles</span>
       <div class="title-words-bars"></div>
     </div>
@@ -136,7 +157,6 @@
                   <i class="fas fa-wand-magic-sparkles"></i>
                 </button>
               </span>
-              <i class="fas fa-gear text-muted" id="selection-actions-gear"></i>
             </th>
           </tr>
         </thead>
@@ -154,12 +174,17 @@
               data-orgc="{{ e.orgc or '' }}"
               data-has-ai-summary="{{ 1 if e.has_ai_summary else 0 }}"
               data-report-count="{{ e.report_count }}"
+              data-attribute-count="{{ e.attribute_count or 0 }}"
+              data-ids-attribute-count="{{ e.ids_attribute_count or 0 }}"
+              data-report-indicator-count="{{ e.report_indicator_count or 0 }}"
               data-has-req-match="{{ 1 if e.req_matches else 0 }}"
               data-has-vuln="{{ 1 if e.vulnerability_ids else 0 }}"
               data-flagged="{{ 'true' if e.uuid in flagged_uuids else 'false' }}">
             <td>
+              {% set xr = extractions.get(e.uuid) if extractions is defined else none %}
               <input type="checkbox" class="form-check-input event-row-cb" value="{{ e.uuid }}"
-                     data-source-id="{{ e.source_id }}">
+                     data-source-id="{{ e.source_id }}" data-title="{{ e.info or '' }}"
+                     {%- if xr %} data-xr-url="{{ url_for('article_events.review', uuid=xr.draft) }}"{% endif %}>
             </td>
             <td class="text-muted" style="white-space:nowrap;font-size:.72rem;">{{ e.date or '-' }}</td>
             <td style="white-space:nowrap;">
@@ -186,10 +211,17 @@
                 adm_rel_tag='',    adm_rel_val='',
                 adm_cred_tag='',   adm_cred_val='',
                 retention_tag='',
-                workflow_tag='', workflow_val=''
+                workflow_tag='', workflow_val='',
+                report_uuid='', provider_tag='', provider_val=''
               ) %}
               {% for t in e.tags %}
-                {% if t.startswith('scraper:data-collection-source') %}
+                {% if t.startswith('zsazsa:report="') %}
+                  {% set ns.report_uuid = t[15:-1] %}
+                  {% set ns.has_tags = true %}
+                {% elif t.startswith('zsazsa:provider=') %}
+                  {% set ns.provider_tag = t %}
+                  {% set ns.provider_val = t[16:] | replace('"', '') | trim %}
+                {% elif t.startswith('scraper:data-collection-source') %}
                   {% set ns.src_source_tag = t %}
                   {% set ns.src_source_val = t | replace('scraper:data-collection-source=', '') | replace('scraper:data-collection-source:', '') | replace('"', '') | trim %}
                   {% set ns.has_tags = true %}
@@ -233,6 +265,7 @@
                     {% elif ns.workflow_val == 'published' %}<span class="badge tag-row-badge wf-badge wf-published" data-tag="{{ ns.workflow_tag }}" style="cursor:pointer;" title="Workflow: published · Click to filter"><i class="fas fa-paper-plane fa-xs me-1"></i>published</span>
                     {% else %}<span class="badge tag-row-badge wf-badge wf-other" data-tag="{{ ns.workflow_tag }}" style="cursor:pointer;" title="Workflow: {{ ns.workflow_val }} · Click to filter"><i class="fas fa-circle fa-xs me-1"></i>{{ ns.workflow_val }}</span>{% endif %}
                   {% endif %}
+                  {% if ns.report_uuid %}<a class="badge tag-row-badge chip-report" href="{{ url_for('report_import.detail', uuid=ns.report_uuid) }}" title="A story of an imported threat report · Open the threat report"><i class="fas fa-book-open fa-xs me-1"></i>From threat report</a>{% if ns.provider_val %}<span class="badge tag-row-badge chip-report-provider" data-tag="{{ ns.provider_tag }}" style="cursor:pointer;" title="Provider of the threat report · Click to filter">{{ ns.provider_val }}</span>{% endif %}{% endif %}
                   {% if ns.src_source_val %}{{ chip_badge(ns.src_source_tag, ns.src_source_val, VALUE_CHIP_CONFIG['scraper:data-collection-source']) }}{% endif %}
                   {% if ns.src_domain_val %}{{ chip_badge(ns.src_domain_tag, ns.src_domain_val, VALUE_CHIP_CONFIG['scraper:primary-data-collection-source']) }}{% endif %}
                   {% if ns.adm_rel_val %}{{ chip_badge(ns.adm_rel_tag, ns.adm_rel_val, VALUE_CHIP_CONFIG['admiralty-scale:source-reliability']) }}{% endif %}
@@ -245,7 +278,7 @@
                   {% endif %}
                   {# TLP #}
                   {% for t in e.tags %}{% set _s = namespace(skip=false) %}{% if t == marker_tag or t.startswith('scraper:data-collection-source') or t.startswith('scraper:primary-data-collection-source') or t.startswith('admiralty-scale:') or t.startswith('workflow:state') or t.startswith('retention') %}{% set _s.skip = true %}{% endif %}{% if not _s.skip %}{% for hp in collection_tag_hide_prefixes %}{% if not _s.skip and t.startswith(hp) %}{% set _s.skip = true %}{% endif %}{% endfor %}{% endif %}
-                    {% if not _s.skip and t.startswith('tlp:') %}{% set tlp_val = t[4:] | lower %}<span class="badge tag-row-badge tlp-badge tlp-{{ tlp_val | replace('+strict','') | replace('+','') }}" data-tag="{{ t }}" style="cursor:pointer;" title="TLP classification · Click to filter">TLP:{{ tlp_val | upper }}</span>{% endif %}
+                    {% if not _s.skip and t.startswith('tlp:') %}{% set tlp_val = t[4:] | lower %}<span class="badge tag-row-badge tlp-badge tlp-{{ tlp_val | slug }}" data-tag="{{ t }}" style="cursor:pointer;" title="TLP classification · Click to filter">TLP:{{ tlp_val | upper }}</span>{% endif %}
                   {% endfor %}
                   {# CTI evaluation #}
                   {% for t in e.tags %}{% set _s = namespace(skip=false) %}{% if t == marker_tag or t.startswith('scraper:data-collection-source') or t.startswith('scraper:primary-data-collection-source') or t.startswith('admiralty-scale:') or t.startswith('workflow:state') or t.startswith('retention') %}{% set _s.skip = true %}{% endif %}{% if not _s.skip %}{% for hp in collection_tag_hide_prefixes %}{% if not _s.skip and t.startswith(hp) %}{% set _s.skip = true %}{% endif %}{% endfor %}{% endif %}
@@ -296,8 +329,17 @@
                 <button class="scope-btn" data-scope-type="threat_actors" data-uuid="{{ e.uuid }}" data-source-id="{{ e.source_id }}" title="Add threat actor scope"><i class="fas fa-user-secret"></i></button>
                 <button class="scope-btn" data-scope-type="mitre" data-uuid="{{ e.uuid }}" data-source-id="{{ e.source_id }}" title="Add MITRE ATT&amp;CK technique"><i class="fas fa-shield-halved"></i></button>
               </div>
-              {% if e.vulnerability_ids or e.req_matches %}
+              {% if e.vulnerability_ids or e.req_matches or xr %}
               <div class="req-match-badges mt-1">
+                {% if xr %}
+                {# The MISP event this article was extracted into: on the server it was pushed to last, or its draft in review. #}
+                <a href="{{ xr.pushed_url or url_for('article_events.review', uuid=xr.draft) }}"
+                   class="badge me-1 text-decoration-none chip-misp-event" target="_blank" rel="noopener"
+                   data-bs-toggle="tooltip" data-bs-placement="top"
+                   title="{{ ('Extracted into a MISP event, pushed to ' ~ xr.pushed_to) if xr.pushed_to else 'Extracted into a MISP event, in review' }}"
+                   aria-label="{{ ('MISP event on ' ~ xr.pushed_to) if xr.pushed_to else 'MISP event in review' }}">
+                  <img src="{{ url_for('static', filename='misp-logo.png') }}" alt="">MISP</a>
+                {% endif %}
                 {% if e.vulnerability_ids %}
                 <span class="badge me-1 vuln-advisory-badge"
                       style="font-size:.68rem;"
@@ -320,7 +362,10 @@
               </div>
               {% endif %}
             </td>
-            <td class="text-muted small" style="white-space:nowrap;">{{ e.orgc or '-' }}</td>
+            <td class="text-muted small" style="white-space:nowrap;">
+              {% if e.orgc %}<a href="#" class="org-filter-link text-reset" data-org="{{ e.orgc }}"
+                 title="Filter on this creator organisation">{{ e.orgc }}</a>{% else %}-{% endif %}
+            </td>
             <td class="text-muted small" style="white-space:nowrap;">
               {% if e.source_kind == 'scraper' %}<i class="fas fa-spider me-1"></i>
               {% else %}<i class="fas fa-server me-1"></i>{% endif %}
@@ -393,7 +438,7 @@
                 <div class="btn-group summary-actions">
                   <button class="btn btn-xs btn-outline-secondary create-summary-btn summary-icon-btn" data-mode="report"
                           data-uuid="{{ e.uuid }}" data-source-id="{{ e.source_id }}"
-                          title="Generate LLM summary from first MISP report"
+                          title="Generate LLM summary of the article"
                           {{ 'disabled' if _busy_job }}>
                     <i class="fas fa-wand-magic-sparkles"></i>
                   </button>
@@ -406,7 +451,7 @@
                   </button>
                   <ul class="dropdown-menu dropdown-menu-end" style="font-size:.8rem;max-width:22rem;">
                     {% for mode, label in (('report', 'Generate LLM summary'),
-                                           ('both', 'Generate LLM summary of the first report, and an LLM summary of the event as a separate report'),
+                                           ('both', 'Generate LLM summary of the article, and an LLM summary of the event as a separate report'),
                                            ('event', 'Generate summary of the event as a report')) %}
                     <li>
                       <button type="button" class="dropdown-item text-wrap create-summary-btn" data-mode="{{ mode }}"

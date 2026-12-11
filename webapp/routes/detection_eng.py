@@ -25,8 +25,8 @@ from webapp.routes.source_event_utils import (
 from core.rulezet_lookup import validate_rule
 from core.vuln_lookup import CVE_RE
 from webapp import audit, branding, misp_session, misp_store, notify_jobs, product_log
-from webapp.models import STAKEHOLDER_ROLES
-from webapp.utils import TLP_NAMES, matching, md_to_html, ordered_counts, sort_products, tlp_counts
+from webapp.models import STAKEHOLDER_ROLES, TLP_LEVELS
+from webapp.utils import TLP_NAMES, matching, md_to_html, ordered_counts, review_answer, sort_products, tlp_counts
 
 logger = logging.getLogger(__name__)
 bp = Blueprint("detection_eng", __name__, url_prefix="/products/detection-eng")
@@ -75,11 +75,12 @@ def _form_data(form, der_id=""):
         "title": form.get("title", "").strip(),
         "technique": form.getlist("technique"),
         "cve_ids": _cve_ids(form.get("cve_ids", "")),
-        "log_sources": misp_store._split_lines(form.get("log_sources")),
+        # Markdown, kept line for line as typed.
+        "log_sources": form.get("log_sources", "").strip().splitlines(),
         "hypothesis": form.get("hypothesis", "").strip(),
         "expected_output": form.get("expected_output", "").strip(),
         "existing_coverage": misp_store._split_lines(form.get("existing_coverage")),
-        "test_cases": misp_store._split_lines(form.get("test_cases")),
+        "test_cases": form.get("test_cases", "").strip().splitlines(),
         # On edit these two are replaced with the stored values (see
         # wizard_edit): the rule has its own form on the detail page, which
         # knows when it may change.
@@ -105,7 +106,7 @@ def _wizard_context(der=None, source_events=None):
     return {
         "der": der,
         "audiences": misp_store.FIA_AUDIENCES,
-        "tlp_levels": misp_store.FIA_TLP_LEVELS,
+        "tlp_levels": TLP_LEVELS,
         "review_states": misp_store.DER_REVIEW_STATES,
         "priorities": misp_store.DER_PRIORITIES,
         "formats": misp_store.DER_FORMATS,
@@ -181,7 +182,8 @@ def review():
         state_counts=ordered_counts((d.review_state for d in matching(all_ders, tests, skip="review_state")),
                                     misp_store.DER_REVIEW_STATES),
         status_counts=ordered_counts((d.status for d in ders), misp_store.DER_STATUSES),
-        priority_counts=ordered_counts((d.priority for d in matching(all_ders, tests, skip="priority")), PRIORITIES),
+        priority_counts=ordered_counts((d.priority or "Unspecified" for d in matching(all_ders, tests, skip="priority")),
+                                       PRIORITIES),
         tlp_filter=tlp_filter,
         audience_filter=audience_filter,
         tlp_choices=TLP_NAMES,
@@ -200,6 +202,12 @@ def wizard_new():
         if request.form.get("prefill_only") == "1":
             source_uuids, source_hints, _source_pairs = parse_source_tokens(request.form.getlist("source"))
             seed, source_events = _seed_from_sources(source_uuids, source_hints)
+            # A gap in a threat landscape report's detection coverage asks for
+            # one technique, not every technique its events have.
+            only = request.form.get("technique", "")
+            if seed is not None and misp_store.technique_id(only):
+                tid = misp_store.technique_id(only)
+                seed.technique = [t for t in seed.technique if misp_store.technique_id(t) == tid] or [only]
             return render_template("detection_eng/wizard.html", is_edit=False,
                                    source_events=source_events, **_wizard_context(seed, source_events))
 
@@ -387,25 +395,30 @@ def approve(id):
     if der is None:
         return "Detection engineering request not found", 404
     if der.review_state == misp_store.DER_REVIEW_APPROVED:
-        flash(f"{der.der_id} is already published. Resend delivers it again.", "warning")
-        return redirect(return_url)
+        return review_answer(return_url, [("warning", f"{der.der_id} is already published. Resend delivers it again.")])
     if not (der.audience or "").strip():
-        flash("A target audience is required before publishing. Edit the request and select an audience first.", "warning")
-        return redirect(return_url)
+        return review_answer(return_url, [("warning", "A target audience is required before publishing. "
+                                                      "Edit the request and select an audience first.")])
     if not misp_session.current_user_can_publish():
-        flash(misp_session.publish_denied_message("approve and publish"), "warning")
-        return redirect(return_url)
+        return review_answer(return_url, [("warning", misp_session.publish_denied_message("approve and publish"))])
     try:
         in_misp = misp_store.publish_der(id)
-        audit.record("publish", "detection_eng", entity_id=id, entity_label=der.der_id)
-        _start_der_delivery(der.der_id, id, "publish")
-        flash(f"{der.der_id} approved and published.", "success")
-        if not in_misp:
-            flash(misp_store.MISP_NOT_PUBLISHED, "warning")
-        flash("Notifications are being sent in the background; the job badge reports the result.", "info")
     except Exception as exc:
-        flash(f"Could not publish detection engineering request: {exc}", "warning")
-    return redirect(return_url)
+        return review_answer(return_url, [("warning", f"Could not publish detection engineering request: {exc}")])
+    messages = [("success", f"{der.der_id} approved and published.")]
+    if not in_misp:
+        messages.append(("warning", misp_store.MISP_NOT_PUBLISHED))
+    audit.record_review("publish", "detection_eng", id, der.der_id)
+    # MISP has it published now: a delivery that does not start is a warning,
+    # not a failed approval.
+    try:
+        _start_der_delivery(der.der_id, id, "publish")
+        messages.append(("info", "Notifications are being sent in the background; the job badge reports the result."))
+    except Exception as exc:
+        logger.exception("%s was published, but its delivery did not start", der.der_id)
+        messages.append(("warning", f"Its delivery did not start: {exc}. Resend delivers it."))
+    return review_answer(return_url, messages, misp_store.DER_REVIEW_APPROVED,
+                         published=misp_store.published_today() if in_misp else "")
 
 
 @bp.route("/<string:id>/reject", methods=["POST"])
@@ -604,7 +617,7 @@ def pdf(id):
         pdf_bytes = weasyprint.HTML(string=html).write_pdf()
     except Exception as exc:
         logger.warning("pdf: weasyprint failed for DER %s: %s", id, exc)
-        return f"PDF generation failed: {exc}", 500
+        return "The PDF could not be made.", 500
     filename = f"{der.der_id}.pdf"
     return Response(
         pdf_bytes,

@@ -31,6 +31,7 @@ from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from functools import partial
 from types import SimpleNamespace
+from uuid import UUID, uuid5
 
 import config
 import requests
@@ -39,9 +40,10 @@ from core.db import next_sequence_value
 from core.vuln_lookup import CVE_RE
 from pymisp import MISPAttribute, MISPEvent, MISPObject, PyMISP
 from webapp import misp_session
-from webapp.collection_cache import AI_SUMMARY_PREFIX, source_slug
-from webapp.models import STAKEHOLDER_ROLES
-from webapp.utils import PRODUCT_TAG_PREFIX, human_size, ordered_counts, scraper_enabled
+from webapp.collection_cache import AI_SUMMARY_PREFIX, LOOKUP_REPORT_PREFIX, event_tlp, source_slug
+from webapp.models import STAKEHOLDER_ROLES, TLP_LEVELS
+from webapp.utils import (PRODUCT_TAG_PREFIX, human_size, markdown_list, nest_headings, ordered_counts,
+                          scraper_enabled, tlp_of)
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 logger = logging.getLogger(__name__)
@@ -598,6 +600,27 @@ def technique_id(value: str) -> str:
     return found.group(0) if found else ""
 
 
+def galaxy_values(values, items) -> list:
+    """Stored values as a galaxy pick-list names them. A technique stored by its
+    id alone, as a story's scope keeps it ("T1059"), is the galaxy's entry for
+    that id ("Command and Scripting Interpreter - T1059"); anything else stays as
+    stored."""
+    known = {item.lower() for item in items}
+    by_id = {technique_id(item): item for item in items if technique_id(item)}
+    return [by_id.get(technique_id(v), v) if v.lower() not in known else v for v in values or []]
+
+
+def technique_parts(value: str) -> tuple:
+    """("T1566", "Phishing") for "Phishing - T1566", as the form stores a
+    technique, for "T1566 - Phishing", and for a bare "T1566" the galaxy names.
+    Text without an id comes back as ("", text)."""
+    tid = technique_id(value)
+    if not tid:
+        return "", (value or "").strip()
+    name = (value or "").replace(tid, "", 1).strip(" -") or mitre_technique_label(tid).replace(tid, "", 1).strip(" -")
+    return tid, name
+
+
 def mitre_technique_labels(values) -> list:
     """Map a list of technique references through mitre_technique_label()."""
     return [mitre_technique_label(v) for v in (values or []) if v]
@@ -734,13 +757,25 @@ def _source_client(source_id: str):
 
 
 def _tag_scraper_event_as_product_source(src_uuid: str, product_label: str,
-                                          misp_client=None, source_id: str = "") -> None:
+                                          misp_client=None, source_id: str = "") -> bool:
     """Tag a source event as having been used to create a product.
 
-    Advances workflow state from 'incomplete' to 'ongoing' and adds a
-    zsazsa:product tag. Events already in 'complete' (or any state other than
-    'incomplete') are left at their current workflow state so a finished event
-    is not regressed when reused as a source.
+    Returns whether MISP accepted both changes, so a queue action does not
+    report a refused write as successful. What went wrong is logged; see
+    product_source_problem() for a caller that shows it.
+    """
+    problem = product_source_problem(src_uuid, product_label, misp_client, source_id)
+    if problem:
+        logger.warning("Could not tag source event %s: %s", src_uuid, problem)
+    return not problem
+
+
+def product_source_problem(src_uuid: str, product_label: str, misp_client=None, source_id: str = "") -> str:
+    """Tag a source event as having been used to create a product, and say why
+    it could not be, or "" when it was.
+
+    Sets workflow state to 'ongoing' and adds a zsazsa:product tag. Events
+    already in 'complete' keep their state.
 
     misp_client defaults to the MISP that source_id names (see _source_client).
     Pass a different client when the event lives on another MISP instance
@@ -748,27 +783,32 @@ def _tag_scraper_event_as_product_source(src_uuid: str, product_label: str,
     there, and source_id is then ignored.
     """
     if not src_uuid:
-        return
+        return "no event was named"
     try:
         client = misp_client or _source_client(source_id)
         if client is None:
-            return
+            return f"its source {source_id or 'scraper'} is not configured"
         event = client.get_event(src_uuid, pythonify=True)
+        if not event or isinstance(event, dict):
+            return "MISP did not return the event: it was deleted, or this key may not read it"
         # A source is something collected. On the webapp MISP an id from a
         # product form could name one of zsazsa's own records instead.
-        if not event or isinstance(event, dict) or _is_own_record(t.name for t in event.tags):
-            return
+        if _is_own_record(t.name for t in event.tags):
+            return "it is a zsazsa record, not a collected event"
         current_wf = next(
             (tag.name for tag in (getattr(event, "tags", []) or [])
              if tag.name.startswith('workflow:state=')),
             None,
         )
         if current_wf != 'workflow:state="complete"':
-            tagger.set_workflow_state(client, event, "ongoing")
-        client.tag(src_uuid, f'zsazsa:product="{product_label}"', local=True)
+            if not tagger.set_workflow_state(client, event, "ongoing"):
+                return "MISP refused to change its workflow state"
+        tag = f'zsazsa:product="{product_label}"'
+        if not tagger.add_tag(client, src_uuid, tag):
+            return f"MISP refused the tag {tag}"
         try:
             from webapp import collection_cache
-            add_tags = [f'zsazsa:product="{product_label}"']
+            add_tags = [tag]
             remove_tags = []
             if current_wf != 'workflow:state="complete"':
                 if current_wf:
@@ -776,9 +816,10 @@ def _tag_scraper_event_as_product_source(src_uuid: str, product_label: str,
                 add_tags.append('workflow:state="ongoing"')
             collection_cache.patch_event_tags(src_uuid, add_tags, remove_tags)
         except Exception as exc:
-            logger.debug("Could not patch cache for %s: %s", src_uuid, exc)
+            logger.warning("Could not patch cache for %s: %s", src_uuid, exc)
+        return ""
     except Exception as exc:
-        logger.warning("Could not tag source event %s: %s", src_uuid, exc)
+        return f"MISP could not be asked: {exc}"
 
 
 def _untag_product_source(src_uuid: str, product_label: str, source_id: str = "", reject=False) -> None:
@@ -1009,6 +1050,12 @@ def _parse_dt(s):
         return None
 
 
+def published_today() -> str:
+    """The date a list shows for an event MISP publishes now: _published_at
+    reads the publish timestamp in UTC."""
+    return datetime.now(timezone.utc).date().isoformat()
+
+
 def _published_at(event):
     """When the MISP event was last published, or None if it never was.
 
@@ -1025,7 +1072,7 @@ def _published_at(event):
             return None
         if epoch <= 0:
             return None
-        dt = datetime.utcfromtimestamp(epoch)
+        dt = datetime.fromtimestamp(epoch, timezone.utc)
     if dt.year <= 1971:
         return None
     return dt.replace(tzinfo=None) if dt.tzinfo else dt
@@ -2249,6 +2296,10 @@ def next_rfi_id():
     return _next_id(config.TAG_RFI, "RFI")
 
 
+# The statuses of an RFI still waiting for its answer.
+RFI_OPEN_STATUSES = ("New", "Acknowledged", "In Progress")
+
+
 def list_rfis():
     misp = _misp()
     events = _search_all(misp, tags=[config.TAG_RFI], pythonify=True)
@@ -2421,10 +2472,6 @@ def _indicator_feed_ns(event):
         cache_anchor=_obj_attr(obj, "cache-anchor") or "",
         created_at=_parse_dt(event_date.isoformat() if event_date else None),
     )
-
-
-def next_indicator_feed_id():
-    return _next_id(config.TAG_INDICATOR_FEED, "FEED")
 
 
 def list_indicator_feeds():
@@ -2843,18 +2890,9 @@ def _feed_client(s):
     return cache[key]
 
 
-def indicator_stat_servers():
-    """The server configs the pipeline counts indicators on: zsazsa's own store,
-    the scraper and every enabled collection-source server, each once.
-
-    Once by URL, as the scraper is often the store itself, and counting one
-    server twice doubles its numbers. A server without an API key is left out.
-    """
-    configs = [s for s in [_webapp_store_server()] if s]
-    if scraper_enabled():
-        configs.append({"id": "scraper", "label": "MISP scraper", "url": config.MISP_URL,
-                        "api_key": config.MISP_KEY, "verify_tls": config.MISP_VERIFYCERT})
-    configs += [s for s in getattr(config, "MISP_SERVERS", []) or [] if s.get("enabled", True)]
+def _distinct_servers(configs):
+    """The usable server configs, each URL once: the scraper is often the store
+    itself, and asking one server twice doubles what it answers."""
     servers, seen = [], set()
     for s in configs:
         url = (s.get("url") or "").rstrip("/")
@@ -2862,6 +2900,22 @@ def indicator_stat_servers():
             seen.add(url)
             servers.append(s)
     return servers
+
+
+def _collection_servers():
+    """The scraper and every enabled collection-source server, as server configs."""
+    configs = []
+    if scraper_enabled():
+        configs.append({"id": "scraper", "label": "MISP scraper", "url": config.MISP_URL,
+                        "api_key": config.MISP_KEY, "verify_tls": config.MISP_VERIFYCERT})
+    return configs + [s for s in getattr(config, "MISP_SERVERS", []) or [] if s.get("enabled", True)]
+
+
+def indicator_stat_servers():
+    """The server configs the pipeline counts indicators on: zsazsa's own store,
+    the scraper and every enabled collection-source server, each once. A server
+    without an API key is left out."""
+    return _distinct_servers([s for s in [_webapp_store_server()] if s] + _collection_servers())
 
 
 def indicator_feed_servers():
@@ -3096,6 +3150,8 @@ def _indicator_search_kwargs(filters):
         "include_context": True,
         "limit": indicator_limit(filters),
     }
+    if filters.get("value"):
+        kwargs["value"] = filters["value"]
     if filters.get("types"):
         kwargs["type_attribute"] = list(filters["types"])
     if filters.get("to_ids") in ("yes", "no"):
@@ -3157,7 +3213,7 @@ def _indicator_search_kwargs(filters):
 
 
 # The order the search arguments are written out in, for the card and the script.
-_PYMISP_ARG_ORDER = ["controller", "type_attribute", "to_ids", "published", "enforce_warninglist",
+_PYMISP_ARG_ORDER = ["controller", "value", "type_attribute", "to_ids", "published", "enforce_warninglist",
                      "org", "tags", "eventid", "timestamp", "date_from", "date_to",
                      "limit", "include_context", "pythonify"]
 
@@ -3297,7 +3353,8 @@ def _parse_attribute_rows(raw, server_id, server_label, server_url, filters):
         ts = a.get("timestamp")
         try:
             ts_epoch = int(ts) if ts else 0
-            ts_display = datetime.utcfromtimestamp(ts_epoch).strftime("%Y-%m-%d %H:%M") if ts_epoch else ""
+            ts_display = (datetime.fromtimestamp(ts_epoch, timezone.utc).strftime("%Y-%m-%d %H:%M")
+                          if ts_epoch else "")
         except (TypeError, ValueError):
             ts_epoch, ts_display = 0, ""
         event_id = a.get("event_id") or event.get("id", "")
@@ -3536,6 +3593,119 @@ def search_indicators(filters, server_ids=None, limit=None):
         raise RuntimeError(reason)
     rows.sort(key=lambda r: r["_ts"], reverse=True)
     return rows
+
+
+# An indicator lookup from a report answers with at most this many attributes.
+LOOKUP_LIMIT = 50
+
+
+def lookup_servers():
+    """The servers an indicator in a report can be looked up on, as id, label
+    and url: the scraper and every enabled MISP server of the data collection,
+    each once. Not zsazsa's own store. Config only, no request."""
+    return [{"id": _server_id(s), "label": s.get("label") or s["url"], "url": s["url"].rstrip("/")}
+            for s in _distinct_servers(_collection_servers())]
+
+
+def lookup_server_label(server):
+    """How a lookup names where it looked: a server's label, "every server" for
+    "all", or None for a server it cannot look on."""
+    if server == "all":
+        return "every server"
+    return next((s["label"] for s in lookup_servers() if s["id"] == server), None)
+
+
+def lookup_indicator(value, server="all"):
+    """The to_ids attributes of published events that hold this value, on one
+    server, by its id, or on "all".
+
+    Returns (rows, more, failures): the indicator feed's rows, newest first and
+    at most LOOKUP_LIMIT, each linking to the event on the server it came from;
+    whether a server had more; and the servers that did not answer. zsazsa's own
+    records are left out, as in a feed. When no server answers it raises.
+    """
+    servers = [s for s in _distinct_servers(_collection_servers()) if server in ("all", _server_id(s))]
+    if not servers:
+        raise RuntimeError("no MISP server to look it up on")
+    kwargs = _indicator_search_kwargs({"value": value, "to_ids": "yes", "published": "yes", "limit": LOOKUP_LIMIT})
+    rows, failures, more, seen = [], [], False, set()
+    for s in servers:
+        sid, label = _server_id(s), s.get("label") or s["url"]
+        try:
+            attrs = _attributes_from(_feed_client(s).search(**kwargs))
+        except Exception as exc:
+            logger.warning("Indicator lookup failed on server %r: %s", sid, exc)
+            failures.append(f"{label} {_server_failure(exc)}")
+            continue
+        more = more or len(attrs) >= LOOKUP_LIMIT
+        # The same event synced to two servers is one answer, from the first.
+        for row in _parse_attribute_rows(attrs, sid, label, s["url"].rstrip("/"), {}):
+            key = (row["event_uuid"], row["type"], row["value"])
+            if key not in seen:
+                seen.add(key)
+                # What a product's text it goes into has to be cleared for.
+                row["tlp"] = event_tlp(row["tags"])
+                # Without a tag it counts as amber, and the page says it has none.
+                row["tlp_tagged"] = any(t.lower().startswith("tlp:") for t in row["tags"])
+                rows.append(row)
+    if len(failures) == len(servers):
+        raise RuntimeError("; ".join(failures))
+    rows.sort(key=lambda r: r["_ts"], reverse=True)
+    return rows[:LOOKUP_LIMIT], more or len(rows) > LOOKUP_LIMIT, failures
+
+
+def _md_cell(text) -> str:
+    """Text from MISP for a Markdown table cell: on one line, and nothing in it
+    read as Markdown or HTML where the report is shown."""
+    return re.sub(r"([\\`*_{}\[\]()<>#!|~])", r"\\\1", " ".join(str(text or "").split()))
+
+
+def lookup_report_content(value, where, rows, more, failures=(), heading=True) -> str:
+    """The Markdown of a lookup: what was asked, where and when, the servers
+    that did not answer, and the answer as the page showed it. As a report
+    added to an event it has a heading; put into a product's text it has not."""
+    when = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    asked = f"Looked up on {_md_cell(where)} on {when}, in published events, attributes with to_ids set."
+    lines = ([f"# Lookup of {_md_cell(value)}", "", asked, ""] if heading
+             else [f"**Lookup of {_md_cell(value)}.** {asked}", ""])
+    lines += [f"{_md_cell(f)}, so it is not in this answer." for f in failures] + ([""] if failures else [])
+    if not rows:
+        return "\n".join(lines + ["Nothing found."]) + "\n"
+    lines += ["| Event ID | Event title | Creator org | Value | Event date | Attribute timestamp | Type | Server |",
+              "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+    for r in rows:
+        event = _md_cell(r["event_id"])
+        if r["event_url"].startswith(("https://", "http://")):
+            event = f"[{event}]({r['event_url']})"
+        lines.append("| " + " | ".join([event] + [_md_cell(r[f]) for f in (
+            "event_title", "creator_org", "value", "event_date", "attribute_timestamp", "type", "server_label")]) + " |")
+    if more:
+        lines += ["", f"The answer stops at {LOOKUP_LIMIT} attributes; there are more."]
+    return "\n".join(lines) + "\n"
+
+
+def cve_report_content(cve_id, info, heading=True) -> str:
+    """The Markdown of a CVE lookup at Vulnerability-Lookup, as a report added to
+    an event (with a heading) or put into a product's text (without)."""
+    when = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    facts = [("CVSS", " ".join(x for x in (info.get("cvss_score"), info.get("cvss_severity")) if x)),
+             ("CVSS vector", info.get("cvss_vector")), ("CISA KEV", info.get("cisa_kev")),
+             ("Exploit", info.get("exploit_availability")),
+             ("Affected", ", ".join(info.get("products") or [])), ("Versions", ", ".join(info.get("versions") or [])),
+             ("Weakness", ", ".join(info.get("cwes") or []))]
+    asked = f"Looked up at Vulnerability-Lookup (vulnerability.circl.lu) on {when}."
+    lines = [f"# {cve_id}", "", asked, ""] if heading else [f"**{cve_id}.** {asked}", ""]
+    if not info:
+        return "\n".join(lines + ["Vulnerability-Lookup does not have it."]) + "\n"
+    if info.get("title"):
+        lines += [_md_cell(info["title"]), ""]
+    if info.get("description"):
+        lines += [_md_cell(info["description"]), ""]
+    lines += [f"- **{name}:** {_md_cell(text)}" for name, text in facts if text]
+    refs = [u for u in info.get("references") or [] if str(u).startswith(("https://", "http://"))]
+    if refs:
+        lines += ["", "References:", ""] + [f"- <{u}>" for u in refs if not any(c in u for c in "<> ")]
+    return "\n".join(lines) + "\n"
 
 
 def count_indicators(filters, server_ids=None, cap=100000):
@@ -3794,12 +3964,12 @@ def girs_distributed_to_stakeholder(stakeholder_uuid, stakeholder_name="", stake
     ]
 
 
-def active_requirement_counts(stakeholder, requirements):
-    """(owned, listed): how many of the active PIRs or GIRs in ``requirements``
-    the stakeholder owns, and how many more have it in their distribution."""
-    active = [r for r in requirements if r.status == "Active"]
-    owned = sum(1 for r in active if r.owner_uuid == stakeholder.uuid)
-    listed = sum(1 for r in active if r.owner_uuid != stakeholder.uuid and _matches_distribution_entry(
+def requirement_counts(stakeholder, requirements):
+    """(owned, listed): how many of the PIRs or GIRs in ``requirements`` the
+    stakeholder owns, and how many more have it in their distribution, whatever
+    their status, as the stakeholder's own page lists them."""
+    owned = sum(1 for r in requirements if r.owner_uuid == stakeholder.uuid)
+    listed = sum(1 for r in requirements if r.owner_uuid != stakeholder.uuid and _matches_distribution_entry(
         r.distribution, stakeholder.uuid, stakeholder.name, stakeholder.email))
     return owned, listed
 
@@ -3826,17 +3996,25 @@ def products_for_stakeholder(stakeholder, pirs, girs, limit=20):
     distribution of. A product is listed when it answers one of those PIRs, or
     its title or a tag names one of them, or when it is an approved alert or
     advisory, or a published briefing, of a type the stakeholder subscribes to.
+    Only products last changed on or after the day the stakeholder was created
+    are listed, so a new stakeholder does not start with the products from
+    before them.
     """
     needles = {p.pir_id for p in pirs} | {g.gir_id for g in girs} | {r.uuid for r in pirs + girs}
     needles.discard("")
+    subscribed_products = set(stakeholder.products)
     events = []
-    if needles:
+    if needles or subscribed_products:
+        filters = {}
+        if stakeholder.created_at:
+            filters["timestamp"] = int(stakeholder.created_at.replace(tzinfo=timezone.utc).timestamp())
         try:
-            events = _search_all(_misp(), tags=['zsazsa:ctiproduct="%"'], metadata=False, pythonify=True)
+            events = _search_all(_misp(), tags=['zsazsa:ctiproduct="%"'], metadata=False, pythonify=True, **filters)
         except Exception as exc:
             logger.warning("products_for_stakeholder MISP search failed: %s", exc)
         if isinstance(events, dict):
             events = []
+    changed_since = {ev.uuid for ev in events}
 
     matches = []
     for ev in events:
@@ -3856,9 +4034,8 @@ def products_for_stakeholder(stakeholder, pirs, girs, limit=20):
                 product_type=ptype,
                 misp_url=f"{config.MISP_WEBAPP_URL}/events/view/{ev.uuid}",
             ))
-    # Include directly delivered products for subscribed product types.
-    subscribed_products = set(stakeholder.products)
 
+    # Include directly delivered products for subscribed product types.
     if "Daily threat briefing" in subscribed_products:
         for briefing in list_briefings():
             if getattr(briefing, "review_state", "") != BRIEFING_REVIEW_PUBLISHED:
@@ -3910,7 +4087,7 @@ def products_for_stakeholder(stakeholder, pirs, girs, limit=20):
     deduped = []
     seen = set()
     for item in sorted(matches, key=lambda r: (r.date or ""), reverse=True):
-        if item.uuid in seen:
+        if item.uuid in seen or item.uuid not in changed_since:
             continue
         seen.add(item.uuid)
         deduped.append(item)
@@ -3934,9 +4111,8 @@ FIA_REVIEW_STATES = [
 ]
 
 FIA_AUDIENCES = list(STAKEHOLDER_ROLES)
-FIA_TLP_LEVELS = ["clear", "green", "amber", "amber+strict", "red"]
 # Least to most restrictive, so a clearance covers every level at or below its own.
-_TLP_RANK = {level: i for i, level in enumerate(FIA_TLP_LEVELS)}
+_TLP_RANK = {level: i for i, level in enumerate(TLP_LEVELS)}
 FIA_RELIABILITIES = ["A", "B", "C", "D", "E", "F"]
 FIA_CREDIBILITIES = ["1", "2", "3", "4", "5", "6"]
 
@@ -4172,6 +4348,9 @@ def format_event_attributes_text(event) -> str:
 
     report_texts = []
     for r in live_reports(event):
+        # A lookup lists other events, whatever their TLP: not story text.
+        if (getattr(r, "name", "") or "").startswith(LOOKUP_REPORT_PREFIX):
+            continue
         content = (getattr(r, "content", "") or "").strip()
         if content:
             report_texts.append(content)
@@ -4320,19 +4499,28 @@ def _collection_source_ns(event):
         description=_obj_attr(obj, "description"),
         enabled=_obj_attr(obj, "enabled") != "false",
         source_reliability=source_reliability,
+        # The organisation's own: its incidents and the detections of its SOC/CSIRT.
+        internal=_obj_attr(obj, "internal") == "true",
     )
     return ns
 
 
-def list_collection_sources():
-    """Return all manual collection source registry entries."""
+def list_collection_sources(strict=False):
+    """Return all manual collection source registry entries.
+
+    An empty list when MISP cannot be searched. With ``strict`` that raises
+    instead, also when the search stopped part-way, for a caller that has to
+    tell a registry it could not read from one that has no sources.
+    """
     misp = _misp()
     try:
-        events = _search_all(misp, tags=[TAG_COLLECTION_SOURCE],
+        events = _search_all(misp, strict=strict, tags=[TAG_COLLECTION_SOURCE],
                              metadata=False, pythonify=True)
         if isinstance(events, dict):
             return []
     except Exception:
+        if strict:
+            raise
         return []
     result = []
     for ev in events or []:
@@ -4363,6 +4551,7 @@ def _collection_source_obj(data: dict, enabled: bool = True):
     _oa(obj, "description", data.get("description", ""))
     _oa(obj, "source-reliability", data.get("source_reliability", ""))
     _oa(obj, "enabled", "true" if enabled else "false")
+    _oa(obj, "internal", "true" if data.get("internal") else "")
     return obj
 
 
@@ -4430,6 +4619,7 @@ def toggle_collection_source(uuid, enabled: bool):
         "location": _obj_attr(old_obj, "location"),
         "description": _obj_attr(old_obj, "description"),
         "source_reliability": _obj_attr(old_obj, "source-reliability"),
+        "internal": _obj_attr(old_obj, "internal") == "true",
     }
     _sync_object_attributes(misp, ev, "zsazsa-collection-source",
                             _collection_source_obj(data, enabled=enabled), "collection source")
@@ -4538,6 +4728,14 @@ def _fill_manual_collection_event(misp, created, data: dict, info: str) -> None:
     if slug:
         _tag_local(misp, uuid, f'zsazsa:source="{slug}"')
 
+    reliability = (data.get("source_reliability") or "").strip().upper()
+    if reliability in FIA_RELIABILITIES:
+        _tag_local(misp, uuid, f'admiralty-scale:source-reliability="{reliability.lower()}"')
+
+    credibility = (data.get("information_credibility") or "").strip()
+    if credibility in FIA_CREDIBILITIES:
+        _tag_local(misp, uuid, f'admiralty-scale:information-credibility="{credibility}"')
+
     # A requirement keeps its techniques on its object, so _build_scope_tags
     # leaves them out; a source event has them as galaxy tags.
     techniques = data.get("mitre_attack_techniques") or []
@@ -4609,19 +4807,22 @@ def _fill_manual_collection_event(misp, created, data: dict, info: str) -> None:
 
     summary = (data.get("summary") or "").strip()
     if summary:
-        add_ai_summary_report(misp, created.id, info or "Manual entry", summary)
+        add_own_report(misp, created.id, info or "Manual entry", summary)
 
 
-def add_ai_summary_report(misp, event_id, title: str, summary: str, distribution: int = 5,
-                          prefix: str = AI_SUMMARY_PREFIX) -> None:
-    """Add an AI summary to an event as a report named by ``prefix``, which is
-    how the collection page and the briefing recognise one."""
+def add_own_report(misp, event_id, title: str, content: str, distribution: int = 5,
+                   prefix: str = AI_SUMMARY_PREFIX) -> str:
+    """Add a report zsazsa wrote to an event, named by ``prefix``, which is how
+    the collection page and the briefing tell it from the article: an AI
+    summary, or with LOOKUP_REPORT_PREFIX an indicator lookup. Returns the
+    report's name."""
     from pymisp import MISPEventReport
     report = MISPEventReport()
     report.name = f"{prefix} {title[:80]}"
-    report.content = summary
+    report.content = content
     report.distribution = distribution
-    _check(misp.add_event_report(event_id, report), "add AI summary report")
+    _check(misp.add_event_report(event_id, report), f"add {prefix} report")
+    return report.name
 
 
 NEWSLETTER_PENDING_TAG = 'zsazsa:newsletter-status="pending-review"'
@@ -4632,6 +4833,16 @@ _NEWSLETTER_REPORT_PREFIX = "Newsletter source: "
 # Records which parser produced a newsletter, so the review screen can re-parse
 # even when the source name differs from the parser name.
 _NEWSLETTER_PARSER_TAG_PREFIX = 'zsazsa:newsletter-parser='
+
+
+def _newsletter_parser(event) -> str:
+    """The parser a newsletter event is tagged with, or "" for one archived
+    before newsletters were tagged so."""
+    for tag in getattr(event, "tags", []) or []:
+        name = getattr(tag, "name", "") or ""
+        if name.startswith(_NEWSLETTER_PARSER_TAG_PREFIX):
+            return name[len(_NEWSLETTER_PARSER_TAG_PREFIX):].strip().strip('"')
+    return ""
 
 
 def _add_scraper_link(misp, event_ref, url: str) -> None:
@@ -4700,8 +4911,9 @@ def create_newsletter_event(source: str, raw_email: str, report_title: str = "",
 
 def list_pending_newsletters() -> list[dict]:
     """Newsletter events archived but awaiting manual review before their articles
-    are pushed. Returns lightweight dicts (uuid, info, date, empty), where empty
-    says the parser found no articles in the mail."""
+    are pushed. Returns lightweight dicts (uuid, info, date, empty, parser), where
+    empty says the parser found no articles in the mail and parser names the
+    newsletter, or is "" for one archived before newsletters were tagged so."""
     misp = _misp()
     try:
         events = _search_all(misp, tags=[NEWSLETTER_PENDING_TAG],
@@ -4714,12 +4926,11 @@ def list_pending_newsletters() -> list[dict]:
         # one of them means newsletters are waiting that nobody will see.
         logger.exception("could not list pending newsletters")
         return []
-    out = [
-        {"uuid": ev.uuid, "info": getattr(ev, "info", "") or "", "date": str(getattr(ev, "date", "")),
-         "empty": any(getattr(t, "name", "") == NEWSLETTER_EMPTY_TAG
-                      for t in getattr(ev, "tags", []) or [])}
-        for ev in events or []
-    ]
+    out = []
+    for ev in events or []:
+        tags = [getattr(t, "name", "") or "" for t in getattr(ev, "tags", []) or []]
+        out.append({"uuid": ev.uuid, "info": getattr(ev, "info", "") or "", "date": str(getattr(ev, "date", "")),
+                    "empty": NEWSLETTER_EMPTY_TAG in tags, "parser": _newsletter_parser(ev)})
     out.sort(key=lambda n: n["date"], reverse=True)
     return out
 
@@ -4741,12 +4952,7 @@ def get_newsletter_for_review(uuid: str) -> dict | None:
     except Exception:
         logger.exception("could not read newsletter %s for review", uuid)
         return None
-    parser = ""
-    for tag in getattr(event, "tags", []) or []:
-        name = getattr(tag, "name", "") or ""
-        if name.startswith(_NEWSLETTER_PARSER_TAG_PREFIX):
-            parser = name[len(_NEWSLETTER_PARSER_TAG_PREFIX):].strip().strip('"')
-            break
+    parser = _newsletter_parser(event)
     for rep in reports:
         name = getattr(rep, "name", "") or ""
         if name.startswith(_NEWSLETTER_REPORT_PREFIX):
@@ -4790,7 +4996,7 @@ _DATA_COLLECTION_SOURCE_TAG_PREFIX = "scraper:data-collection-source:"
 def data_collection_source_counts() -> list[dict]:
     """Live event count per data-collection-source on the scraper MISP.
 
-    Returns ``[{"source_feed": name, "n": count}, ...]`` sorted by count, read
+    Returns ``[{"source_feed": name, "tag": tag, "n": count}, ...]`` sorted by count, read
     from MISP's tag statistics in a single call so it reflects the actual events
     carrying each ``scraper:data-collection-source`` tag rather than the
     analyser's processing log. Returns ``[]`` if there is no scraper or the
@@ -4817,9 +5023,37 @@ def data_collection_source_counts() -> list[dict]:
         # A tag no event has any more is no volume, and the panel scales its
         # bars by the busiest source.
         if n > 0:
-            rows.append({"source_feed": name[len(_DATA_COLLECTION_SOURCE_TAG_PREFIX):], "n": n})
+            rows.append({"source_feed": name[len(_DATA_COLLECTION_SOURCE_TAG_PREFIX):], "tag": name, "n": n})
     rows.sort(key=lambda r: r["n"], reverse=True)
     return rows
+
+
+_PRIMARY_SOURCE_TAG_PREFIX = "scraper:primary-data-collection-source:"
+_SCRAPER_HTTP_ERROR_TAG_PREFIX = "misp-scraper:HTTP="
+SCRAPER_SEEN_SOURCES_DAYS = 30
+
+
+def scraper_seen_sources(days=SCRAPER_SEEN_SOURCES_DAYS) -> list[dict]:
+    """The sites the scraper collected an article from in the last ``days`` days.
+
+    Returns ``[{"source": site, "n": events}, ...]`` sorted by site. An event the
+    scraper tagged with an HTTP error is left out, as it got no article there.
+    Raises when the scraper MISP cannot be searched in full.
+    """
+    since = (date.today() - timedelta(days=days)).isoformat()
+    # The HTTP error tag can be local, which a key with sync permission only
+    # gets when it asks for local tags.
+    events = _search_all(_scraper_misp(), strict=True, tags=[config.SCRAPER_MARKER_TAG], date_from=since,
+                         metadata=True, pythonify=True, excludeLocalTags=False)
+    counts = Counter()
+    for event in events:
+        tags = [t.name for t in event.tags]
+        if any(t.startswith(_SCRAPER_HTTP_ERROR_TAG_PREFIX) for t in tags):
+            continue
+        for t in tags:
+            if t.startswith(_PRIMARY_SOURCE_TAG_PREFIX):
+                counts[t[len(_PRIMARY_SOURCE_TAG_PREFIX):]] += 1
+    return [{"source": site, "n": n} for site, n in sorted(counts.items(), key=lambda kv: kv[0].lower())]
 
 
 def _manual_entry_event(uuid):
@@ -4894,6 +5128,360 @@ def get_manual_collection_event(uuid: str):
             for r in reports
         ],
     }
+
+
+# ── Imported reports ─────────────────────────────────────────────────────────
+#
+# A long report imported on Data collection is a zsazsa record: the PDF, what
+# was read from it (core.report_document) and the manifest of its stories are
+# attachments, and its object holds the details. The record is never a
+# collection event itself; each story made from it is one, a manual entry
+# under the source the report was imported under.
+#
+# The manifest is a file rather than an attribute: with the context of every
+# story it outgrows what MISP keeps in one. Its object names the attachment
+# that is current, and a save adds the new file before it drops the old one.
+
+TAG_REPORT_DOCUMENT = 'zsazsa:type="report-document"'
+REPORT_DOCUMENT_OBJECT = "zsazsa-report-document"
+REPORT_PDF_COMMENT = "zsazsa:report-pdf"
+REPORT_READING_COMMENT = "zsazsa:report-reading"
+REPORT_MANIFEST_COMMENT = "zsazsa:report-manifest"
+# The provider as a local tag, so Data collection can list one provider's
+# reports and stories with its tag filter.
+PROVIDER_TAG_PREFIX = "zsazsa:provider="
+_REPORT_FIELDS = ("title", "provider", "published", "collection_source", "source_reliability", "filename",
+                  "sha256", "source_url", "pages", "characters", "structure", "import_state", "stories",
+                  "manifest", "version")
+_REPORT_NUMBERS = ("pages", "characters", "stories", "version")
+_report_write_lock = threading.Lock()
+
+
+class ReportChanged(RuntimeError):
+    """The report was saved by someone else since the caller read it."""
+
+
+def provider_tag(name: str) -> str:
+    return f'{PROVIDER_TAG_PREFIX}"{name.strip().replace(chr(34), chr(39))}"'
+
+
+def _report_document_obj(data: dict):
+    obj = _build_obj(REPORT_DOCUMENT_OBJECT)
+    for field in _REPORT_FIELDS:
+        _oa(obj, field.replace("_", "-"), data.get(field))
+    return obj
+
+
+def _report_ns(event):
+    obj = _get_obj(event, REPORT_DOCUMENT_OBJECT)
+    if obj is None:
+        return None
+    files = {a.comment: a.uuid for a in getattr(event, "attributes", []) or []
+             if a.type == "attachment" and not getattr(a, "deleted", False)}
+    tlp = next((t.name[4:] for t in getattr(event, "tags", []) or [] if t.name.startswith("tlp:")), "")
+    misp_url = (getattr(config, "MISP_WEBAPP_URL", "") or "").rstrip("/")
+    return SimpleNamespace(
+        uuid=event.uuid, id=event.id, tlp=tlp,
+        misp_url=f"{misp_url}/events/view/{event.uuid}",
+        pdf=files.get(REPORT_PDF_COMMENT), reading=files.get(REPORT_READING_COMMENT),
+        **{field: _obj_attr(obj, field.replace("_", "-")) or "" for field in _REPORT_FIELDS
+           if field not in _REPORT_NUMBERS},
+        **{field: _obj_int(obj, field, 0) for field in _REPORT_NUMBERS},
+    )
+
+
+def _attach_file(misp, event_uuid, filename, file_bytes, comment, label):
+    import base64
+    attr = MISPAttribute()
+    attr.type = "attachment"
+    attr.category = "External analysis"
+    attr.value = filename
+    attr.data = base64.b64encode(file_bytes).decode("utf-8")
+    attr.comment = comment
+    attr.to_ids = False
+    return _check(misp.add_attribute(event_uuid, attr, pythonify=True), label).uuid
+
+
+def _attach_manifest(misp, event_uuid, manifest: dict, version: int) -> str:
+    """Attach a manifest under a name of its own version: MISP refuses an
+    attribute with the value of one the event has, and the new manifest is
+    attached before the one it replaces goes."""
+    return _attach_file(misp, event_uuid, f"manifest-{version}.json", json.dumps(manifest).encode("utf-8"),
+                        REPORT_MANIFEST_COMMENT, "attach the report's manifest")
+
+
+def create_report_document(data: dict, pdf: bytes, reading: dict, manifest: dict) -> str:
+    """Store an imported report with its PDF, what was read from it and the
+    manifest of its stories.
+
+    ``data`` holds the _REPORT_FIELDS but the manifest, and the TLP. Returns the
+    new event's UUID. When a step after creating the event fails, the event is
+    deleted again, so a retry does not find a half-stored copy under the same
+    sha256.
+    """
+    misp = _misp()
+    event = _make_event(f"[zsazsa:report] {data['title']}", extra_tags=[f"tlp:{data['tlp']}"])
+    if data.get("published"):
+        event.date = data["published"]
+    created = _check(misp.add_event(event, pythonify=True), "create report document")
+    try:
+        for tag in (TAG_REPORT_DOCUMENT, provider_tag(data["provider"])):
+            _tag_local(misp, created.uuid, tag)
+        _attach_file(misp, created.uuid, data["filename"], pdf, REPORT_PDF_COMMENT, "attach the report's PDF")
+        _attach_file(misp, created.uuid, "reading.json", json.dumps(reading).encode("utf-8"),
+                     REPORT_READING_COMMENT, "attach what was read from the report")
+        data = {**data, "manifest": _attach_manifest(misp, created.uuid, manifest, data["version"]),
+                "stories": len(manifest.get("stories", []))}
+        _check(misp.add_object(created.uuid, _report_document_obj(data), pythonify=True), "add report document object")
+    except Exception:
+        _delete_unfinished(misp, created.uuid, "report import")
+        raise
+    return created.uuid
+
+
+def get_report_document(uuid):
+    """An imported report, or None when ``uuid`` names any other event."""
+    event = _zsazsa_event(uuid, REPORT_DOCUMENT_OBJECT, TAG_REPORT_DOCUMENT)
+    return _report_ns(event) if event is not None else None
+
+
+def find_report_document(sha256: str):
+    """The UUID of the report imported from this very file, or None.
+
+    Raises when MISP cannot say, rather than letting a second copy be made.
+    """
+    found = _check(_misp().search(controller="events", value=sha256, tags=[TAG_REPORT_DOCUMENT],
+                                  pythonify=True), "look for an earlier import")
+    for event in found or []:
+        ns = _report_ns(event)
+        if ns and ns.sha256 == sha256:
+            return ns.uuid
+    return None
+
+
+def list_report_documents() -> list:
+    """Every imported report, the most recent import first."""
+    reports = [ns for ns in map(_report_ns, _tagged_events(TAG_REPORT_DOCUMENT)) if ns]
+    return sorted(reports, key=lambda ns: int(ns.id or 0), reverse=True)
+
+
+def delete_report_document(uuid: str):
+    """Delete an imported threat report: its PDF, what was read from it and its
+    manifest, never the events of the stories made from it."""
+    return _delete_record(uuid, REPORT_DOCUMENT_OBJECT, TAG_REPORT_DOCUMENT, "threat report")
+
+
+def report_providers(reports) -> list[str]:
+    """The providers of these reports, each once, in alphabetical order."""
+    names = {}
+    for ns in reports:
+        if ns.provider:
+            names.setdefault(ns.provider.casefold(), ns.provider)
+    return [names[k] for k in sorted(names)]
+
+
+def report_reading(ns) -> dict:
+    """What core.report_document read from the report's PDF."""
+    return json.loads(fetch_attachment(ns.reading).data.getvalue())
+
+
+def report_manifest(ns) -> dict:
+    """The stories of a report, as the import and the review left them."""
+    return json.loads(fetch_attachment(ns.manifest).data.getvalue())
+
+
+def report_pdf(ns) -> bytes:
+    return fetch_attachment(ns.pdf).data.getvalue()
+
+
+def _locked_report(uuid: str, version: int):
+    """The report's event and record, when it is still at ``version``."""
+    event = _zsazsa_event(uuid, REPORT_DOCUMENT_OBJECT, TAG_REPORT_DOCUMENT)
+    ns = _report_ns(event) if event is not None else None
+    if ns is None:
+        raise ValueError(f"report {uuid} not found")
+    if ns.version != version:
+        raise ReportChanged(f"report {uuid} is at version {ns.version}, not {version}")
+    return event, ns
+
+
+def save_report_manifest(uuid: str, manifest: dict, version: int, import_state: str = "") -> int:
+    """Store a new manifest of the report's stories over ``version``, and
+    return the version it is saved as.
+
+    Raises ReportChanged when the report was saved since, as
+    update_report_details does. The new file is attached before the record
+    names it and the old one goes, so a failure leaves the manifest that was.
+    """
+    misp = _misp()
+    with _report_write_lock:
+        event, ns = _locked_report(uuid, version)
+        new_file = _attach_manifest(misp, event.uuid, manifest, ns.version + 1)
+        data = {**{field: getattr(ns, field) for field in _REPORT_FIELDS}, "manifest": new_file,
+                "stories": len(manifest.get("stories", [])), "version": ns.version + 1}
+        if import_state:
+            data["import_state"] = import_state
+        try:
+            _sync_object_attributes(misp, event, REPORT_DOCUMENT_OBJECT, _report_document_obj(data), "report document")
+        except Exception:
+            _drop_manifest(misp, new_file, uuid)
+            raise
+        if ns.manifest:
+            _drop_manifest(misp, ns.manifest, uuid)
+    return data["version"]
+
+
+def _drop_manifest(misp, attr_uuid: str, report_uuid: str) -> None:
+    """Delete a manifest the record does not name, for good: a review and the
+    AI save one every few stories, and soft-deleted they would pile up in MISP.
+    The record names the current one, so a file left behind is only clutter."""
+    result = misp.delete_attribute(attr_uuid, hard=True)
+    if isinstance(result, dict) and "errors" in result and not _is_not_found(result):
+        logger.warning("threat report %s: could not delete the manifest %s: %s", report_uuid, attr_uuid,
+                       result["errors"])
+
+
+def update_report_details(uuid: str, details: dict, version: int):
+    """Change a report's title, provider, publication date or TLP.
+
+    ``version`` is the one the analyst's page was showing. When the report was
+    saved since, nothing is written and ReportChanged is raised, so the later
+    save cannot undo the earlier one without the analyst seeing it.
+    """
+    misp = _misp()
+    with _report_write_lock:
+        event, ns = _locked_report(uuid, version)
+        data = {field: getattr(ns, field) for field in _REPORT_FIELDS}
+        data.update({k: details[k] for k in ("title", "provider", "published")}, version=ns.version + 1)
+        _sync_object_attributes(misp, event, REPORT_DOCUMENT_OBJECT, _report_document_obj(data), "report document")
+        _check(misp.update_event({"Event": {"id": event.id, "info": f"[zsazsa:report] {data['title']}",
+                                            "date": data["published"] or str(event.date)}}), "rename report document")
+        _sync_tlp_tag(misp, event, details["tlp"])
+        wanted = provider_tag(data["provider"])
+        for tag in getattr(event, "tags", []) or []:
+            if tag.name.startswith(PROVIDER_TAG_PREFIX) and tag.name != wanted:
+                _check(misp.untag(event.uuid, tag.name), "remove the old provider tag")
+        if not _event_has_tag(event, wanted):
+            _tag_local(misp, event.uuid, wanted)
+    return get_report_document(uuid)
+
+
+# ── The stories of an imported report ────────────────────────────────────────
+#
+# Each story is a manual collection entry with the story object, linked to its
+# report by extends_uuid for MISP and by the local tag zsazsa:report="<uuid>"
+# for zsazsa: the analyser leaves every event with that tag alone
+# (analyser/sources.py), Data collection lists a report's stories by it, and
+# the threat landscape queue groups them by it. Its kind is a tag too, as the
+# queue reads it from the collection cache.
+
+REPORT_STORY_OBJECT = "zsazsa-report-story"
+REPORT_TAG_PREFIX = 'zsazsa:report="'
+REPORT_KIND_TAG_PREFIX = "zsazsa:report-kind="
+_STORY_FIELDS = ("report_uuid", "story_id", "kind", "period", "section", "pages", "blocks", "threat_type",
+                 "affected_assets", "impact", "motivation", "mitigation", "evidence")
+
+
+def report_tag(report_uuid: str) -> str:
+    return f'{REPORT_TAG_PREFIX}{report_uuid}"'
+
+
+def report_of(tag_names) -> str:
+    """The UUID of the report an event is a story of, or ""."""
+    return next((t[len(REPORT_TAG_PREFIX):-1] for t in tag_names if t.startswith(REPORT_TAG_PREFIX)), "")
+
+
+def story_kind(tag_names) -> str:
+    return next((t[len(REPORT_KIND_TAG_PREFIX):].strip('"') for t in tag_names
+                 if t.startswith(REPORT_KIND_TAG_PREFIX)), "")
+
+
+def story_event_uuid(report_uuid: str, story_id: str) -> str:
+    """The UUID a story's event is made with. The same for every try, so a
+    retry finds the event an earlier one made instead of making a second."""
+    return str(uuid5(UUID(report_uuid), story_id))
+
+
+def _context_values(context: dict, key: str) -> list:
+    return [v["value"] for v in context.get(key) or [] if v.get("value")]
+
+
+def _context_text(context: dict, key: str) -> str:
+    return (context.get(key) or {}).get("text") or ""
+
+
+def _story_values(report, story: dict) -> dict:
+    """The story object's fields, by their names in _STORY_FIELDS."""
+    context = story.get("context") or {}
+    first, last = story["pages"]
+    return {
+        "report_uuid": report.uuid, "story_id": story["id"], "kind": story["kind"],
+        "period": context.get("period"), "section": " › ".join(story.get("path") or []),
+        "pages": str(first) if first == last else f"{first}-{last}",
+        "blocks": f"{story['start']}-{story['end'] - 1}",
+        "threat_type": (context.get("threat_type") or {}).get("value"),
+        **{key: _context_text(context, key) for key in ("affected_assets", "impact", "motivation", "mitigation")},
+        "evidence": json.dumps(context) if context else "",
+    }
+
+
+def _report_story_obj(values: dict):
+    obj = _build_obj(REPORT_STORY_OBJECT)
+    for field in _STORY_FIELDS:
+        _oa(obj, field.replace("_", "-"), values.get(field))
+    return obj
+
+
+def create_report_story(report, story: dict, text: str) -> tuple[str, bool]:
+    """Make the collection event of one story of a report.
+
+    Returns its UUID, and whether it was made now: an event an earlier try
+    made is left as it is. One that cannot be made whole is deleted again.
+    """
+    misp = _misp()
+    uuid = story_event_uuid(report.uuid, story["id"])
+    existing = misp.get_event(uuid, pythonify=True)
+    if not isinstance(existing, dict):
+        return uuid, False
+    if not _is_not_found(existing):
+        _check(existing, "look for the story's event")
+    context = story.get("context") or {}
+    data = {
+        "source": report.collection_source, "title": story["title"], "tlp": report.tlp or "amber",
+        "source_reference": report.source_url, "source_provider": report.provider,
+        "source_reliability": report.source_reliability, "summary": context.get("summary") or "",
+        "description": text,
+        **{key: _context_values(context, key) for key in ("geographic_scope", "sectors", "threat_actors")},
+        "mitre_attack_techniques": _context_values(context, "techniques"),
+    }
+    event = _make_event(story["title"], extra_tags=[f"tlp:{data['tlp']}"])
+    event.uuid = uuid
+    event.extends_uuid = report.uuid
+    if report.published:
+        event.date = report.published
+    created = _check(misp.add_event(event, pythonify=True), "create a story's event")
+    try:
+        # The report's tag before the manual entry's, which is what the
+        # analyser looks for: it must never find a story without it.
+        for tag in (report_tag(report.uuid), f'{REPORT_KIND_TAG_PREFIX}"{story["kind"]}"', provider_tag(report.provider)):
+            _tag_local(misp, created.uuid, tag)
+        _fill_manual_collection_event(misp, created, data, story["title"])
+        _check(misp.add_object(created.uuid, _report_story_obj(_story_values(report, story)), pythonify=True),
+               "add story object")
+    except Exception:
+        _delete_unfinished(misp, created.uuid, "story")
+        raise
+    return uuid, True
+
+
+def report_story_details(event_uuid: str) -> dict:
+    """The fields of a story's object, by their names in _STORY_FIELDS, or {}
+    when the event is no story. For a threat landscape entry made from it."""
+    event = _manual_entry_event(event_uuid)
+    obj = _get_obj(event, REPORT_STORY_OBJECT) if event is not None else None
+    if obj is None:
+        return {}
+    return {field: _obj_attr(obj, field.replace("_", "-")) or "" for field in _STORY_FIELDS}
 
 
 def _join_lines(items):
@@ -5109,17 +5697,17 @@ FIA_ASSESSMENT_FIELDS = [
     ("likely_impact", "Likely impact"),
     ("affected_assets", "Affected assets"),
     ("actor_types", "Threat actor types"),
-    ("actor_context", "Threat actor context"),
 ]
 
 
 def fia_assessment_rows(fia):
     """Return the (label, value) pairs of "Why it matters" that were filled in.
 
-    An assessment left blank says nothing, so it is dropped rather than carried
+    An assessment left blank says nothing, so it is dropped rather than shown
     as "unspecified". The alert page, the review queue, the PDF and the markdown
-    every notification is built from all show the same four, so they decide what
-    to leave out here rather than each repeating the rule.
+    every notification is built from all show the same three, so they decide
+    what to leave out here rather than each repeating the rule. The threat actor
+    context is Markdown, so each of them shows it as a block of its own.
     """
     rows = []
     for field, label in FIA_ASSESSMENT_FIELDS:
@@ -5152,14 +5740,18 @@ def render_fia_markdown(fia, fia_id=None, include_source_links=False, preview_ur
     source_refs = source_event_urls(source_uuids, source_hints)
     source_links = source_event_link_urls(source_uuids, source_hints) if include_source_links else []
 
-    # The write-up is markdown the analyst wrote, and follows the bullets it
-    # expands on. With neither, the section has nothing to say and is dropped.
+    # The threat actor context and the write-up are markdown the analyst wrote,
+    # and follow the bullets they expand on. With none of them, the section has
+    # nothing to say and is dropped. Their headings go under its own.
     why_it_matters = [f"- **{label}:** {value}" for label, value in fia_assessment_rows(fia)]
+    actor_context = (fia.actor_context or "").strip()
+    if actor_context:
+        why_it_matters += ["", "**Threat actor context:**", "", nest_headings(actor_context)]
     write_up = (fia.write_up or "").strip()
     if write_up:
         if why_it_matters:
             why_it_matters.append("")
-        why_it_matters.append(write_up)
+        why_it_matters.append(nest_headings(write_up))
     why_it_matters_section = (
         ["## Why it matters", "", *why_it_matters, "", "---", ""] if why_it_matters else []
     )
@@ -5177,7 +5769,7 @@ def render_fia_markdown(fia, fia_id=None, include_source_links=False, preview_ur
         "",
         "## Summary",
         "",
-        fia.summary or "_No summary provided._",
+        nest_headings(fia.summary) or "_No summary provided._",
         "",
         f"**Action required:** {fia.action_required or '_To be defined._'}",
         "",
@@ -5185,7 +5777,7 @@ def render_fia_markdown(fia, fia_id=None, include_source_links=False, preview_ur
         "",
         "## What happened",
         "",
-        bullets(fia.what_happened),
+        nest_headings("\n".join(fia.what_happened or [])) or "_None recorded._",
         "",
         f"**Source:** {fia.source_description or 'unspecified'}",
         f"**Source reliability:** {fia.source_reliability or 'F'}",
@@ -5255,7 +5847,7 @@ def render_fia_markdown(fia, fia_id=None, include_source_links=False, preview_ur
         ])
     intelligence_gaps = (getattr(fia, "intelligence_gaps", "") or "").strip()
     if intelligence_gaps:
-        parts.extend(["", "---", "", "## Intelligence gaps", "", intelligence_gaps])
+        parts.extend(["", "---", "", "## Intelligence gaps", "", nest_headings(intelligence_gaps)])
     if fia.feedback_deadline:
         parts.extend([
             "",
@@ -5272,30 +5864,28 @@ def render_fia_markdown(fia, fia_id=None, include_source_links=False, preview_ur
     return "\n".join(parts)
 
 
-def _delete_fia_reports(misp, event):
-    """Remove rendered FIA reports (name starts with 'FIA-') from the event.
+def _delete_product_reports(misp, event, prefix):
+    """Remove a product's rendered reports, named after its id ("FIA-", "VEA-",
+    "DER-"), from its event.
 
     Hard-delete: a soft delete leaves the report attached with deleted=True,
     where it would linger and accumulate on every re-render.
     """
     for r in getattr(event, "event_reports", []) or []:
-        if getattr(r, "deleted", False):
-            continue
-        name = getattr(r, "name", "") or ""
-        if name.startswith("FIA-"):
+        if not getattr(r, "deleted", False) and (getattr(r, "name", "") or "").startswith(prefix):
             try:
                 misp.delete_event_report(r.id, hard=True)
             except Exception as exc:
                 logger.warning("delete event report %s failed: %s", r.id, exc)
 
 
-def _write_fia_report(misp, event_uuid, fia_id, content):
+def _write_product_report(misp, event_uuid, product_id, content):
     from pymisp import MISPEventReport
     er = MISPEventReport()
-    er.name = fia_id
+    er.name = product_id
     er.content = content
     er.distribution = 0
-    _check(misp.add_event_report(event_uuid, er), "add FIA report")
+    _check(misp.add_event_report(event_uuid, er), f"add {product_id} report")
 
 
 def list_fias(review_state=None, strict=False):
@@ -5339,11 +5929,12 @@ def get_fia(uuid):
     return None if event is None else _fia_ns(event)
 
 
-def create_fia(data):
+def create_fia(data, creator=""):
     """Create a Flash Intel Alert as a MISP event.
 
     Returns (uuid, fia_id). The FIA id is derived from the MISP event id so
-    it is unique without a separate counter.
+    it is unique without a separate counter. ``creator`` names who made it
+    when that is not the user of the request, as for the analyser.
     """
     misp = _misp()
     title = (data.get("title") or "").strip() or "Untitled"
@@ -5371,13 +5962,13 @@ def create_fia(data):
 
     fia_id = _fia_id_from_event_id(result.id)
     data["fia_id"] = fia_id
-    data["creator"] = misp_session.current_user_email()
+    data["creator"] = creator or misp_session.current_user_email()
     if data["review_state"] == FIA_REVIEW_APPROVED:
-        data["approved_by"] = misp_session.current_user_email()
+        data["approved_by"] = creator or misp_session.current_user_email()
     try:
         _check(misp.add_object(_event_ref(result), _fia_obj(data)), "add FIA object")
         fia = _fia_ns(_check(misp.get_event(uuid, pythonify=True), "read the new FIA"))
-        _write_fia_report(misp, uuid, fia_id, render_fia_markdown(fia, fia_id))
+        _write_product_report(misp, uuid, fia_id, render_fia_markdown(fia, fia_id))
     except Exception:
         _delete_unfinished(misp, uuid, "FIA")
         raise
@@ -5387,7 +5978,7 @@ def create_fia(data):
     return uuid, fia_id
 
 
-def update_fia(uuid, data):
+def update_fia(uuid, data, approver=""):
     """Update the FIA object on the event and re-render the report."""
     misp = _misp()
     event = _zsazsa_event(uuid, "zsazsa-flash-intel", config.TAG_FLASH_INTEL)
@@ -5402,7 +5993,7 @@ def update_fia(uuid, data):
     old_review_state = _obj_attr(old, "review-state") if old else None
     new_review_state = data.get("review_state", FIA_REVIEW_DRAFT)
     if new_review_state == FIA_REVIEW_APPROVED and old_review_state != FIA_REVIEW_APPROVED:
-        data["approved_by"] = misp_session.current_user_email()
+        data["approved_by"] = approver or misp_session.current_user_email()
     else:
         data.setdefault("approved_by", _obj_attr(old, "approved-by") or "")
     if old:
@@ -5437,14 +6028,14 @@ def update_fia(uuid, data):
 
     # Re-render report
     refreshed = misp.get_event(uuid, pythonify=True)
-    _delete_fia_reports(misp, refreshed)
+    _delete_product_reports(misp, refreshed, "FIA-")
     fia = _fia_ns(refreshed)
-    _write_fia_report(misp, uuid, fia_id, render_fia_markdown(fia, fia_id))
+    _write_product_report(misp, uuid, fia_id, render_fia_markdown(fia, fia_id))
     _retag_product_sources("flash-intel", before, _sources_of(fia), flash_intel_source_uuids)
     return uuid, fia_id
 
 
-def set_fia_review_state(uuid, state, reason=None):
+def set_fia_review_state(uuid, state, reason=None, approver=""):
     """Update the FIA's review-state attribute and the workflow:state tag."""
     if state not in FIA_REVIEW_STATES:
         raise ValueError(f"invalid review state: {state}")
@@ -5493,13 +6084,14 @@ def set_fia_review_state(uuid, state, reason=None):
         "review_state": state,
         "rejection_reason": reason or fia.rejection_reason,
     }
-    update_fia(uuid, payload)
+    update_fia(uuid, payload, approver=approver)
 
 
-def publish_fia(uuid):
+def publish_fia(uuid, approver=""):
     """Mark the FIA approved, set workflow=complete, publish the MISP event.
-    False when MISP refused to publish it."""
-    set_fia_review_state(uuid, FIA_REVIEW_APPROVED)
+    False when MISP refused to publish it. ``approver`` names who approved it
+    when that is not the user of the request, as for the analyser."""
+    set_fia_review_state(uuid, FIA_REVIEW_APPROVED, approver=approver)
     return publish_event(_misp(), uuid, f"FIA {uuid}")
 
 
@@ -5628,8 +6220,9 @@ def scope_stats() -> list[dict]:
 
     Returns one entry per category: {"label", "attr", "items", "total", "distinct"},
     where items is [{"value", "count", "entries"}] sorted by count descending and
-    entries is the [{"kind", "label", "uuid"}] the value was counted from. Values
-    that differ only in case are one value, and a record counts once for it.
+    entries is the [{"kind", "label", "uuid", "retired"}] the value was counted
+    from, retired being true for a retired PIR or GIR. Values that differ only in
+    case are one value, and a record counts once for it.
     """
     # Entity types that carry scope, with the description shown in the drill-down
     # list. The kind is what the template maps to a detail page.
@@ -5649,6 +6242,7 @@ def scope_stats() -> list[dict]:
                     "kind": kind,
                     "label": describe(entity).strip() or entity.uuid,
                     "uuid": entity.uuid,
+                    "retired": kind in ("pir", "gir") and getattr(entity, "status", "") == "Retired",
                 }))
         except Exception:
             logger.warning("scope_stats: %s failed", fetch.__name__)
@@ -5873,7 +6467,7 @@ _PRODUCT_FILTERS = {
     "review_state": lambda product, value: product.review_state == value,
     "status": lambda product, value: product.status == value,
     "priority": lambda product, value: product.priority == value,
-    "tlp": lambda product, value: product.tlp.lower() == value.lower(),
+    "tlp": lambda product, value: tlp_of(product) == value.upper(),
     "audience": lambda product, value: has_audience(product, value),
     "exploitation": lambda product, value: vea_exploitation(product) == value,
 }
@@ -5933,42 +6527,6 @@ def recipient_preview(product_type: str, tlp: str, audience_str: str) -> list:
     return result
 
 
-def export_focus_points_to_file():
-    """Build focus points from active PIR/GIR requirements.
-
-    Maps focus point categories to the organisation-wide keys used by AI helpers:
-      Geography  -> geographies
-      Sector     -> sectors
-      Technology -> technologies
-      Threat Type -> threat_types
-      Threat Actor -> threat_actors
-    """
-    cat_map = {
-        "Geography": "geographies",
-        "Sector": "sectors",
-        "Technology": "technologies",
-        "Threat Type": "threat_types",
-        "Threat Actor": "threat_actors",
-    }
-    result = {v: [] for v in cat_map.values()}
-    seen = {v: set() for v in cat_map.values()}
-
-    for req in list_pirs() + list_girs():
-        if getattr(req, "status", "") == "Retired":
-            continue
-        for fp in getattr(req, "focus_points", []):
-            key = cat_map.get(fp.category)
-            if not key:
-                continue
-            v = (fp.value or "").strip()
-            if v and v.lower() not in seen[key]:
-                seen[key].add(v.lower())
-                result[key].append(v)
-
-    logger.info("focus points rebuilt from requirements: %s", {k: len(v) for k, v in result.items()})
-    return result
-
-
 # ── Vulnerability Exploitation Advisory (VEA) ────────────────────────────────
 
 
@@ -5985,14 +6543,6 @@ VEA_CISA_KEV = ["Yes", "No", "Unknown"]
 # What the list says of an advisory's exploitation, and filters it on: seen
 # exploited, listed by CISA as known exploited, or else how far an exploit is.
 VEA_EXPLOITATION = ["Active", "KEV listed"] + VEA_EXPLOIT_AVAILABILITY
-
-
-def vea_exploitation(vea):
-    if "yes" in (vea.observed_exploitation or "").lower():
-        return "Active"
-    if vea.cisa_kev == "Yes":
-        return "KEV listed"
-    return vea.exploit_availability or "Unknown"
 
 
 def _vea_obj(data):
@@ -6131,6 +6681,16 @@ def _vea_ns(event):
     )
 
 
+def vea_exploitation(vea) -> str:
+    """How far a CVE of an advisory is exploited: "Active" when exploitation was
+    observed, "KEV listed", or what is known of an exploit."""
+    if "yes" in (vea.observed_exploitation or "").lower():
+        return "Active"
+    if vea.cisa_kev == "Yes":
+        return "KEV listed"
+    return vea.exploit_availability or "Unknown"
+
+
 def _vea_id_from_event_id(event_id):
     return f"VEA-{int(event_id):05d}"
 
@@ -6160,7 +6720,7 @@ def render_vea_markdown(vea, vea_id=None, preview_url: str = ""):
         "",
         "## Summary",
         "",
-        vea.summary or f"{vea.cve_id or 'This vulnerability'} affects {vea.affected_product or 'affected product'}.",
+        nest_headings(vea.summary) or f"{vea.cve_id or 'This vulnerability'} affects {vea.affected_product or 'affected product'}.",
         "",
         "---",
         "",
@@ -6203,7 +6763,7 @@ def render_vea_markdown(vea, vea_id=None, preview_url: str = ""):
         "",
         "### Immediate",
         "",
-        bullets(vea.immediate_actions),
+        nest_headings("\n".join(vea.immediate_actions or []), levels=3) or "- (none recorded)",
         "",
         "### Patch timeline",
         "",
@@ -6244,29 +6804,6 @@ def render_vea_markdown(vea, vea_id=None, preview_url: str = ""):
     if preview_url:
         lines += ["", f"[Open advisory]({preview_url})"]
     return "\n".join(lines)
-
-
-def _delete_vea_reports(misp, event):
-    """Hard-delete: a soft delete leaves the report attached with deleted=True,
-    where it would linger and accumulate on every re-render."""
-    for r in getattr(event, "event_reports", []) or []:
-        if getattr(r, "deleted", False):
-            continue
-        name = getattr(r, "name", "") or ""
-        if name.startswith("VEA-"):
-            try:
-                misp.delete_event_report(r.id, hard=True)
-            except Exception as exc:
-                logger.warning("delete VEA report %s failed: %s", r.id, exc)
-
-
-def _write_vea_report(misp, event_uuid, vea_id, content):
-    from pymisp import MISPEventReport
-    er = MISPEventReport()
-    er.name = vea_id
-    er.content = content
-    er.distribution = 0
-    _check(misp.add_event_report(event_uuid, er), "add VEA report")
 
 
 def list_veas(review_state=None, strict=False):
@@ -6315,7 +6852,7 @@ def create_vea(data):
     try:
         _check(misp.add_object(_event_ref(result), _vea_obj(data)), "add VEA object")
         vea = _vea_ns(_check(misp.get_event(uuid, pythonify=True), "read the new VEA"))
-        _write_vea_report(misp, uuid, vea_id, render_vea_markdown(vea, vea_id))
+        _write_product_report(misp, uuid, vea_id, render_vea_markdown(vea, vea_id))
     except Exception:
         _delete_unfinished(misp, uuid, "VEA")
         raise
@@ -6358,9 +6895,9 @@ def update_vea(uuid, data):
     tagger.set_workflow_state(misp, event, _WORKFLOW_STATES[new_review_state])
 
     refreshed = misp.get_event(uuid, pythonify=True)
-    _delete_vea_reports(misp, refreshed)
+    _delete_product_reports(misp, refreshed, "VEA-")
     vea = _vea_ns(refreshed)
-    _write_vea_report(misp, uuid, vea_id, render_vea_markdown(vea, vea_id))
+    _write_product_report(misp, uuid, vea_id, render_vea_markdown(vea, vea_id))
     _retag_product_sources("vea", before, _sources_of(vea), vea_source_uuids)
     return uuid, vea_id
 
@@ -6561,8 +7098,8 @@ def der_field_errors(data):
         errors.append(f"The priority has to be one of: {', '.join(DER_PRIORITIES)}, or none.")
     if data.get("format") and data["format"] not in DER_FORMATS:
         errors.append(f"The format has to be one of: {', '.join(DER_FORMATS)}, or none.")
-    if "tlp" in data and data["tlp"] not in FIA_TLP_LEVELS:
-        errors.append(f"The TLP has to be one of: {', '.join(FIA_TLP_LEVELS)}.")
+    if "tlp" in data and data["tlp"] not in TLP_LEVELS:
+        errors.append(f"The TLP has to be one of: {', '.join(TLP_LEVELS)}.")
     roles = [role for role in data.get("audience", "").split(", ") if role]
     not_roles = [role for role in roles if role not in STAKEHOLDER_ROLES]
     if not_roles:
@@ -6581,6 +7118,10 @@ def render_der_markdown(der, der_id=None, preview_url: str = ""):
     def bullets(items):
         return "\n".join(f"- {ln}" for ln in items) if items else "- (none recorded)"
 
+    # Markdown, or one item per line for a request saved before it was.
+    def markdown_items(lines):
+        return nest_headings(markdown_list(lines)) or "- (none recorded)"
+
     lines = [
         f"# Detection engineering request: {der.title or did}",
         "",
@@ -6597,7 +7138,7 @@ def render_der_markdown(der, der_id=None, preview_url: str = ""):
         "",
         "## Trigger / hypothesis",
         "",
-        der.hypothesis or "_To be defined._",
+        nest_headings(der.hypothesis) or "_To be defined._",
         "",
         "---",
         "",
@@ -6615,13 +7156,13 @@ def render_der_markdown(der, der_id=None, preview_url: str = ""):
     lines += [
         "## Log sources",
         "",
-        bullets(der.log_sources),
+        markdown_items(der.log_sources),
         "",
         "---",
         "",
         "## Expected rule output",
         "",
-        der.expected_output or "_To be defined._",
+        nest_headings(der.expected_output) or "_To be defined._",
         "",
         "---",
         "",
@@ -6633,7 +7174,7 @@ def render_der_markdown(der, der_id=None, preview_url: str = ""):
         "",
         "## Test cases",
         "",
-        bullets(der.test_cases),
+        markdown_items(der.test_cases),
     ]
     if der.draft_rule:
         lines += [
@@ -6649,26 +7190,6 @@ def render_der_markdown(der, der_id=None, preview_url: str = ""):
     if preview_url:
         lines += ["", "---", "", f"[Open request]({preview_url})"]
     return "\n".join(lines)
-
-
-def _delete_der_reports(misp, event):
-    for r in getattr(event, "event_reports", []) or []:
-        if getattr(r, "deleted", False):
-            continue
-        if (getattr(r, "name", "") or "").startswith("DER-"):
-            try:
-                misp.delete_event_report(r.id, hard=True)
-            except Exception as exc:
-                logger.warning("delete DER report %s failed: %s", r.id, exc)
-
-
-def _write_der_report(misp, event_uuid, der_id, content):
-    from pymisp import MISPEventReport
-    er = MISPEventReport()
-    er.name = der_id
-    er.content = content
-    er.distribution = 0
-    _check(misp.add_event_report(event_uuid, er), "add DER report")
 
 
 def _der_source_uuids() -> set:
@@ -6718,7 +7239,7 @@ def create_der(data):
     try:
         _check(misp.add_object(_event_ref(result), _der_obj(data)), "add DER object")
         der = _der_ns(_check(misp.get_event(uuid, pythonify=True), "read the new DER"))
-        _write_der_report(misp, uuid, der_id, render_der_markdown(der, der_id))
+        _write_product_report(misp, uuid, der_id, render_der_markdown(der, der_id))
     except Exception:
         _delete_unfinished(misp, uuid, "DER")
         raise
@@ -6792,9 +7313,9 @@ def _write_der(event, data):
     tagger.set_workflow_state(misp, event, _WORKFLOW_STATES[new_review_state])
 
     refreshed = _check(misp.get_event(uuid, pythonify=True), "read the changed DER back")
-    _delete_der_reports(misp, refreshed)
+    _delete_product_reports(misp, refreshed, "DER-")
     der = _der_ns(refreshed)
-    _write_der_report(misp, uuid, der_id, render_der_markdown(der, der_id))
+    _write_product_report(misp, uuid, der_id, render_der_markdown(der, der_id))
     _retag_product_sources("detection-eng-request", before, _sources_of(der), _der_source_uuids)
     return der
 
@@ -6826,21 +7347,52 @@ def delete_der(uuid):
 # ── Daily Threat Briefing ────────────────────────────────────────────────────
 
 
+_FEED_ENDINGS = (".xml", ".rss", ".atom", ".json", "/feed", "/rss")
+
+
+def _is_feed(url: str) -> bool:
+    """Whether a link is a feed rather than an article."""
+    return url.lower().split("?")[0].rstrip("/").endswith(_FEED_ENDINGS)
+
+
+def _article_link(links) -> str:
+    """The last of these links that is not a feed: the scraper links the feed
+    first, then the article."""
+    articles = [v for v in links if v and not _is_feed(v)]
+    return articles[-1] if articles else ""
+
+
 def extract_source_url(event) -> str:
     """Return the article URL from a MISP scraper event's link attributes.
 
-    Scraper events carry the RSS feed URL first, then the article URL.
-    Feed-like URLs (ending .xml / .rss / .atom / .json) are skipped;
-    the last remaining link is returned.
+    Scraper events have the RSS feed URL first, then the article URL, so the
+    last link that is not a feed is the article.
     """
-    feed_suffixes = (".xml", ".rss", ".atom", ".json")
-    links = [
-        a.value
-        for a in (getattr(event, "attributes", []) or [])
-        if a.type in ("url", "link")
-        and not any((a.value or "").lower().endswith(s) for s in feed_suffixes)
-    ]
-    return links[-1] if links else ""
+    return _article_link([a.value for a in (getattr(event, "attributes", []) or []) if a.type in ("url", "link")])
+
+
+def article_link(event) -> str:
+    """The article of a scraper event, as extract_source_url finds it but from
+    its link attributes only: a url attribute can be an indicator."""
+    return _article_link([a.value for a in (getattr(event, "attributes", []) or []) if a.type == "link"])
+
+
+def source_article_urls(uuids, hints=None) -> list:
+    """The article URL of each of these source events, as article_link reads
+    it from an event, without duplicates.
+
+    Fetches the events from MISP; one that cannot be read is left out, and
+    when none can, the answer is empty rather than an error.
+    """
+    if not uuids:
+        return []
+    try:
+        events = fetch_source_events(list(uuids), dict(hints or {}), strict_source=bool(hints))
+    except Exception as exc:
+        logger.warning("Could not fetch source events for their article URLs: %s", exc)
+        return []
+    urls = [_article_link(event_link_attributes(ev)) for ev in events]
+    return [url for url in dict.fromkeys(urls) if url]
 
 
 BRIEFING_REVIEW_DRAFT = "draft"
@@ -7482,6 +8034,9 @@ def scraper_existing_uuids(uuids):
 def _event_text(ev):
     parts = [ev.info or ""]
     for r in getattr(ev, "event_reports", []) or []:
+        # A lookup lists other events: their titles are not this event's text.
+        if (getattr(r, "name", "") or "").startswith(LOOKUP_REPORT_PREFIX):
+            continue
         if getattr(r, "name", None):
             parts.append(r.name)
         if getattr(r, "content", None):
@@ -7571,29 +8126,6 @@ def preview_scope_matches(scope_terms, limit=200, max_results=50, timeframe_hour
     return rows[:max_results]
 
 
-def pir_collection_gap(scope_terms) -> dict:
-    """Return a coverage summary for a PIR's scope terms against the recent collection.
-
-    The terms are the ones its scope preview searches, ATT&CK techniques
-    included, so the two report the same events, across every configured source.
-    Returns a dict with total matching events, the most recent match date, and
-    up to 5 sample rows so the detail page can show a quick gap indicator without
-    a second page load.
-    """
-    if not scope_terms:
-        return {"recent_matches": 0, "last_match_date": None, "sample": []}
-    matches = preview_scope_matches(scope_terms)
-    last_date = None
-    if matches:
-        dates = [r["date"] for r in matches if r.get("date")]
-        last_date = max(dates) if dates else None
-    return {
-        "recent_matches": len(matches),
-        "last_match_date": last_date,
-        "sample": matches[:5],
-    }
-
-
 # ── Threat Landscape Report ──────────────────────────────────────────────────
 
 # ENISA's validation stage: an internal review, then the stakeholders' review,
@@ -7617,7 +8149,6 @@ TLR_NEXT_STATES = {
 # it back to draft first.
 TLR_LOCKED_STATES = (TLR_REVIEW_APPROVED, TLR_REVIEW_PUBLISHED)
 
-TLR_TLP_LEVELS = ["clear", "green", "amber", "amber+strict", "red"]
 
 # Form field, label and icon of the actor categories under trending threat actors.
 # The MISP attribute is the field name with hyphens.
@@ -7629,9 +8160,8 @@ TLR_ACTOR_CATEGORIES = [
 ]
 
 
-# The prime threats of ENISA's threat landscape, which an entry's threat type
-# is picked from.
-TLR_THREAT_TYPES = [
+# The prime threats of ENISA's threat landscape.
+ENISA_THREAT_TYPES = [
     "Ransomware",
     "Malware",
     "Social engineering",
@@ -7640,13 +8170,28 @@ TLR_THREAT_TYPES = [
     "Information manipulation and interference",
     "Supply chain attacks",
 ]
+
+
+# ENISA's prime threats and the exploitation of vulnerabilities, which CERT-EU
+# counts as an initial access vector of its own: the threat types while
+# Settings has none of its own.
+DEFAULT_THREAT_TYPES = ENISA_THREAT_TYPES + ["Vulnerability exploitation"]
+
+
+def tlr_threat_types() -> list:
+    """The threat types a threat landscape entry, section or story is picked from."""
+    return list(getattr(config, "THREAT_LANDSCAPE_THREAT_TYPES", None) or DEFAULT_THREAT_TYPES)
+
+
 TLR_RELEVANCE = ["high", "medium", "low"]
 
 # An entry is one source event in a landscape's dataset, with the landscape's
 # own assessment of it. The MISP attribute is the field name with hyphens.
 TLR_ENTRY_FIELDS = ("event_uuid", "source_id", "event_info", "event_date", "relevance",
                     "source_reliability", "information_credibility", "threat_type", "note",
-                    "affected_assets", "impact", "motivation", "mitigation")
+                    "affected_assets", "impact", "motivation", "mitigation", "incident")
+# What an entry's incident holds when an analyst decided the event stands alone.
+TLR_INCIDENT_ALONE = "-"
 # The questions ENISA asks of every incident besides who, where and how.
 TLR_ENTRY_QUESTIONS = (("affected_assets", "Affected assets"), ("impact", "Impact"),
                        ("motivation", "Motivation"), ("mitigation", "Mitigation"))
@@ -7660,6 +8205,7 @@ def _tlr_entry_obj(entry):
     for key in TLR_ENTRY_LISTS:
         _oa_json(obj, key.replace("_", "-"), entry.get(key))
     _oa(obj, "excluded", "yes" if entry.get("excluded") else "")
+    _oa(obj, "no-classification", "yes" if entry.get("no_classification") else "")
     return obj
 
 
@@ -7667,6 +8213,7 @@ def _tlr_entry(obj):
     entry = {key: _obj_attr(obj, key.replace("_", "-")) or "" for key in TLR_ENTRY_FIELDS}
     entry.update({key: _json_list(_obj_attr(obj, key.replace("_", "-"))) for key in TLR_ENTRY_LISTS})
     entry["excluded"] = _obj_attr(obj, "excluded") == "yes"
+    entry["no_classification"] = _obj_attr(obj, "no-classification") == "yes"
     return entry
 
 
@@ -7688,6 +8235,23 @@ TLR_SECTION_FIELDS = ("threat_type", "title", "findings", "confidence", "key_dri
 TLR_SECTION_TEXTS = (("findings", "Findings"), ("key_drivers", "Key drivers"),
                      ("alternative_hypotheses", "Alternative hypotheses"),
                      ("recommendations", "Recommendations"))
+# A key judgement, the bottom line management reads first: what the analyst
+# judges, how confident they are, and what it means for the organisation.
+TLR_JUDGEMENT_FIELDS = ("judgement", "confidence", "implication")
+# What the threat ranking of a report lists: its threat types and its most
+# frequent threat actors.
+TLR_RANKING_KINDS = ("threat type", "threat actor")
+# The figures the PDF and the mail of a report show, unless the analyst left
+# one out. A report records the ones left out, so one saved before shows all.
+TLR_FIGURES = (("threat_types", "Events per threat type"), ("months", "Events per month"),
+               ("sectors", "Sectors most named"), ("techniques", "ATT&CK techniques most seen"))
+# The parts of a report "Draft with AI" fills, by their form field. The report
+# records which of them the AI drafted, for its methodology to say so.
+TLR_AI_SECTIONS = {
+    "executive_summary": "executive summary", "key_judgements": "key judgements", "top_threats": "top threats",
+    "trending_actors": "trending threat actors", "key_incidents": "key incidents",
+    "recommendations": "recommendations", "outlook": "outlook",
+}
 
 
 def _tlr_obj(data):
@@ -7705,6 +8269,11 @@ def _tlr_obj(data):
     _oa(obj, "key-incidents", data.get("key_incidents"))
     _oa(obj, "recommendations", data.get("recommendations"))
     _oa(obj, "outlook", data.get("outlook"))
+    _oa(obj, "executive-summary", data.get("executive_summary"))
+    _oa_json(obj, "key-judgements", data.get("key_judgements"))
+    _oa_json(obj, "ai-drafted", data.get("ai_drafted"))
+    _oa_json(obj, "threat-ranking", data.get("threat_ranking"))
+    _oa_json(obj, "hidden-figures", data.get("hidden_figures"))
     for key in TLR_DIRECTION_FIELDS:
         _oa(obj, key.replace("_", "-"), data.get(key))
     for key in TLR_DIRECTION_LISTS:
@@ -7741,6 +8310,11 @@ def _tlr_ns(event):
         key_incidents=g("key-incidents"),
         recommendations=g("recommendations"),
         outlook=g("outlook"),
+        executive_summary=g("executive-summary"),
+        key_judgements=_json_list(g("key-judgements")),
+        ai_drafted=_json_list(g("ai-drafted")),
+        threat_ranking=_json_list(g("threat-ranking")),
+        hidden_figures=_json_list(g("hidden-figures")),
         **{key: g(key.replace("_", "-")) for key in TLR_DIRECTION_FIELDS},
         **{key: _json_list(g(key.replace("_", "-"))) for key in TLR_DIRECTION_LISTS},
         threat_sections=_json_list(g("threat-sections")),
@@ -7754,6 +8328,46 @@ def _tlr_ns(event):
         entries=sorted((SimpleNamespace(uuid=o.uuid, **_tlr_entry(o)) for o in _tlr_entry_objs(event)),
                        key=lambda e: e.event_date, reverse=True),
     )
+
+
+_RELEVANCE_ORDER = {"high": 0, "medium": 1, "low": 2}
+
+
+# What an incident takes from the first of its events that has it.
+_INCIDENT_FIRST = ("threat_type", "source_reliability", "information_credibility", "impact", "affected_assets")
+
+
+def tlr_incidents(entries) -> list:
+    """The incidents among the entries left in the analysis, which the counts
+    of a report are of: the events an analyst grouped as one incident merged,
+    every other event on its own.
+
+    An incident has the date, title and source of its earliest event, the
+    highest relevance of its events, the first threat type, Admiralty rating,
+    impact and affected assets one of them has, and every sector, place, actor
+    and technique any of them names. ``events`` is how many events report it,
+    and ``source_ids`` the sources they come from.
+    """
+    groups = {}
+    for e in entries:
+        if not e.excluded:
+            key = e.incident if e.incident and e.incident != TLR_INCIDENT_ALONE else e.event_uuid
+            groups.setdefault(key, []).append(e)
+    incidents = []
+    for members in groups.values():
+        members.sort(key=lambda e: e.event_date or "9999")
+        relevance = min((m.relevance for m in members if m.relevance in _RELEVANCE_ORDER),
+                        key=_RELEVANCE_ORDER.get, default="")
+        lead = members[0]
+        incidents.append(SimpleNamespace(
+            event_uuid=lead.event_uuid, event_info=lead.event_info, event_date=lead.event_date,
+            source_id=lead.source_id, relevance=relevance,
+            **{key: next((getattr(m, key) for m in members if getattr(m, key)), "") for key in _INCIDENT_FIRST},
+            **{key: list(dict.fromkeys(v for m in members for v in getattr(m, key))) for key in TLR_ENTRY_LISTS},
+            events=len(members), event_uuids=[m.event_uuid for m in members],
+            source_ids=list(dict.fromkeys(m.source_id for m in members))))
+    return incidents
+
 
 
 def tlr_annex(tlr):
@@ -7770,8 +8384,11 @@ def tlr_annex(tlr):
         return ", ".join(f"{value} ({count})" for value, count in Counter(values).most_common())
 
     dates = sorted(e.event_date for e in included if e.event_date)
+    incidents = len(tlr_incidents(included))
     rows = [
         ("Events", f"{len(included)} in the analysis, {len(tlr.entries) - len(included)} left out"),
+        ("Duplicates", f"counted once, so the events count as {incidents}"
+         if incidents < len(included) else ""),
         ("Event dates", f"{dates[0]} to {dates[-1]}" if dates else ""),
         ("Sources", mix(e.source_id or "unknown" for e in included)),
         ("Relevance", mix(e.relevance or "not assessed" for e in included)),
@@ -7781,8 +8398,13 @@ def tlr_annex(tlr):
     return [(label, value) for label, value in rows if value]
 
 
-def render_tlr_markdown(tlr, linked_pirs=(), preview_url=""):
-    """The report as Markdown, for the mail and Mattermost channels.
+def render_tlr_markdown(tlr, linked_pirs=(), preview_url="", ranking=(), vulnerabilities=None, own=(), charts=None,
+                        previous=None):
+    """The report as Markdown, for the mail and Mattermost channels. ``ranking``,
+    ``vulnerabilities`` and ``own``, the incidents that hit the organisation
+    itself, are as the report page shows them; ``charts`` are the figures, as
+    lists, but those the analyst left out, beside ``previous``, the report
+    they are compared with.
 
     The metadata rows run without a break under the title, so the e-mail
     renderer lifts them into its meta grid, and the order follows the PDF.
@@ -7804,12 +8426,63 @@ def render_tlr_markdown(tlr, linked_pirs=(), preview_url=""):
     lines = [f"# {tlr.title or tlr.tlr_id}", ""]
     lines += [f"**{label}:** {value}" for label, value in meta if value]
     lines += ["", "---", ""]
-    if tlr.purpose:
-        lines += ["## Purpose", "", tlr.purpose, ""]
-    if tlr.top_threats:
-        lines += ["## Top threats", "", tlr.top_threats, ""]
-
     labels = {value: label for value, label, _help in ESTIMATIVE_CONFIDENCE}
+    if tlr.executive_summary or tlr.key_judgements:
+        lines += ["## Executive summary", ""]
+        if tlr.executive_summary:
+            lines += [nest_headings(tlr.executive_summary), ""]
+        for kj in tlr.key_judgements:
+            confidence = f" ({labels.get(kj.get('confidence'), kj.get('confidence'))} confidence)" \
+                if kj.get("confidence") else ""
+            implication = f" *What it means for us:* {kj['implication']}" if kj.get("implication") else ""
+            lines.append(f"- **{(kj.get('judgement') or '').rstrip('.')}**{confidence}.{implication}")
+        lines.append("")
+    if ranking:
+        lines += ["## Threat ranking", ""]
+        for r in ranking:
+            change = f", {r['previous']} before" if r["previous"] is not None else ""
+            high = f", {r['high']} of high relevance" if r["high"] else ""
+            rationale = f" {r['rationale']}" if r["rationale"] else ""
+            lines.append(f"- **{r['name']}** ({r['kind']}): "
+                         f"{r['incidents']} event{'s' if r['incidents'] != 1 else ''}{high}{change}.{rationale}")
+        lines.append("")
+    figures = [(label, charts[key]) for key, label in TLR_FIGURES
+               if charts and charts.get(key) and key not in tlr.hidden_figures]
+    if figures:
+        lines += ["## In figures", ""]
+        if previous is not None:
+            lines += [f"In brackets, the count in {previous.tlr_id}.", ""]
+
+        def figure(row):
+            before = row[2] if len(row) > 2 else None
+            return f"{row[0]} {row[1]}" + (f" ({before})" if before is not None else "")
+
+        for label, rows in figures:
+            lines += [f"**{label}:** {', '.join(figure(row) for row in rows)}", ""]
+    if own:
+        lines += ["## What hit us", "", f"{len(own)} of the events hit the organisation itself.", ""]
+        for i in own:
+            facts = ", ".join(fact for fact in (i.threat_type, f"{i.relevance} relevance" if i.relevance else "") if fact)
+            impact = f" {i.impact}" if i.impact else ""
+            lines.append(f"- {i.event_date}: **{i.event_info or '(untitled)'}**{f' ({facts})' if facts else ''}.{impact}")
+        lines.append("")
+    if vulnerabilities:
+        v = vulnerabilities
+        lines += ["## Vulnerabilities", "",
+                  f"{v['cves']} CVE{'s' if v['cves'] != 1 else ''} in the period, {v['exploited']} of them exploited, "
+                  f"{v['ours']} in products the organisation runs; {v['advisories']} vulnerability "
+                  f"advisor{'y' if v['advisories'] == 1 else 'ies'}.", ""]
+        for r in v["rows"][:10]:
+            facts = [fact for fact in (r["product"], f"CVSS {r['cvss']}" if r["cvss"] else "", r["exploitation"],
+                                       "in our assets" if r["ours"] else "",
+                                       r["vea"].vea_id if r["vea"] else "") if fact]
+            lines.append(f"- **{r['cve']}**{': ' + ', '.join(facts) if facts else ''}")
+        lines.append("")
+    if tlr.purpose:
+        lines += ["## Purpose", "", nest_headings(tlr.purpose), ""]
+    if tlr.top_threats:
+        lines += ["## Top threats", "", nest_headings(tlr.top_threats), ""]
+
     for section in tlr.threat_sections:
         lines += [f"## {section.get('title') or section.get('threat_type') or 'Threat assessment'}", ""]
         facts = [f"**Threat type:** {section['threat_type']}"] if section.get("threat_type") else []
@@ -7819,17 +8492,17 @@ def render_tlr_markdown(tlr, linked_pirs=(), preview_url=""):
             lines += [" | ".join(facts), ""]
         for key, heading in TLR_SECTION_TEXTS:
             if section.get(key):
-                lines += [f"### {heading}", "", section[key], ""]
+                lines += [f"### {heading}", "", nest_headings(section[key], levels=3), ""]
 
-    categories = [f"### {label}\n\n{getattr(tlr, key, '')}" for key, label, _icon in TLR_ACTOR_CATEGORIES
-                  if getattr(tlr, key, "")]
-    actors = "\n\n".join(([tlr.trending_actors] if tlr.trending_actors else []) + categories)
+    categories = [f"### {label}\n\n{nest_headings(getattr(tlr, key, ''), levels=3)}"
+                  for key, label, _icon in TLR_ACTOR_CATEGORIES if getattr(tlr, key, "")]
+    actors = "\n\n".join(([nest_headings(tlr.trending_actors)] if tlr.trending_actors else []) + categories)
     sections = [
         ("Trending threat actors", actors),
-        ("Key incidents", tlr.key_incidents),
-        ("Recommendations", tlr.recommendations),
-        ("Outlook", tlr.outlook),
-        ("Methodology and limitations", tlr.methodology),
+        ("Key incidents", nest_headings(tlr.key_incidents)),
+        ("Recommendations", nest_headings(tlr.recommendations)),
+        ("Outlook", nest_headings(tlr.outlook)),
+        ("Methodology and limitations", nest_headings(tlr.methodology)),
         ("Dataset", "\n".join(f"- **{label}:** {value}" for label, value in tlr_annex(tlr))),
         ("Corrections", "\n".join(f"- {c['date']}: {c['text']}" for c in tlr.corrections)),
     ]

@@ -11,11 +11,21 @@
 {% block page_title %}Collection sources{% endblock %}
 
 {% block content %}
+<div class="settings-look">
+
+<nav class="nav settings-tabs" data-section-nav aria-label="Sections of this page">
+  <a class="nav-link" href="#sources-scraper"><img src="{{ url_for('static', filename='misp-logo.png') }}" alt="" style="height:14px;width:auto;">MISP scraper</a>
+  <a class="nav-link" href="#sources-scraper-redis"><i class="fas fa-envelope-open-text"></i>Manual sources for the scraper</a>
+  <a class="nav-link" href="#sources-misp-servers"><i class="fas fa-server"></i>MISP servers</a>
+  <a class="nav-link" href="#sources-manual"><i class="fas fa-hand"></i>Manual sources</a>
+  <a class="nav-link" href="#sources-imap"><i class="fas fa-inbox"></i>IMAP mailboxes</a>
+  <a class="nav-link" href="#sources-threat-reports"><i class="fas fa-book-open"></i>Threat reports</a>
+</nav>
 
 {# ── MISP scraper ─────────────────────────────────────────────────────── #}
 <form method="post" action="{{ url_for('config_page.save_scraper_config') }}" data-dirty-scope>
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-  <div class="card content-card mb-4">
+  <div class="card content-card mb-4 settings-section" id="sources-scraper">
     <div class="card-header d-flex align-items-center justify-content-between">
       <span>
         <img src="{{ url_for('static', filename='misp-logo.png') }}" alt="MISP" style="height:15px;width:auto;vertical-align:middle;margin-right:6px;opacity:.8;">MISP scraper (collection pipeline)
@@ -98,6 +108,12 @@
           <button type="button" class="btn btn-xs btn-link text-muted p-0" id="scraper-query-toggle" style="font-size:.78rem;">
             <i class="fas fa-code me-1"></i>Show query
           </button>
+          {% if scraper_enabled %}
+          <button type="button" class="btn btn-xs btn-link text-muted p-0 ms-3" id="scraper-seen-sources-btn" style="font-size:.78rem;"
+                  data-url="{{ url_for('collection_sources.scraper_seen_sources') }}">
+            <i class="fas fa-list me-1"></i>Sources seen
+          </button>
+          {% endif %}
           <pre id="scraper-query-pre" class="font-monospace bg-light border rounded p-2 mt-1 mb-0" style="display:none;font-size:.72rem;white-space:pre-wrap;word-break:break-all;"></pre>
         </div>
       </div>
@@ -105,10 +121,33 @@
   </div>
 </form>
 
+{% if scraper_enabled %}
+<div class="modal fade" id="scraper-seen-sources-modal" tabindex="-1" aria-labelledby="scraper-seen-sources-label" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="scraper-seen-sources-label"><i class="fas fa-list me-2"></i>Sources seen by the scraper</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <p class="small text-muted" id="scraper-seen-sources-note"></p>
+        <table class="table table-sm mb-0" id="scraper-seen-sources-table" hidden>
+          <thead><tr><th>Site</th><th class="text-end">Events</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
+
 {# ── Manual sources pushing to scraper ────────────────────────────────── #}
 <form method="post" action="{{ url_for('config_page.save_scraper_redis_config') }}" data-dirty-scope>
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-  <div class="card content-card mb-4">
+  <div class="card content-card mb-4 settings-section" id="sources-scraper-redis">
     <div class="card-header d-flex align-items-center justify-content-between">
       <span><i class="fas fa-envelope-open-text me-2"></i>Manual sources pushing to scraper</span>
       <div class="d-flex align-items-center gap-2">
@@ -162,7 +201,7 @@
 </form>
 
 {# ── Other MISP servers ───────────────────────────────────────────────── #}
-<div class="card content-card mb-4">
+<div class="card content-card mb-4 settings-section" id="sources-misp-servers">
     <div class="card-header d-flex align-items-center justify-content-between">
       <span>
         <img src="{{ url_for('static', filename='misp-logo.png') }}" alt="MISP" style="height:15px;width:auto;vertical-align:middle;margin-right:6px;opacity:.8;">Other MISP servers
@@ -192,7 +231,7 @@
             <span class="server-enabled-badge badge source-disabled" style="font-size:.7rem;"><i class="fas fa-circle-pause me-1"></i>Disabled</span>
             {% endif %}
             <i class="fas fa-chevron-down collapse-chevron text-muted ms-1" style="font-size:.75rem;transition:transform .2s;"></i>
-            <button type="button" class="btn btn-sm btn-outline-danger delete-misp-server ms-1" title="Delete">
+            <button type="button" class="btn btn-xs btn-outline-danger delete-misp-server ms-1" title="Delete">
               <i class="fas fa-trash"></i>
             </button>
           </div>
@@ -292,6 +331,11 @@
                     <label class="form-check-label small">Allow adding reports to events</label>
                     <span class="text-muted" data-bs-toggle="tooltip" title="Offers the AI summary on this server's events in data collection, and lets the analyser add one to the events it reads. zsazsa adds the summary as a report for your organisation only, and publishes the event again without an e-mail, so the key needs to be able to modify and publish the event."><i class="fas fa-circle-info ms-1 small"></i></span>
                   </div>
+                  <div class="form-check form-switch mb-0">
+                    <input class="form-check-input server-allow-push-switch" type="checkbox" {{ 'checked' if s.get('allow_push') }}>
+                    <label class="form-check-label small">Allow pushing extracted events</label>
+                    <span class="text-muted" data-bs-toggle="tooltip" title="Offers this server in the push dialog of an article extracted into a MISP event on Data collection. zsazsa adds the event with this server's key, or updates it when it was pushed before, so the key needs to be able to add events, and to publish them when the analyst asks to."><i class="fas fa-circle-info ms-1 small"></i></span>
+                  </div>
                   <button type="button" class="btn btn-sm btn-primary save-server-btn" data-dirty-save>
                     <i class="fas fa-floppy-disk me-1"></i>Save server
                   </button>
@@ -318,7 +362,7 @@
                   style="font-size:.78rem;max-width:18rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
             <span class="server-enabled-badge badge source-enabled" style="font-size:.7rem;"><i class="fas fa-circle-check me-1"></i>Enabled</span>
             <i class="fas fa-chevron-down collapse-chevron text-muted ms-1" style="font-size:.75rem;transition:transform .2s;"></i>
-            <button type="button" class="btn btn-sm btn-outline-danger delete-misp-server ms-1" title="Delete">
+            <button type="button" class="btn btn-xs btn-outline-danger delete-misp-server ms-1" title="Delete">
               <i class="fas fa-trash"></i>
             </button>
           </div>
@@ -417,6 +461,11 @@
                     <label class="form-check-label small">Allow adding reports to events</label>
                     <span class="text-muted" data-bs-toggle="tooltip" title="Offers the AI summary on this server's events in data collection, and lets the analyser add one to the events it reads. zsazsa adds the summary as a report for your organisation only, and publishes the event again without an e-mail, so the key needs to be able to modify and publish the event."><i class="fas fa-circle-info ms-1 small"></i></span>
                   </div>
+                  <div class="form-check form-switch mb-0">
+                    <input class="form-check-input server-allow-push-switch" type="checkbox">
+                    <label class="form-check-label small">Allow pushing extracted events</label>
+                    <span class="text-muted" data-bs-toggle="tooltip" title="Offers this server in the push dialog of an article extracted into a MISP event on Data collection. zsazsa adds the event with this server's key, or updates it when it was pushed before, so the key needs to be able to add events, and to publish them when the analyst asks to."><i class="fas fa-circle-info ms-1 small"></i></span>
+                  </div>
                   <button type="button" class="btn btn-sm btn-primary save-server-btn" data-dirty-save>
                     <i class="fas fa-floppy-disk me-1"></i>Save server
                   </button>
@@ -432,7 +481,7 @@
   </div>
 
 {# ── Manual sources ───────────────────────────────────────────────────── #}
-<div class="card content-card mb-4">
+<div class="card content-card mb-4 settings-section" id="sources-manual">
   <div class="card-header d-flex align-items-center justify-content-between">
     <span><i class="fas fa-hand me-2"></i>Manual sources</span>
     <button type="button" class="btn btn-sm btn-outline-primary" id="add-manual-source">
@@ -450,7 +499,7 @@
         <div class="manual-source-header d-flex align-items-center px-3 py-2 gap-2" style="cursor:pointer;user-select:none;">
           <i class="fas fa-hand text-muted" style="font-size:.85rem;"></i>
           <span class="fw-semibold flex-grow-1">{{ src.name }}</span>
-          {% if src.source_reliability %}<span class="badge text-bg-light font-monospace" style="font-size:.7rem;">{{ src.source_reliability }}</span>{% endif %}
+          {% if src.source_reliability %}<span class="rel-chip rel-{{ src.source_reliability }}" title="{{ dict(admiralty_options)[src.source_reliability] }}">{{ src.source_reliability }}</span>{% endif %}
           <span class="badge manual-enabled-badge {{ 'source-enabled' if src.enabled else 'source-disabled' }}" style="font-size:.7rem;">
             <i class="fas {{ 'fa-circle-check' if src.enabled else 'fa-circle-pause' }} me-1"></i>{{ 'Enabled' if src.enabled else 'Disabled' }}
           </span>
@@ -458,7 +507,7 @@
           <form method="post" action="{{ url_for('collection_sources.delete', id=src.uuid) }}" class="d-inline ms-1"
                 data-submit-confirm="Delete source {{ src.name }}?">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <button class="btn btn-sm btn-outline-danger" title="Delete"><i class="fas fa-trash"></i></button>
+            <button class="btn btn-xs btn-outline-danger" title="Delete"><i class="fas fa-trash"></i></button>
           </form>
         </div>
         <div class="collapse" id="manual-body-{{ loop.index }}">
@@ -493,7 +542,7 @@
           <i class="fas fa-hand text-muted" style="font-size:.85rem;"></i>
           <span class="manual-name-display fw-semibold flex-grow-1 fst-italic text-muted">New source</span>
           <i class="fas fa-chevron-down collapse-chevron text-muted ms-1" style="font-size:.75rem;transition:transform .2s;"></i>
-          <button type="button" class="btn btn-sm btn-outline-danger remove-manual-row ms-1" title="Discard"><i class="fas fa-trash"></i></button>
+          <button type="button" class="btn btn-xs btn-outline-danger remove-manual-row ms-1" title="Discard"><i class="fas fa-trash"></i></button>
         </div>
         <div class="collapse show" id="manual-body-new">
           <div class="border-top px-3 pt-3 pb-2">
@@ -512,7 +561,7 @@
 </div>
 
 {# ── IMAP mailboxes ───────────────────────────────────────────────────── #}
-<div class="card content-card mb-4">
+<div class="card content-card mb-4 settings-section" id="sources-imap">
   <div class="card-header d-flex align-items-center justify-content-between">
     <span><i class="fas fa-envelope-open-text me-2"></i>IMAP mailboxes</span>
     <button type="button" class="btn btn-sm btn-outline-primary" id="add-imap-mailbox">
@@ -536,7 +585,7 @@
           <span class="im-name-display fw-semibold flex-grow-1">{{ m.name }}</span>
           <span class="badge {{ 'source-enabled' if m.enabled else 'source-disabled' }} im-enabled-badge" style="font-size:.7rem;">{{ 'Enabled' if m.enabled else 'Disabled' }}</span>
           <i class="fas fa-chevron-down collapse-chevron text-muted ms-1" style="font-size:.75rem;transition:transform .2s;"></i>
-          <button type="button" class="btn btn-sm btn-outline-danger delete-im-btn ms-1" title="Delete"><i class="fas fa-trash"></i></button>
+          <button type="button" class="btn btn-xs btn-outline-danger delete-im-btn ms-1" title="Delete"><i class="fas fa-trash"></i></button>
         </div>
         <div class="im-form collapse" id="imap-body-{{ loop.index }}">
           <div class="border-top px-3 pt-3 pb-2">
@@ -570,7 +619,7 @@
           <span class="im-name-display fw-semibold flex-grow-1 fst-italic text-muted">New mailbox</span>
           <span class="badge source-enabled im-enabled-badge" style="font-size:.7rem;">Enabled</span>
           <i class="fas fa-chevron-down collapse-chevron text-muted ms-1" style="font-size:.75rem;transition:transform .2s;"></i>
-          <button type="button" class="btn btn-sm btn-outline-danger delete-im-btn ms-1" title="Delete"><i class="fas fa-trash"></i></button>
+          <button type="button" class="btn btn-xs btn-outline-danger delete-im-btn ms-1" title="Delete"><i class="fas fa-trash"></i></button>
         </div>
         <div class="im-form collapse show" id="imap-body-tpl">
           <div class="border-top px-3 pt-3 pb-2">
@@ -599,6 +648,27 @@
   </div>
 </div>
 
+{# ── Threat reports ───────────────────────────────────────────────────── #}
+<div class="card content-card mb-4 settings-section" id="sources-threat-reports">
+  <div class="card-header d-flex align-items-center justify-content-between">
+    <span><i class="fas fa-book-open me-2"></i>Threat reports</span>
+    <span class="badge source-enabled" style="font-size:.7rem;"><i class="fas fa-circle-check me-1"></i>Enabled</span>
+  </div>
+  <div class="card-body">
+    <p class="text-muted small">
+      Long reports, such as a vendor's yearly one, imported as a PDF under "Threat report" on the
+      <a href="{{ url_for('data_collection.index') }}">Data collection</a> page. Each story in it becomes a manual
+      entry under the manual source picked at import, and goes into the threat landscape queue. Threat reports are
+      always on. The largest PDF an import takes is set under
+      <a href="{{ url_for('config_page.index', tab='tab-system', _anchor='system-web') }}">Settings &gt; System &gt; Web server</a>.
+    </p>
+    <a href="{{ url_for('report_import.index') }}" class="btn btn-sm btn-outline-primary">
+      <i class="fas fa-book-open me-1"></i>Imported threat reports
+    </a>
+  </div>
+</div>
+
+</div>
 {% endblock %}
 
 {% block scripts %}
@@ -667,6 +737,7 @@
           verify_tls: row.querySelector('[name="server_verify_tls"]')?.value === 'true',
           enabled: !!row.querySelector('.server-enabled-switch')?.checked,
           allow_reports: !!row.querySelector('.server-allow-reports-switch')?.checked,
+          allow_push: !!row.querySelector('.server-allow-push-switch')?.checked,
           analyse: !!row.querySelector('.server-analyse-switch')?.checked,
           tags: (row.querySelector('[name="server_tags"]')?.value || '').trim(),
           tags_and: (row.querySelector('[name="server_tags_and"]')?.value || '').trim(),
@@ -997,6 +1068,50 @@
   });
 
   const scraperMarkerTag = {{ cfg.SCRAPER_MARKER_TAG | tojson }};
+
+  // The sites the scraper collected an article from, read when the list is opened.
+  const seenBtn = document.getElementById('scraper-seen-sources-btn');
+  if (seenBtn) {
+    const seenModal = document.getElementById('scraper-seen-sources-modal');
+    const seenNote = document.getElementById('scraper-seen-sources-note');
+    const seenTable = document.getElementById('scraper-seen-sources-table');
+    const seenBody = seenTable.querySelector('tbody');
+    seenBtn.addEventListener('click', () => {
+      seenNote.textContent = 'Loading…';
+      seenNote.className = 'small text-muted';
+      seenTable.hidden = true;
+      seenBody.replaceChildren();
+      bootstrap.Modal.getOrCreateInstance(seenModal).show();
+      fetch(seenBtn.dataset.url)
+        .then(r => r.json())
+        .then(data => {
+          if (data.error) {
+            seenNote.textContent = data.error;
+            seenNote.className = 'small text-danger';
+            return;
+          }
+          const sources = data.sources || [];
+          seenNote.textContent = sources.length
+            ? `${sources.length} site(s) with an article collected in the last ${data.days} days, from events tagged ${scraperMarkerTag}. Events the scraper got an HTTP error for are left out.`
+            : `No article collected in the last ${data.days} days.`;
+          sources.forEach(s => {
+            const tr = document.createElement('tr');
+            const site = document.createElement('td');
+            site.textContent = s.source;
+            const n = document.createElement('td');
+            n.className = 'text-end';
+            n.textContent = s.n;
+            tr.append(site, n);
+            seenBody.append(tr);
+          });
+          seenTable.hidden = !sources.length;
+        })
+        .catch(() => {
+          seenNote.textContent = 'Could not load the sources.';
+          seenNote.className = 'small text-danger';
+        });
+    });
+  }
 
   // Pull estimate for scraper
   const scraperEstimateBtn = document.getElementById('scraper-estimate-btn');
@@ -1423,4 +1538,5 @@
   });
 })();
 </script>
+{% include "_section_nav_js.html" %}
 {% endblock %}

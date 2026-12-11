@@ -129,6 +129,13 @@ def _product_source_events(product):
     return [u for u in uuids if u], dict(getattr(product, "source_event_hints", {}) or {})
 
 
+def stored_source_pairs(product):
+    """The (uuid, source id) of each source event stored on the product, for
+    queueing them; one without a recorded source is the scraper's."""
+    uuids, hints = _product_source_events(product)
+    return [(uuid, hints.get(uuid) or "scraper") for uuid in uuids]
+
+
 def source_event_urls_only(product):
     """Source-event references built from config alone, without reading MISP.
 
@@ -142,7 +149,19 @@ def source_event_urls_only(product):
     ]
 
 
-def source_event_references(product):
+def product_source_events(product):
+    """The product's source events as fetch_source_events() returns them.
+
+    This reads MISP, so it is for single-product views. Pass the result to
+    source_event_references() when the page shows both.
+    """
+    uuids, hints = _product_source_events(product)
+    if not uuids:
+        return []
+    return misp_store.fetch_source_events(uuids, hints, strict_source=bool(hints))
+
+
+def source_event_references(product, events=None):
     """Enriched references for a product's source MISP events.
 
     Returns a list of dicts with keys: url, info, date, orgc, source_label, links.
@@ -152,12 +171,14 @@ def source_event_references(product):
     when the event metadata cannot be fetched.
 
     This reads MISP, so it is for single-product views. Use
-    source_event_urls_only() in lists.
+    source_event_urls_only() in lists. ``events`` is what product_source_events()
+    returned, for a page that already has them.
     """
     uuids, hints = _product_source_events(product)
     if not uuids:
         return []
-    events = misp_store.fetch_source_events(uuids, hints, strict_source=bool(hints))
+    if events is None:
+        events = misp_store.fetch_source_events(uuids, hints, strict_source=bool(hints))
     events_by_uuid = {ev.get("uuid"): ev for ev in events}
     refs = []
     for uid in uuids:
@@ -184,14 +205,16 @@ def flattened_references(external_references: list[str] | None, source_event_ref
     """Return a de-duplicated, display-ready reference list.
 
     Output shape: [{"url", "info", "date", "orgc", "kind"}], where kind is
-    "external", "source-link", or "source-event".
+    "external", "source-link", or "source-event". Only web addresses are kept:
+    each is a link on the product's page and in its PDF, and a link from
+    another organisation's event can be anything, javascript: included.
     """
     seen = set()
     out = []
 
     for url in external_references or []:
         value = (url or "").strip()
-        if not value or value in seen:
+        if not value.startswith(("https://", "http://")) or value in seen:
             continue
         seen.add(value)
         out.append({"url": value, "info": "", "date": "", "orgc": "", "kind": "external"})
@@ -199,13 +222,13 @@ def flattened_references(external_references: list[str] | None, source_event_ref
     for ref in source_event_refs or []:
         for link in ref.get("links", []) or []:
             value = (link or "").strip()
-            if not value or value in seen:
+            if not value.startswith(("https://", "http://")) or value in seen:
                 continue
             seen.add(value)
             out.append({"url": value, "info": "", "date": "", "orgc": "", "kind": "source-link"})
 
         event_url = (ref.get("url") or "").strip()
-        if not event_url or event_url in seen:
+        if not event_url.startswith(("https://", "http://")) or event_url in seen:
             continue
         seen.add(event_url)
         out.append({

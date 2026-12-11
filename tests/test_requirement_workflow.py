@@ -2,7 +2,7 @@
 
 Products, RFIs and stakeholders point at a requirement by UUID, so an update of
 one that has gone fails rather than making a new one. The status of a PIR and an
-RFI changes through triage and the status board only, never through the edit
+RFI changes through triage and the status route only, never through the edit
 form, and a triage is taken once. A PIR or a GIR is not saved from its form
 without an intelligence level. A product or an RFI is linked to an agreed PIR. Matching reads only Active requirements, so a
 change of status refreshes it. A product records the PIR it answers on its
@@ -342,11 +342,10 @@ class PirGirLinks(unittest.TestCase):
         with mock.patch.object(misp_store, "list_girs", return_value=self.girs()), \
              mock.patch.object(misp_store, "list_pirs", return_value=[pir, _pir(self.RETIRED)]), \
              mock.patch.object(misp_store, "get_pir", return_value=pir), \
-             mock.patch.object(misp_store, "get_gir", return_value=self.girs()[0]), \
-             mock.patch.object(misp_store, "pir_collection_gap", return_value={}):
+             mock.patch.object(misp_store, "get_gir", return_value=self.girs()[0]):
             pir_page = BeautifulSoup(self.client.get(f"/pirs/{UUID}").data, "html.parser")
             gir_page = BeautifulSoup(self.client.get(f"/girs/{OTHER}").data, "html.parser")
-        self.assertEqual([a["href"] for a in pir_page.select(".question-banner a")], [f"/girs/{OTHER}"])
+        self.assertEqual([a["href"] for a in pir_page.select(".record-hero .related-links a")], [f"/girs/{OTHER}"])
         linked = gir_page.find("dt", string="Linked PIRs").find_next_sibling("dd")
         self.assertEqual([a["href"] for a in linked.select("a")], [f"/pirs/{UUID}"])
 
@@ -499,7 +498,8 @@ class ProductLinks(unittest.TestCase):
         misp = mock.create_autospec(PyMISP, instance=True)
         misp.search.return_value = [_product(**{"linked-pir-uuid": UUID})]
         with mock.patch.object(misp_store, "_misp", return_value=misp):
-            products = misp_store.products_for_stakeholder(SimpleNamespace(products=[]), [_pir()], [])
+            products = misp_store.products_for_stakeholder(
+                SimpleNamespace(products=[], created_at=None), [_pir()], [])
         self.assertEqual([p.uuid for p in products], [OTHER])
 
 

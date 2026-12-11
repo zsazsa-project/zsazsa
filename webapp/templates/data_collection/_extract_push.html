@@ -1,0 +1,188 @@
+{# The push dialog of an extracted event, on the review and the editor. Needs
+   view.uuid, targets, tlp, tlp_max, own_only, distributions and can_publish.
+   The event goes out under the TLP it has; the check when the dialog opens
+   reads it again, since the editor can have changed it since the page loaded. #}
+<div class="modal fade" id="xr-push-modal" tabindex="-1" aria-labelledby="xr-push-title" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="xr-push-title"><i class="fas fa-cloud-arrow-up me-2"></i>Push to MISP</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body" style="display:grid;gap:1rem;font-size:.82rem;">
+        <fieldset style="display:grid;gap:.5rem;">
+          <legend class="chart-label" style="font-size:.7rem;margin-bottom:.2rem;">Where to</legend>
+          {% for t in targets %}
+          <label class="target{{ ' is-picked' if loop.first }}">
+            <input class="form-check-input" type="radio" name="xr-target" value="{{ t.id }}"{{ ' checked' if loop.first }}
+                   data-own="{{ 'true' if t.own else 'false' }}" data-here="{{ 'true' if t.here else 'false' }}">
+            <span><b>{{ t.label }}</b><small>{{ t.url }}{{ " · zsazsa's own" if t.own else ' · Allow pushing extracted events is on' }}</small>
+              <span class="t-note" data-target-note="{{ t.id }}"></span></span>
+          </label>
+          {% else %}
+          <p class="text-muted mb-0">No MISP server may be pushed to.</p>
+          {% endfor %}
+          <p class="ctx-help mb-0">Another MISP server of data collection is offered here when "Allow pushing extracted events" is on
+            for it under Settings, Collection sources.</p>
+        </fieldset>
+        <div class="row g-3">
+          <div class="col-sm-6">
+            <label class="form-label small fw-semibold" for="xr-dist">Distribution</label>
+            <select class="form-select form-select-sm" id="xr-dist">
+              {% for value in [0, 1, 2, 3] %}<option value="{{ value }}">{{ distributions[value] }}</option>{% endfor %}
+            </select>
+            <div class="form-text" id="xr-dist-help"></div>
+          </div>
+          <div class="col-sm-6">
+            <div class="form-label small fw-semibold mb-1">TLP</div>
+            <span class="tlp-badge" id="xr-tlp"></span>
+            <div class="form-text">The event's, as it is pushed. It is changed under Tags in the editor.</div>
+          </div>
+        </div>
+        <div class="form-check">
+          <input class="form-check-input" type="checkbox" id="xr-publish"{{ ' disabled' if not can_publish }}>
+          <label class="form-check-label" for="xr-publish">Publish after the push</label>
+          <div class="form-text">{% if can_publish %}Publishing starts the sync of that MISP to the servers it shares with. Off, the
+            event waits there unpublished.{% else %}Publishing needs the MISP publish permission, which your account does not
+            have. The event is pushed unpublished; someone with the permission can publish it in MISP.{% endif %}</div>
+        </div>
+        <div class="form-check">
+          <input class="form-check-input" type="checkbox" id="xr-record">
+          <label class="form-check-label" for="xr-record">Include zsazsa's extraction record</label>
+          <div class="form-text" id="xr-record-help">The zsazsa-article-extraction object and two JSON files: zsazsa's
+            review of the extraction and the model's answer. Leave it off to share the event as an analyst made it;
+            switch it on for a server where someone should see how zsazsa made it.</div>
+          <div class="form-text" id="xr-record-here" hidden>zsazsa's own MISP keeps the record on the event already,
+            for your organisation only: zsazsa needs it for the review.</div>
+        </div>
+        <div class="wl" id="xr-wl"><i class="fas fa-spinner fa-spin me-1"></i>Asking the server…</div>
+        <div>
+          <div class="chart-label" style="font-size:.7rem;margin-bottom:.35rem;">What is pushed</div>
+          <div class="push-sum" id="xr-sum"></div>
+          <p class="form-text mb-0 mt-2" id="xr-tags-line"></p>
+        </div>
+        <div class="alert mb-0" id="xr-push-result" hidden></div>
+      </div>
+      <div class="modal-footer d-flex justify-content-between">
+        <span class="text-muted" style="font-size:.72rem;">Recorded in the audit log.</span>
+        <span class="d-flex gap-2">
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+          <button type="button" class="btn btn-sm btn-primary" id="xr-push-go"{{ ' disabled' if not targets }}><i class="fas fa-cloud-arrow-up me-1"></i> Push</button>
+        </span>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function() {
+  var modal = document.getElementById('xr-push-modal');
+  if (!modal) return;
+  var checkUrl = {{ url_for('article_events.push_check', uuid=view.uuid) | tojson }};
+  var pushUrl = {{ url_for('article_events.push', uuid=view.uuid) | tojson }};
+  var tlpMax = {{ tlp_max | tojson }}, ownOnly = {{ own_only | tojson }};
+  var eventTlp = {{ tlp | tojson }};
+  var csrf = document.querySelector('meta[name="csrf-token"]').content;
+  var go = document.getElementById('xr-push-go'), dist = document.getElementById('xr-dist'), tlpBadge = document.getElementById('xr-tlp');
+  var result = document.getElementById('xr-push-result'), record = document.getElementById('xr-record');
+  function el(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+  function picked() { return modal.querySelector('input[name="xr-target"]:checked'); }
+  // What the event's TLP allows: zsazsa's own MISP only for the strictest
+  // levels, and a distribution no wider than the level permits.
+  function limit() {
+    var ownOnlyNow = ownOnly.indexOf(eventTlp) !== -1;
+    tlpBadge.className = 'tlp-badge tlp-' + eventTlp.replace('+', '-');
+    tlpBadge.textContent = 'TLP:' + eventTlp.toUpperCase();
+    modal.querySelectorAll('input[name="xr-target"]').forEach(function(r) {
+      r.disabled = ownOnlyNow && r.dataset.own !== 'true';
+      r.closest('.target').classList.toggle('is-off', r.disabled);
+      if (r.disabled && r.checked) {
+        r.checked = false;
+        var own = modal.querySelector('input[name="xr-target"][data-own="true"]');
+        if (own) own.checked = true;
+      }
+    });
+    var max = tlpMax[eventTlp];
+    Array.from(dist.options).forEach(function(o) { o.disabled = Number(o.value) > max; });
+    if (Number(dist.value) > max) dist.value = String(max);
+    document.getElementById('xr-dist-help').textContent = 'TLP:' + eventTlp.toUpperCase() + ' allows at most "' + dist.options[max].text + '".' +
+      (ownOnlyNow ? ' It is pushed only to zsazsa’s own MISP.' : '');
+    go.disabled = !picked();
+    // zsazsa's own MISP has the record already, for the organisation only.
+    var here = !!picked() && picked().dataset.here === 'true';
+    record.disabled = here;
+    if (here) record.checked = false;
+    document.getElementById('xr-record-help').hidden = here;
+    document.getElementById('xr-record-here').hidden = !here;
+  }
+  function check() {
+    limit();
+    var target = picked();
+    modal.querySelectorAll('.target').forEach(function(l) { l.classList.toggle('is-picked', l.contains(target)); });
+    if (!target) return;
+    var wl = document.getElementById('xr-wl');
+    wl.replaceChildren(el('i', 'fas fa-spinner fa-spin me-1'), document.createTextNode('Asking the server…'));
+    fetch(checkUrl + '?target=' + encodeURIComponent(target.value), {headers: {'Accept': 'application/json'}})
+      .then(zsazsaReadJson)
+      .then(function(r) {
+        if (!r.ok) throw new Error(r.error);
+        if (r.tlp !== eventTlp) { eventTlp = r.tlp; limit(); if (picked() !== target) { check(); return; } }
+        var note = modal.querySelector('[data-target-note="' + CSS.escape(target.value) + '"]');
+        note.className = 't-note ' + (r.has_article ? 'ok' : 'warn');
+        note.replaceChildren(el('i', 'fas ' + (r.has_article ? 'fa-link' : 'fa-triangle-exclamation')),
+          document.createTextNode(r.target.here ? 'The draft is here already: pushing makes it the event, with the distribution below.'
+            : r.has_article ? 'Has the article’s event: MISP shows both together in its extended view.'
+            : 'Does not have the article’s event. The event stands on its own there, with the article in it as a report.'));
+        if (r.pushed_before) note.append(document.createTextNode(' Pushed before: the event there is updated.'));
+        wl.replaceChildren(el('b', '', 'Warninglists on ' + r.target.label));
+        var ul = el('ul'), hits = Object.keys(r.warninglists);
+        if (!r.counts.to_ids) ul.append(el('li', '', 'Nothing has to_ids on, so nothing is checked.'));
+        else if (!hits.length) ul.append(el('li', '', 'None of the ' + r.counts.to_ids + ' values with to_ids is on a warninglist.'));
+        hits.forEach(function(v) { ul.append(el('li', '', v + ' is on ' + r.warninglists[v].join(', ') + '. It is pushed anyway; switch its to_ids off if it should not be.')); });
+        if (r.unknown_tags.length) ul.append(el('li', '', 'Not known there yet, created by the push if the key may: ' + r.unknown_tags.join(', ') + '.'));
+        wl.append(ul);
+        var sum = document.getElementById('xr-sum');
+        sum.replaceChildren();
+        [['attributes', 'attributes'], ['objects', 'objects'], ['galaxies', 'galaxies'], ['references', 'references'],
+         ['reports', 'reports'], ['to_ids', 'to_ids']].forEach(function(p) {
+          var d = el('div'); d.append(el('b', '', r.counts[p[0]]), document.createTextNode(p[1])); sum.append(d);
+        });
+        document.getElementById('xr-tags-line').textContent = 'Global tags: ' + (r.global_tags.join(', ') || 'none') +
+          '. Local tags of ' + r.target.label + ': ' + (r.local_tags.join(', ') || 'none') + '. ' +
+          (r.own_tags.length ? r.own_tags.join(', ') + ' stay' + (r.own_tags.length === 1 ? 's' : '') + ' on zsazsa’s draft and ' + (r.own_tags.length === 1 ? 'is' : 'are') + ' not pushed.' : '');
+      })
+      .catch(function(err) { wl.textContent = err.message; });
+  }
+  modal.addEventListener('show.bs.modal', function() {
+    result.hidden = true;
+    var wait = [];
+    document.dispatchEvent(new CustomEvent('zsazsa:before-push', {detail: {wait: wait}}));
+    Promise.all(wait).then(check);
+  });
+  modal.querySelectorAll('input[name="xr-target"]').forEach(function(r) { r.addEventListener('change', check); });
+  go.addEventListener('click', function() {
+    var target = picked();
+    if (!target) return;
+    go.disabled = true;
+    fetch(pushUrl, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf},
+                    body: JSON.stringify({target: target.value, distribution: Number(dist.value), record: record.checked,
+                                          publish: document.getElementById('xr-publish').checked})})
+      .then(zsazsaReadJson)
+      .then(function(r) {
+        if (!r.ok) throw new Error(r.error);
+        result.hidden = false;
+        result.className = 'alert alert-success mb-0';
+        result.replaceChildren(el('b', '', r.message + '.'));
+        // The page opens on the line that says where it went, with its link;
+        // the notes, if any, are shown there too.
+        window.location.hash = 'pushed';
+        window.location.reload();
+      })
+      .catch(function(err) {
+        result.hidden = false;
+        result.className = 'alert alert-danger mb-0';
+        result.textContent = err.message;
+        go.disabled = false;
+      });
+  });
+})();
+</script>

@@ -1,15 +1,84 @@
 # Changelog
 
-## 1.0.11 - development
+## 1.0.12 - development
 
 ### Added
 
-- A detection engineering request has a CVE field.
+- An article on Data collection can be extracted into a MISP event.
+- Filter for events or reports with minimal number of attributes/indicators in data collection.
 - An API, accessible with a MISP key. It is off until switched on under Settings > Connections, and then the footer links to it.
+
+### Changed
+
+- Flash intel alerts state their confidence more carefully, and the relevance check no longer matches on a passing mention.
+- Improved relevance check in analyser_relevance.md prompt 
+- The relevance check asks OpenAI for valid JSON, so fewer articles are left open because the model's answer could not be read.
 
 ### Fixed
 
 - An alert, advisory or detection engineering request submitted for review when it is written, or from its edit page, is ongoing in MISP instead of staying a draft.
+
+### Upgrading
+
+- The new prompt `extract_article_event.md` is copied into a Docker installation's `docker/volumes/prompts` when it starts.
+- An extracted event has the new `zsazsa-article-extraction` object, and the collection cache has a new table for the extracted articles.
+- "Allow pushing extracted events" is a new setting for each MISP server, off by default.
+- `flash_intel_generate.md` and `analyser_relevance.md` changed. Copy them into the Docker volumes if you run zsazsa in Docker.
+- The collection cache gets two columns on start. Nothing needs doing; the new filters see an event once its source has been refreshed.
+
+## 1.0.11
+
+### Added
+
+- The threat landscape queue has a "Remove from queue" action.
+- A detection engineering request has a CVE field.
+- A detection engineering request made from events on Data collection starts with their ATT&CK techniques and CVEs filled in.
+- A detection engineering request and a vulnerability advisory can search Rulezet for rules by the CVE IDs in their CVE field.
+- Data collection can be filtered on the organisation that created an event, to show only its events.
+- A manual entry on Data collection can record the source reliability and the information credibility on the Admiralty scale.
+- The scope statistics mark the values that are a focus point and say how many focus points are in scope.
+- A stakeholder's page lists the scope items of the PIRs and GIRs it owns or is listed in.
+- A story in the daily briefing form has a "Jump to story in data collection" button.
+- Vulnerability advisories and daily briefings show their source events on their page, and can queue their source articles for the threat landscape.
+- Each feed under "Events per feed" on the Pipeline page opens Data collection filtered on that feed.
+- Data collection can import a threat report from a PDF or a URL. zsazsa drafts its stories, the AI can name, classify and read them, and an analyst reviews each one before it becomes a collection event in the threat landscape queue.
+- Reporting has a pew-pew map and a collection plan.
+- A threat landscape report opens with an executive summary, has a threat ranking, lists the vulnerabilities (CVEs) of its period and ends with an annex of detection coverage. Its methodology can be drafted, and its PDF has charts.
+- The threat types of a threat landscape report can be changed under Settings, Products, and "Vulnerability exploitation" is one besides ENISA's prime threats.
+- A manual collection source can be marked as the organisation's own, for its incidents and SOC/CSIRT detections. A threat landscape report lists the events from it under "What hit us", and its threat ranking counts them per threat.
+- A Markdown field in a product form, and in a manual entry on Data collection, has a bar to switch between Write, Preview and Side by side.
+- An indicator in a report or a product can be looked up on the data collection's MISP servers, and a CVE at Vulnerability-Lookup. The answer can be added to the event as a report, or put into a product's text from its Markdown preview (#81).
+
+### Changed
+
+- The interface is reworked throughout, with the same styling, colours, fonts and layout on every page.
+- An event that cannot be queued for the threat landscape is named with the reason, in the message and the audit log.
+- The threat landscape queue keeps an event older than the collection window of its source.
+- The "As it will appear" card of a form stays in place when the page scrolls.
+- The dataset page of a threat landscape report opens with a banner that counts the events outside the scope, the events without a threat type and the PIR gaps, and shows how far the triage is. Its events can be filtered.
+- The field labels of a product are shown in bold at the size of their text (#80).
+- Sending the response to an RFI needs the MISP publish permission.
+- Approve & publish and Reject in the preview no longer reload the list.
+- The rejected products on the alert, advisory and daily briefing lists are folded.
+- Adding, removing or setting the scope items of a PIR or GIR, and "Purge orphaned" on the Pipeline page, are recorded in the audit log.
+- The analyser leaves out an event whose article has already been used for an alert or a briefing story, without asking the AI. When the scraper picked up one article through two feeds, it became two alerts.
+
+### Security
+
+- soupsieve is updated to 4.1 for CVE-2026-126190, which affects 3.0.3. Installations on Python older than 3.11.5 keep soupsieve 2.10, the last release that supports them.
+- A product PDF that cannot be made no longer shows the error from the PDF library, which could name server paths. The error is in the log.
+- The detection coverage annex of a threat landscape report marked "Clear" or "TLP:CLEAR" could list detection engineering requests classified AMBER.
+
+### Upgrading
+
+- Flash intel alerts the analyser drafted before this release keep admin@admin.test as their creator, and those it published as their approver. Nothing needs doing; the alerts read and work as before.
+- Importing a threat report needs PyMuPDF, which `pip install -r requirements.txt` installs and the Docker image has after a rebuild. A threat report is stored as a MISP event with the new `zsazsa-report-document` object, and each of its stories has the new `zsazsa-report-story` object. Nothing needs doing in MISP: zsazsa reads these templates from its own copy.
+- The new setting `REPORT_STORY_KINDS` holds the kinds a story of a threat report can be. Nothing needs doing: until Settings is saved, zsazsa uses its five built-in kinds.
+- The new setting `REPORT_IMPORT_MAX_MB`, under Settings > System > Web server, is the largest PDF a threat report can be: 30 MB until it is changed. MISP receives the PDF base64-encoded, so when you raise it, raise MISP's `post_max_size` and `memory_limit` and its web server's request body size with it.
+- Two new prompts, `split_report_stories.md` and `analyse_report_story.md`, are copied into a Docker installation's `docker/volumes/prompts` when it starts. `threat_landscape_trends.md` now also reads the stories of imported threat reports, drafts the executive summary and key judgements, and counts duplicate events once. If you changed it on the Prompts tab, or keep your own copy as a Docker installation does, take its new version.
+- `product_qa_review.md` tells the model to leave a product's own ID and date alone. If you changed that prompt on the Prompts tab, or keep your own copy, as a Docker installation does in `docker/volumes/prompts`, add that paragraph to it.
+- Product field labels change only in how they are shown. Nothing needs doing: products are stored as before.
+- The `zsazsa-threat-landscape-report` template is at version 3, for the executive summary, the key judgements, the threat ranking, the figures left out and what the AI drafted. `zsazsa-tlr-entry` is at version 3, for the incident an event belongs to and an event an analyst found no classification relevant to, and `zsazsa-collection-source` at version 2, for an internal source. Nothing needs doing: zsazsa reads these templates from its own copy, and a record saved before reads without the new values.
 
 ## 1.0.10
 

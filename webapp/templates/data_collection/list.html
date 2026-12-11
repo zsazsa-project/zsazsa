@@ -39,26 +39,32 @@
     <li><a class="dropdown-item create-product-item" href="#" data-product-action="detection-eng"><i class="fas fa-crosshairs me-2"></i>Detection engineering request</a></li>
     <li><hr class="dropdown-divider"></li>
     <li><a class="dropdown-item create-product-item" href="#" data-product-action="threat-landscape-report"><i class="fas fa-map me-2"></i>Add to threat landscape queue</a></li>
+    <li><hr class="dropdown-divider"></li>
+    <li><button type="button" class="dropdown-item" id="create-misp-event-item" data-url="{{ url_for('article_events.start') }}">
+      <i class="fas fa-diagram-project me-2"></i>Create a MISP event
+      <small class="text-muted" id="create-misp-event-hint" hidden>(one article at a time)</small></button></li>
   </ul>
 </div>
 {% endblock %}
 
 {% block content %}
 {% include "data_collection/_toolbar_css.html" %}
-<div class="action-panel action-bar">
+<div class="action-panel action-bar collection-panel">
+  <span class="panel-decor" aria-hidden="true"></span>
   <div class="action-panel-head">
-    <span class="action-panel-title"><i class="fas fa-layer-group me-1"></i> Filters and actions</span>
+    <span class="d-flex align-items-center gap-2">
+      <span class="hero-icon" aria-hidden="true"><i class="fas fa-layer-group"></i></span>
+      <span class="action-panel-title">Filters and actions</span>
+    </span>
     <div class="d-flex align-items-center gap-2 flex-wrap justify-content-end">
-      <span class="text-muted small" style="font-variant-numeric:tabular-nums;white-space:nowrap;">
-        <span id="visible-count">{{ events | length }}</span>
-        <span id="total-count-note" style="font-size:.85em;color:var(--neutral-500);"></span>
-        events
+      <span class="record-kpi panel-count">
+        <b id="visible-count">{{ events | length }}</b>
+        <span><span id="total-count-note">of {{ events | length }} matching</span> events</span>
       </span>
-      <button class="btn btn-xs btn-link text-danger p-0" id="clear-filters-btn"
-              style="display:none;white-space:nowrap;font-size:.78rem;">
+      <button type="button" class="btn btn-xs btn-link p-0" id="clear-filters-btn" style="display:none;">
         <i class="fas fa-xmark me-1"></i>Clear
       </button>
-      <span class="text-muted" style="font-size:.7rem;user-select:none;">·</span>
+      <span class="panel-sep" aria-hidden="true">·</span>
       <button class="action-pill" id="refresh-btn" title="Trigger background cache refresh">
         <i class="fas fa-arrows-rotate" style="font-size:.75rem;"></i> Refresh cache
       </button>
@@ -67,10 +73,30 @@
              data-last-fetch="{{ cache_last_fetch_ts or '' }}"
              class="action-pill-refresh-meta"></small>
       <i class="fas fa-circle-info" id="refresh-info" role="button" tabindex="0"
-         style="font-size:.75rem;color:var(--alt4-info-icon);cursor:help;"
+         style="font-size:.75rem;cursor:help;"
          data-bs-toggle="popover" data-bs-trigger="hover focus" data-bs-placement="bottom" data-bs-html="true"
          data-bs-title="How cache refresh works"
          data-bs-content="The cache is refreshed automatically every <strong>{{ (cache_interval_s // 60) }} minutes</strong> by a background worker that polls every configured source. Clicking <strong>Refresh cache</strong> wakes the worker early without changing the schedule."></i>
+      <span class="panel-sep" aria-hidden="true">·</span>
+      <button class="action-pill" id="save-preset-btn" title="Save current filters as a named preset">
+        <i class="fas fa-floppy-disk" style="font-size:.75rem;"></i> Save preset
+      </button>
+      <div class="dropdown">
+        <button class="action-pill" id="load-preset-btn" data-bs-toggle="dropdown"
+                title="Load a saved filter preset">
+          <i class="fas fa-folder-open" style="font-size:.75rem;"></i> Load preset
+        </button>
+        <div class="dropdown-menu dropdown-menu-end p-2" id="preset-dropdown-content" style="min-width:300px;"></div>
+      </div>
+      <span id="preset-active-indicator" class="preset-active-indicator d-none" title="Current loaded filter preset status">
+        <i class="fas fa-bookmark"></i>
+        <span>Preset:</span>
+        <strong class="preset-name"></strong>
+        <span class="preset-state text-muted"></span>
+        <button type="button" class="preset-clear-btn" id="preset-clear-btn" title="Detach this preset" aria-label="Detach preset">
+          <i class="fas fa-xmark"></i>
+        </button>
+      </span>
     </div>
   </div>
 
@@ -88,7 +114,7 @@
 
       <div class="dropdown">
         <button class="btn btn-sm btn-outline-secondary dropdown-toggle" id="date-dd-btn" data-bs-toggle="dropdown">
-          <i class="fas fa-calendar me-1 text-muted"></i><span id="date-btn-label">Date</span>
+          <i class="fas fa-calendar me-1"></i><span id="date-btn-label">Date</span><i class="fas fa-check filter-check" aria-hidden="true"></i>
         </button>
         <div class="dropdown-menu p-2" style="min-width:150px;">
           <div class="d-flex flex-column gap-1">
@@ -111,26 +137,32 @@
 
       <button class="btn btn-sm btn-outline-secondary alt4-panel-toggle" id="tags-toggle-btn"
               data-bs-toggle="collapse" data-bs-target="#alt4-tags-panel" aria-expanded="false">
-        <i class="fas fa-tags me-1"></i>Tags
+        <i class="fas fa-tags me-1"></i>Tags<i class="fas fa-check filter-check" aria-hidden="true"></i>
         <span class="badge ms-1 d-none" id="tags-active-badge"
               style="font-size:.58rem;padding:.15em .4em;background:var(--overlay-black-15);">0</span>
       </button>
 
       <button class="btn btn-sm btn-outline-secondary alt4-panel-toggle" id="org-toggle-btn"
               data-bs-toggle="collapse" data-bs-target="#alt4-org-panel" aria-expanded="false">
-        <i class="fas fa-building me-1"></i>Org
+        <i class="fas fa-building me-1"></i>Org<i class="fas fa-check filter-check" aria-hidden="true"></i>
         <span class="badge ms-1 d-none" id="org-active-badge"
               style="font-size:.58rem;padding:.15em .4em;background:var(--overlay-black-15);">0</span>
       </button>
 
       <button class="btn btn-sm btn-outline-secondary alt4-panel-toggle" id="more-toggle-btn"
               data-bs-toggle="collapse" data-bs-target="#alt4-more-panel" aria-expanded="false">
-        <i class="fas fa-sliders me-1"></i>More
+        <i class="fas fa-sliders me-1"></i>More<i class="fas fa-check filter-check" aria-hidden="true"></i>
       </button>
 
       <button class="btn btn-sm btn-outline-secondary alt4-panel-toggle" id="cti-toggle-btn"
               data-bs-toggle="collapse" data-bs-target="#alt4-cti-panel" aria-expanded="false">
-        <i class="fas fa-microscope me-1"></i>CTI Eval
+        <i class="fas fa-microscope me-1"></i>CTI Eval<i class="fas fa-check filter-check" aria-hidden="true"></i>
+      </button>
+
+      <button class="action-pill hide-rej-btn is-hiding" id="hide-rejected-btn"
+              title="Toggle visibility of rejected events (workflow:state=rejected)">
+        <i class="fas fa-eye" style="font-size:.75rem;"></i>
+        <span class="hide-rej-label">Show rejected</span>
       </button>
 
       <div class="toolbar-actions">
@@ -154,6 +186,28 @@
            title="Paste a security newsletter and pick which articles to collect">
           <span class="action-chip-icon"><i class="fas fa-envelope-open-text"></i></span>Newsletter
         </a>
+        {# The reports imported earlier stay listed without a manual source, so the arrow is never disabled. #}
+        <div class="dropdown chip-split" style="--tile-accent: var(--accent-cyan);">
+          {% if has_manual_sources %}
+          <a href="{{ url_for('report_import.new') }}" class="action-chip"
+             title="Import a threat report as a PDF and draft the stories it tells, for the threat landscape">
+            <span class="action-chip-icon"><i class="fas fa-book-open"></i></span>Threat report
+          </a>
+          {% else %}
+          <span class="action-chip disabled"
+                title="A threat report's stories go under a manual source. Add one under Configuration › Collection sources › Manual sources">
+            <span class="action-chip-icon"><i class="fas fa-book-open"></i></span>Threat report
+          </span>
+          {% endif %}
+          <button type="button" class="action-chip dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false"
+                  title="More about threat reports">
+            <span class="visually-hidden">More about threat reports</span>
+          </button>
+          <ul class="dropdown-menu dropdown-menu-end">
+            <li><a class="dropdown-item" href="{{ url_for('report_import.index') }}">
+              <i class="fas fa-list me-2"></i>Show all threat reports</a></li>
+          </ul>
+        </div>
         <a href="{{ url_for('data_collection.newsletter_pending') }}" class="action-chip" style="--tile-accent: #7c5cd6;"
            title="Review email sources collected from mailboxes">
           <span class="action-chip-icon"><i class="fas fa-inbox"></i></span>Email sources
@@ -161,17 +215,17 @@
       </div>
     </div>
 
-    <!-- Line 2: sources left, view options right -->
+    <!-- Line 2: the sources, in a white panel as the breakdowns of the stakeholder banner -->
     {% set source_accents = {'scraper': 'var(--accent-blue)', 'misp': '#7c5cd6', 'manual': 'var(--accent-green)'} %}
-    <div class="toolbar-row">
-      <div id="style-current" class="chip-sources d-flex flex-wrap gap-2">
+    <div class="toolbar-row collection-sources">
+      <div id="style-current" class="chip-sources">
         {% for s in sources %}
         {% set st = cache_status.get(s.id) %}
         {% set has_err = source_errors.get(s.id) %}
         <div class="source-toggle source-toggle-on {{ 'source-toggle-err' if has_err else '' }}"
              data-source-id="{{ s.id }}"
              style="--tile-accent: {{ source_accents.get(s.kind, 'var(--accent-blue)') }};"
-             title="{{ s.url or '' }}{% if has_err %} · Error: {{ has_err }}{% endif %}">
+             title="{{ s.label }}{% if s.url %} · {{ s.url }}{% endif %}{% if has_err %} · Error: {{ has_err }}{% endif %}">
           <span class="source-toggle-icon">
             {% if s.kind == 'scraper' %}<i class="fas fa-spider"></i>
             {% elif s.kind == 'manual' %}<i class="fas fa-file-import"></i>
@@ -182,11 +236,9 @@
             {% if s.kind == 'misp' %}<span class="source-chip-sub">last {{ s.since_days }}d</span>
             {% elif s.kind == 'manual' %}<span class="source-chip-sub">manual</span>
             {% elif s.kind == 'scraper' and s.imap_sources %}
-              {% for imp in s.imap_sources %}
-              <span class="source-chip-sub" title="Collected from an IMAP mailbox via the scraper">
-                <i class="fas fa-envelope fa-xs me-1" style="opacity:.6;"></i>{{ imp }}
+              <span class="source-chip-sub" title="Collected through the scraper from: {{ s.imap_sources | join(', ') }}">
+                <i class="fas fa-envelope fa-xs me-1" style="opacity:.6;"></i>{{ s.imap_sources | length }} mailbox{{ 'es' if s.imap_sources | length != 1 }}
               </span>
-              {% endfor %}
             {% endif %}
           </span>
           {% if has_err %}
@@ -196,33 +248,6 @@
           {% endif %}
         </div>
         {% endfor %}
-      </div>
-
-      <div class="toolbar-actions">
-        <button class="action-pill hide-rej-btn is-hiding" id="hide-rejected-btn"
-                title="Toggle visibility of rejected events (workflow:state=rejected)">
-          <i class="fas fa-eye" style="font-size:.75rem;"></i>
-          <span class="hide-rej-label">Show rejected</span>
-        </button>
-        <button class="action-pill" id="save-preset-btn" title="Save current filters as a named preset">
-          <i class="fas fa-floppy-disk" style="font-size:.75rem;"></i> Save preset
-        </button>
-        <div class="dropdown">
-          <button class="action-pill" id="load-preset-btn" data-bs-toggle="dropdown"
-                  title="Load a saved filter preset">
-            <i class="fas fa-folder-open" style="font-size:.75rem;"></i> Load preset
-          </button>
-          <div class="dropdown-menu dropdown-menu-end p-2" id="preset-dropdown-content" style="min-width:300px;"></div>
-        </div>
-        <span id="preset-active-indicator" class="preset-active-indicator d-none" title="Current loaded filter preset status">
-          <i class="fas fa-bookmark"></i>
-          <span>Preset:</span>
-          <strong class="preset-name"></strong>
-          <span class="preset-state text-muted"></span>
-          <button type="button" class="preset-clear-btn" id="preset-clear-btn" title="Detach this preset" aria-label="Detach preset">
-            <i class="fas fa-xmark"></i>
-          </button>
-        </span>
       </div>
     </div>
 
@@ -249,10 +274,14 @@
 
 {% include "data_collection/_filter_panels.html" %}
 
+<div id="list-xr">{% include "data_collection/_extract_progress.html" %}</div>
+
 {% include "data_collection/_list_table.html" %}
 {% endblock %}
 
 {% block scripts %}
+{% include "_indicator_lookup.html" %}
+{% include "data_collection/_extract_js.html" %}
 {% include "data_collection/_list_js.html" %}
 <script>
 /* ── Toolbar behaviour: filter button states, preview, bulk reject ── */
@@ -302,7 +331,8 @@
     /* More button: active when any event-property filter is set */
     var moreActive = s.flagFilter !== 'any' ||
       s.vulnFilter !== 'any' || s.aiFilter !== 'any' ||
-      s.reportsFilter !== 'any' || s.reqMatchFilter !== 'any';
+      s.reportsFilter !== 'any' || s.reqMatchFilter !== 'any' ||
+      s.attrCountMin !== null || s.reportIocMin !== null;
     var moreBtn = document.getElementById('more-toggle-btn');
     if (moreBtn) moreBtn.classList.toggle('has-filter', moreActive);
 
@@ -991,7 +1021,14 @@
     ['include', 'exclude', 'activeSources', 'includeOrgs', 'excludeOrgs'].forEach(function(k) {
       out[k] = Array.isArray(out[k]) ? out[k].slice().sort() : [];
     });
-    return out;
+    /* A preset saved before a filter existed lacks its key: it has the filter
+       off, and should not read as modified for it. */
+    var filterOff = {attrCountMin: null, attrCountIdsOnly: false, reportIocMin: null};
+    Object.keys(filterOff).forEach(function(k) { if (out[k] === undefined) out[k] = filterOff[k]; });
+    /* Keys in one order, as the comparison is of their JSON. */
+    var sorted = {};
+    Object.keys(out).sort().forEach(function(k) { sorted[k] = out[k]; });
+    return sorted;
   }
 
   function isSameState(a, b) {
@@ -1011,6 +1048,7 @@
       flagFilter: s.flagFilter, dateFilter: dateFilter,
       aiFilter: s.aiFilter, reportsFilter: s.reportsFilter,
       reqMatchFilter: s.reqMatchFilter, vulnFilter: s.vulnFilter,
+      attrCountMin: s.attrCountMin, attrCountIdsOnly: s.attrCountIdsOnly, reportIocMin: s.reportIocMin,
       anyProductFilter: s.anyProductFilter, ctiPredicate: s.ctiPredicate,
       ctiOperator: s.ctiOperator, ctiValue: s.ctiValue, hideRejected: s.hideRejected,
       dismissedFilter: s.dismissedFilter,

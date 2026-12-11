@@ -54,6 +54,7 @@ class RenderedPages(unittest.TestCase):
              mock.patch.object(config_page, "importlib"), \
              mock.patch.object(config_page.misp_session, "refuse_unless_site_admin", return_value=None), \
              mock.patch.object(config_page.misp_store, "webapp_key_shortcomings", return_value=None), \
+             mock.patch.object(config_page.misp_store, "_fetch_galaxy_clusters", return_value=[]), \
              mock.patch.object(collection_sources.misp_store, "list_collection_sources", return_value=[]), \
              mock.patch.object(collection_cache, "start_worker"):
             client = create_app().test_client()

@@ -15,8 +15,16 @@
 {% endif %}
 {% endmacro %}
 
-{% macro tag_input(field, values=[], datalist_id=None, placeholder="Type and press Enter to add") %}
-<div data-ti-field="{{ field }}">
+{% macro focus_mark(names, value) %}
+{# The bullseye on a scope value that is one of the organisation-wide focus
+   points. ``names`` is that category's {lower-cased name: name}. #}
+{% if names and value | lower in names %}<i class="fas fa-bullseye focus-mark" title="Also a focus point of the organisation"></i>{% endif %}
+{% endmacro %}
+
+
+{% macro tag_input(field, values=[], datalist_id=None, placeholder="Type and press Enter to add", focus=None) %}
+{# ``focus`` is the {lower-cased name: name} of the focus points a value gets the bullseye for. #}
+<div data-ti-field="{{ field }}"{% if focus %} data-ti-focus='{{ focus | tojson }}'{% endif %}>
   <div class="input-group input-group-sm">
     <input type="text" id="ti-text-{{ field }}" class="form-control form-control-sm"
            {% if datalist_id %}list="{{ datalist_id }}"{% endif %}
@@ -35,13 +43,14 @@
 {% endmacro %}
 
 
-{% macro galaxy_multiselect(field, values=[], items=[], dom_id=None) %}
+{% macro galaxy_multiselect(field, values=[], items=[], dom_id=None, focus=None) %}
 {# Scrollable checkbox list for galaxy-backed fields.
    Falls back to a tag input when MISP is unreachable and items is empty.
    Selected values (and any custom values not present in items) are pinned
    at the top so the user can see what is already selected.
    ``dom_id`` makes the DOM ids unique when the macro is used multiple
-   times with the same form ``field`` name on one page. #}
+   times with the same form ``field`` name on one page. ``focus`` is the
+   {lower-cased name: name} of the focus points an item gets the bullseye for. #}
 {% set dkey = dom_id or field %}
 {% if items %}
 <input type="text" class="form-control form-control-sm mb-1" data-gms-search="{{ dkey }}"
@@ -49,6 +58,7 @@
 {# Build an ordered list with case-insensitive dedup.
    Selected items come first, using the canonical galaxy casing where possible.
    Then unmatched stored values (no canonical equivalent), then remaining items. #}
+{% set values = values | galaxy_values(items) %}
 {% set values_lower = values | map('lower') | list %}
 {% set ordered = [] %}
 {% set ordered_lower = [] %}
@@ -59,15 +69,15 @@
   {% for item in ordered %}
   <label class="gms-item">
     <input type="checkbox" name="{{ field }}" value="{{ item | e }}"
-           {% if item | lower in values_lower %}checked{% endif %}>
-    <span>{{ item }}</span>
+           {% if item | lower in values_lower %}checked{% endif %}{% if focus and item | lower in focus %} data-focus{% endif %}>
+    <span>{{ item }}</span>{{ focus_mark(focus, item) }}
   </label>
   {% endfor %}
 </div>
 <div class="gms-selected-display mt-1" id="gms-selected-{{ dkey }}"></div>
 {% else %}
 <div class="form-text text-warning mb-1"><i class="fas fa-triangle-exclamation me-1"></i>Galaxy data unavailable. Enter values manually.</div>
-{{ tag_input(field, values=values, placeholder="Type and press Enter to add") }}
+{{ tag_input(field, values=values, placeholder="Type and press Enter to add", focus=focus) }}
 {% endif %}
 {% endmacro %}
 
@@ -84,34 +94,18 @@
 {% endmacro %}
 
 
-{% macro audience_badges(audience) %}
-{# The roles a product is for, under its title on the product lists. #}
-{% if audience %}
+{% macro audience_badges(audience, limit=None) %}
+{# The roles a product is for, under its title on the product lists. A list
+   passes ``limit`` so a product for every role does not make its row tall. #}
+{% set roles = (audience or '').split(',') | map('trim') | select | list %}
+{% if roles %}
 <div class="mt-1">
-  {% for role in audience.split(',') if role.strip() %}
-  <span class="badge chip-source" style="font-size:.63rem;">{{ role.strip() }}</span>
+  {% for role in roles[:limit] %}
+  <span class="badge chip-source" style="font-size:.63rem;">{{ role }}</span>
   {% endfor %}
+  {% if limit and roles | length > limit %}<span class="text-muted small" title="{{ roles[limit:] | join(', ') }}">+{{ roles | length - limit }} more</span>{% endif %}
 </div>
 {% endif %}
-{% endmacro %}
-
-{% macro product_identity(icon, label, product_id, source_count, review_state, tlp) %}
-{# The strip above a product wizard: what is being written and where it stands.
-   Read-only, mirroring fields that stay in the form below it. Include
-   _tlp_mirror_js.html to keep the badge in step with the form's TLP select. #}
-<div class="action-panel mb-3">
-  <div class="action-panel-head" style="padding:.5rem .9rem;">
-    <span class="action-panel-title"><i class="fas {{ icon }} me-1"></i>
-      {{ label }}{% if product_id %} {{ product_id }}{% endif %}
-    </span>
-    <div class="d-flex align-items-center gap-2 flex-wrap justify-content-end" style="font-size:.78rem;">
-      <span class="zs-counter"><strong>{{ source_count }}</strong> source events</span>
-      <span class="zs-sep">·</span>
-      {{ review_state_badge(review_state) }}
-      <span class="tlp-badge tlp-mirror tlp-{{ tlp }}">TLP:{{ tlp | upper }}</span>
-    </div>
-  </div>
-</div>
 {% endmacro %}
 
 {% macro story_scope(story, chip_class='scope-chip') %}
@@ -175,6 +169,9 @@
   'Threat actor profile': 'user-secret',
   'Indicator feed': 'satellite-dish',
   'Detection engineering request': 'crosshairs',
+  'Campaign profile': 'flag',
+  'Incident response support': 'kit-medical',
+  'Hunt support': 'binoculars',
 } %}
 
 {% macro product_icon(name) %}<i class="fas fa-{{ product_icons.get(name, 'cube') }} fa-fw text-muted me-1"></i>{% endmacro %}
@@ -233,4 +230,87 @@
         title="{{ select_title }}" aria-label="{{ select_title }}">
   <i class="fas fa-check-double"></i>
 </button>
+{% endmacro %}
+
+
+{% macro status_menu(label, current, targets, url) %}
+{# The "Move to" menu of a PIR, GIR or RFI on its list: the statuses ``targets``
+   allows from ``current``, each asked for first. _status_move_js.html sends it. #}
+{% set moves = targets | reject('equalto', current) | list %}
+{% if moves %}
+<div class="dropdown d-inline-block">
+  <button type="button" class="btn btn-xs btn-outline-primary" data-bs-toggle="dropdown" aria-expanded="false"
+          data-bs-popper-config='{"strategy":"fixed"}' title="Change the status of {{ label }}" aria-label="Change the status of {{ label }}">
+    <i class="fas fa-arrow-right-arrow-left"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><h6 class="dropdown-header">Move {{ label }} to</h6></li>
+    {% for status in moves %}
+    <li><button type="button" class="dropdown-item" data-status-to="{{ status }}" data-update-url="{{ url }}"
+                data-confirm="Move {{ label }} to {{ status }}?">{{ status }}</button></li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+{% endmacro %}
+
+
+{% macro lifecycle(label, current, statuses, targets, url, note='') %}
+{# A record's ``statuses`` in their order with the current one marked, and a
+   move to each of ``targets``. ``note`` says why there are none. #}
+{% set at = statuses.index(current) if current in statuses else -1 %}
+<ol class="lifecycle">
+  {% for status in statuses %}
+  <li class="{{ 'now' if status == current else ('done' if loop.index0 < at else '') }}">
+    <span class="dot" aria-hidden="true"></span><span>{{ status }}</span>
+    {% if status != current and status in targets %}
+    <button type="button" class="btn btn-xs btn-outline-secondary" data-status-to="{{ status }}" data-update-url="{{ url }}"
+            data-confirm="Move {{ label }} to {{ status }}?">Move here</button>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ol>
+{% if note %}<p class="small text-muted mb-0 mt-2">{{ note }}</p>{% endif %}
+{% endmacro %}
+
+{# A daily briefing's date (YYYY-MM-DD) as a calendar leaf: the month on a band
+   in the colour of its review state ('draft', 'rejected', or published), the
+   day under it. #}
+{% macro date_leaf(date, state='') -%}
+{%- set parts = (date or '').split('-') -%}
+{%- set month = parts[1] | int if parts | length == 3 else 0 -%}
+<span class="date-leaf {{ state }}" aria-hidden="true"><b>{{ ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][month - 1] if 1 <= month <= 12 else '' }}</b><span>{{ parts[2] | int if parts | length == 3 else '?' }}</span></span>
+{%- endmacro %}
+
+{# The last delivery of a product, one line per step of its trail. The trail is
+   the audit entry notify_jobs writes, its messages joined with "; ". #}
+{% macro notify_card(status, resend_url='') %}
+<div class="card content-card mb-3" id="notify-card">
+  <div class="card-header"><i class="fas fa-bell me-2"></i>Last notification</div>
+  <div class="card-body">
+    <div class="d-flex align-items-center gap-2 mb-2">
+      <span class="badge bg-{{ status.tone }}">{{ status.label }}</span>
+      <span class="small text-muted">{{ status.timestamp }}</span>
+    </div>
+    {% if status.details %}
+    <ul class="list-unstyled small mb-2 notify-trail">
+      {% for line in status.details.split('; ') if line.strip() %}
+      {% set bad = 'fail' in line.lower() or 'could not' in line.lower() or 'error' in line.lower() %}
+      <li title="{{ line }}"><i class="fas {{ 'fa-xmark text-danger' if bad else 'fa-check text-success' }} me-2"></i>{{ line | truncate(110) }}</li>
+      {% endfor %}
+    </ul>
+    {% if status.details | length > 200 %}
+    <details class="small mb-2"><summary class="text-muted">The full message</summary>
+      <div class="mt-1 text-muted" style="word-break:break-word;">{{ status.details }}</div></details>
+    {% endif %}
+    {% endif %}
+    {% if resend_url %}
+    <form method="post" action="{{ resend_url }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="next" value="detail">
+      <button class="btn btn-sm btn-outline-primary w-100 mt-1"><i class="fas fa-paper-plane me-1"></i> Resend</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
 {% endmacro %}

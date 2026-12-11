@@ -3,7 +3,8 @@
 It reads three kinds of source:
 
 - the scraper, whose events have SCRAPER_MARKER_TAG;
-- the manual entries, kept on the webapp MISP with TAG_MANUAL_ENTRY;
+- the manual entries, kept on the webapp MISP with TAG_MANUAL_ENTRY, but for
+  the stories of an imported report;
 - each additional MISP server in MISP_SERVERS whose "analyse" setting is on,
   with the filters it already has for the collection page.
 
@@ -210,10 +211,23 @@ def _still_open(event, source: Source) -> bool:
 def _has_report(event, source: Source) -> bool:
     """A manual entry or another server's event without a report has nothing for
     the model to read, and is left for the analyst. A scraper event is read
-    either way: the analyser rejects the ones it could not fetch an article for."""
+    either way: the analyser rejects the ones it could not fetch an article for.
+    An indicator lookup an analyst added is not a report here: it lists other
+    events, and the run would reject the event as empty."""
+    from webapp import misp_store
+    from webapp.collection_cache import LOOKUP_REPORT_PREFIX
+
+    return source.kind == "scraper" or any(not (getattr(r, "name", "") or "").startswith(LOOKUP_REPORT_PREFIX)
+                                           for r in misp_store.live_reports(event))
+
+
+def _from_report(event) -> bool:
+    """A story of an imported report is for the threat landscape. Its news is
+    months old by the time the report is published, so no alert, briefing or
+    advisory is made of it: an analyst can still send one there by hand."""
     from webapp import misp_store
 
-    return source.kind == "scraper" or bool(misp_store.live_reports(event))
+    return bool(misp_store.report_of(t.name for t in event.tags))
 
 
 class Reading:
@@ -285,7 +299,7 @@ class Reading:
         # another server most are, and each would be fetched whole every run.
         self._read[source.id] = {"source": source, "mark": mark, "started": started, "asked": asked,
                                  "seen": {e.uuid: _timestamp(e) for e in events}}
-        return [e for e in events if _still_open(e, source) and _has_report(e, source)]
+        return [e for e in events if _still_open(e, source) and _has_report(e, source) and not _from_report(e)]
 
     def _since(self, mark: dict | None, started: int) -> int:
         if self.rescan_hours:

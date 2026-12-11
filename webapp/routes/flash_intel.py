@@ -10,20 +10,23 @@ from urllib.parse import quote
 
 import config as _cfg
 
-from flask import Blueprint, flash, redirect, render_template, request, url_for, Response
+from flask import Blueprint, flash, jsonify, redirect, render_template, request, url_for, Response
 
 from webapp import audit, branding, misp_session, misp_store, notify_jobs, product_log
-from webapp.models import STAKEHOLDER_ROLES
-from webapp.utils import TLP_NAMES, matching, md_to_html, ordered_counts, sort_products, tlp_counts
+from webapp.models import STAKEHOLDER_ROLES, TLP_LEVELS
+from webapp.utils import TLP_NAMES, matching, md_to_html, ordered_counts, review_answer, sort_products, tlp_counts
+from webapp.routes import data_collection
 from webapp.routes.source_event_utils import (
     flattened_references,
     linked_pir_uuid,
     lookup_source_event_meta,
     normalise_source_event_rows,
     parse_source_tokens,
+    product_source_events,
     source_event_references,
     source_event_urls_only,
     source_tag_values,
+    stored_source_pairs,
 )
 
 logger = logging.getLogger(__name__)
@@ -48,7 +51,9 @@ def _form_data(form, fia_id=""):
         "tlp": form.get("tlp", "amber"),
         "summary": form.get("summary", ""),
         "action_required": form.get("action_required", ""),
-        "what_happened": misp_store._split_lines(form.get("what_happened")),
+        # Markdown, kept line for line as written: blank lines and indents are
+        # its paragraphs and nested lists.
+        "what_happened": (form.get("what_happened") or "").strip().splitlines(),
         "source_description": form.get("source_description", ""),
         "source_reliability": form.get("source_reliability", ""),
         "information_credibility": form.get("information_credibility", ""),
@@ -88,7 +93,7 @@ def _wizard_context(fia=None, source_events=None):
     return {
         "fia": fia,
         "audiences": misp_store.FIA_AUDIENCES,
-        "tlp_levels": misp_store.FIA_TLP_LEVELS,
+        "tlp_levels": TLP_LEVELS,
         "reliabilities": misp_store.FIA_RELIABILITIES,
         "credibilities": misp_store.FIA_CREDIBILITIES,
         "review_states": misp_store.FIA_REVIEW_STATES,
@@ -234,16 +239,35 @@ def detail(id):
     feedback = misp_store.list_product_feedback(fia.uuid)
     recipients = misp_store.recipient_preview("Flash intel alert", fia.tlp, fia.audience)
     notify_status = audit.latest_notify_status("fia", id)
-    source_refs = source_event_references(fia)
+    source_events = product_source_events(fia)
+    source_refs = source_event_references(fia, source_events)
     return render_template(
         "flash_intel/detail.html",
         fia=fia,
+        source_events=source_events,
         feedback=feedback,
         recipients=recipients,
         notify_status=notify_status,
         reference_items=flattened_references(list(fia.external_references or []), source_refs),
         can_publish=misp_session.current_user_can_publish(),
     )
+
+
+@bp.route("/<string:id>/queue-for-tlr", methods=["POST"])
+def queue_for_tlr(id):
+    """Put the alert's source articles in the threat landscape queue.
+
+    The events are the ones stored on the alert, not ids from the request, so
+    one older than what Data collection holds is queued too.
+    """
+    fia = misp_store.get_fia(id)
+    if fia is None:
+        return jsonify({"ok": False, "error": "FIA not found"}), 404
+    events = stored_source_pairs(fia)
+    if not events:
+        return jsonify({"ok": False, "error": "The alert has no source articles."}), 400
+    return jsonify(data_collection.queue_events_for_tlr(
+        events, collected_only=False, audit_type="fia", audit_id=id, audit_label=fia.fia_id))
 
 
 @bp.route("/<string:id>/recipients")
@@ -328,25 +352,30 @@ def approve(id):
     if fia is None:
         return "FIA not found", 404
     if fia.review_state == misp_store.FIA_REVIEW_APPROVED:
-        flash(f"{fia.fia_id} is already published. Resend delivers it again.", "warning")
-        return redirect(return_url)
+        return review_answer(return_url, [("warning", f"{fia.fia_id} is already published. Resend delivers it again.")])
     if not (fia.audience or "").strip():
-        flash("A target audience is required before publishing. Edit the alert and select an audience first.", "warning")
-        return redirect(return_url)
+        return review_answer(return_url, [("warning", "A target audience is required before publishing. "
+                                                      "Edit the alert and select an audience first.")])
     if not misp_session.current_user_can_publish():
-        flash(misp_session.publish_denied_message("approve and publish"), "warning")
-        return redirect(return_url)
+        return review_answer(return_url, [("warning", misp_session.publish_denied_message("approve and publish"))])
     try:
         in_misp = misp_store.publish_fia(id)
-        audit.record("publish", "fia", entity_id=id, entity_label=fia.fia_id)
-        _start_flash_intel_delivery(fia.fia_id, id, "publish")
-        flash(f"{fia.fia_id} approved and published.", "success")
-        if not in_misp:
-            flash(misp_store.MISP_NOT_PUBLISHED, "warning")
-        flash("Notifications are being sent in the background; the job badge reports the result.", "info")
     except Exception as exc:
-        flash(f"Could not publish FIA: {exc}", "warning")
-    return redirect(return_url)
+        return review_answer(return_url, [("warning", f"Could not publish FIA: {exc}")])
+    messages = [("success", f"{fia.fia_id} approved and published.")]
+    if not in_misp:
+        messages.append(("warning", misp_store.MISP_NOT_PUBLISHED))
+    audit.record_review("publish", "fia", id, fia.fia_id)
+    # MISP has it published now: a delivery that does not start is a warning,
+    # not a failed approval.
+    try:
+        _start_flash_intel_delivery(fia.fia_id, id, "publish")
+        messages.append(("info", "Notifications are being sent in the background; the job badge reports the result."))
+    except Exception as exc:
+        logger.exception("%s was published, but its delivery did not start", fia.fia_id)
+        messages.append(("warning", f"Its delivery did not start: {exc}. Resend delivers it."))
+    return review_answer(return_url, messages, misp_store.FIA_REVIEW_APPROVED,
+                         published=misp_store.published_today() if in_misp else "")
 
 
 @bp.route("/<string:id>/reject", methods=["POST"])
@@ -358,16 +387,14 @@ def reject(id):
         return "FIA not found", 404
     # Rejecting a published alert would make it editable and deletable again.
     if fia.review_state == misp_store.FIA_REVIEW_APPROVED:
-        flash("Published alerts cannot be rejected.", "warning")
-        return redirect(return_url)
+        return review_answer(return_url, [("warning", "Published alerts cannot be rejected.")])
     reason = request.form.get("reason", "").strip()
     try:
         misp_store.reject_fia(id, reason=reason)
-        audit.record("reject", "fia", entity_id=id, entity_label=fia.fia_id)
-        flash(f"{fia.fia_id} rejected.", "info")
     except Exception as exc:
-        flash(f"Could not reject FIA: {exc}", "warning")
-    return redirect(return_url)
+        return review_answer(return_url, [("warning", f"Could not reject FIA: {exc}")])
+    audit.record_review("reject", "fia", id, fia.fia_id)
+    return review_answer(return_url, [("info", f"{fia.fia_id} rejected.")], misp_store.FIA_REVIEW_REJECTED)
 
 
 @bp.route("/rejected/delete", methods=["POST"])
@@ -582,7 +609,7 @@ def pdf(id):
         pdf_bytes = weasyprint.HTML(string=html).write_pdf()
     except Exception as exc:
         logger.warning("pdf: weasyprint failed for %s: %s", id, exc)
-        return f"PDF generation failed: {exc}", 500
+        return "The PDF could not be made.", 500
     filename = f"{fia.fia_id}.pdf"
     return Response(
         pdf_bytes,

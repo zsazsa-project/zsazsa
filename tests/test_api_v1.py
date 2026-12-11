@@ -1,4 +1,5 @@
-"""The API under /api/v1, which so far has detection engineering requests.
+"""The API under /api/v1: detection engineering requests, and the lists of
+the flash intel alerts, vulnerability advisories and daily briefings.
 
 A caller signs in with the MISP key of its own user, and every MISP call made
 for it uses that key. So this pins who is let in, and as whom: no key or a
@@ -30,6 +31,7 @@ from pymisp import MISPEvent, PyMISP
 
 import config
 from webapp import audit, collection_cache, create_app, job_store, misp_store
+from webapp.models import TLP_LEVELS
 from webapp.routes import api_v1
 
 UUID = "5f0c7a3e-1b2c-4d5e-8f90-a1b2c3d4e5f6"
@@ -315,6 +317,13 @@ class Creating(Api):
 
     def test_a_technique_that_is_not_in_attack_is_refused(self):
         self.assertError(self.call("POST", json={"title": "x", "technique": ["T9999"]}), 422, "T9999")
+
+    def test_without_the_galaxy_a_technique_is_not_blamed_on_the_caller(self):
+        """The galaxy is [] when MISP could not be asked for it, and the call
+        can be made again."""
+        with mock.patch.object(misp_store, "galaxy_mitre_attack_patterns", return_value=[]):
+            self.assertError(self.call("POST", json={"title": "x", "technique": ["T1190"]}), 503, "ATT&CK")
+            self.assertEqual(self.call("POST", json={"title": "x", "technique": []}).status_code, 201)
 
     def test_every_value_of_the_galaxy_is_taken_as_on_the_form(self):
         """The tactics have no T id, and only the last of them used to be found."""
@@ -733,7 +742,7 @@ class TheDescription(unittest.TestCase):
         created = self.schemas["NewRequest"]["allOf"][1]["properties"]
         returned = self.schemas["Request"]["properties"]
         for described, choices in ((changes["priority"]["enum"], ["", *misp_store.DER_PRIORITIES]),
-                                   (changes["tlp"]["enum"], misp_store.FIA_TLP_LEVELS),
+                                   (changes["tlp"]["enum"], TLP_LEVELS),
                                    (changes["audience"]["items"]["enum"], misp_store.STAKEHOLDER_ROLES),
                                    (changes["review_state"]["enum"],
                                     [misp_store.DER_REVIEW_DRAFT, misp_store.DER_REVIEW_PENDING]),

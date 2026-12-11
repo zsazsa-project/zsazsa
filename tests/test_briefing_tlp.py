@@ -18,6 +18,7 @@ from pymisp import PyMISP
 
 import config
 from webapp import audit, collection_cache, create_app, job_store, misp_store
+from webapp.models import TLP_LEVELS
 
 UUID = "11111111-2222-3333-4444-555555555555"
 SOURCE = "aaaaaaaa-2222-3333-4444-555555555555"
@@ -82,8 +83,8 @@ class BriefingForm(unittest.TestCase):
 
     def selected(self, response):
         """The TLP the form would post."""
-        chosen = BeautifulSoup(response.data, "html.parser").select("select[name=tlp] option[selected]")
-        self.assertEqual(len(chosen), 1, "with none selected the browser posts the first one, clear")
+        chosen = BeautifulSoup(response.data, "html.parser").select("input[name=tlp][checked]")
+        self.assertEqual(len(chosen), 1, "with none ticked the form would post no TLP at all")
         return chosen[0]["value"]
 
     def add_story(self, briefing_tlp, *tags):
@@ -93,7 +94,7 @@ class BriefingForm(unittest.TestCase):
                                     data={"csrf_token": "test-token", "selected_events": f"{SOURCE}|scraper"})
 
     def test_every_level_opens_selected_on_the_edit_form(self):
-        for level in misp_store.FIA_TLP_LEVELS:
+        for level in TLP_LEVELS:
             with self.subTest(level=level), \
                  mock.patch.object(misp_store, "get_briefing", return_value=_briefing(level)):
                 self.assertEqual(self.selected(self.client.get(f"/briefing/{UUID}/edit")), level)

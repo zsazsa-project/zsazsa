@@ -1,6 +1,6 @@
 # The zsazsa API
 
-The API lets other tools work with zsazsa. 
+The API lets other tools work with zsazsa.
 
 zsazsa describes the API in OpenAPI at `/api/v1/openapi.json`, and `/api/v1/docs` shows that description in Swagger UI.
 

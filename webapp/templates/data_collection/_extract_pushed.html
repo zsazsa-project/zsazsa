@@ -1,0 +1,20 @@
+{# Where the extracted event went, on the review and the editor: the last push
+   with a link to the event on that server, and the earlier ones folded. The
+   page opens on #pushed right after a push, which makes the line stand out. #}
+{% if pushes %}
+{% set last = pushes[0] %}
+<div class="alert alert-success xr-pushed rise" id="pushed" role="status">
+  <i class="fas fa-cloud-arrow-up" aria-hidden="true"></i>
+  <div>
+    <b>Pushed to {{ last.label }}{{ ' and published' if last.published else ', not published' }}</b>
+    <small>{{ last.at }}{{ ' by ' ~ last.by if last.by }}{{ ", with zsazsa's extraction record" if last.record }}.
+      A change made here goes out with the next push.</small>
+    {% if pushes | length > 1 %}
+    <details><summary>Pushed {{ pushes | length - 1 }} time{{ 's' if pushes | length > 2 }} before</summary>
+      <ul>{% for p in pushes[1:] %}<li>{{ p.label }}, {{ p.at }}{{ ' by ' ~ p.by if p.by }}{{ ', published' if p.published }}{% if p.url %} · <a href="{{ p.url }}" target="_blank" rel="noopener">open</a>{% endif %}</li>{% endfor %}</ul>
+    </details>
+    {% endif %}
+  </div>
+  {% if last.url %}<a class="btn btn-sm btn-success" href="{{ last.url }}" target="_blank" rel="noopener"><i class="fas fa-arrow-up-right-from-square me-1"></i>Open in {{ last.label }}</a>{% endif %}
+</div>
+{% endif %}

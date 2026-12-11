@@ -1,19 +1,23 @@
 """Tests for the collection cache query behaviour.
 
 Pins the C-1 fix: a selective tag filter must not silently drop matching events
-that happen to be older than the result cap. Uses a throwaway SQLite file.
+that happen to be older than the result cap. Also pins the counts two filters
+on the collection page read, of the attributes with to_ids and of the
+indicators in an event's article, and that a cache from before those counts
+upgrades in place. Uses a throwaway SQLite file.
 
     python -m unittest tests.test_collection_cache
 """
 
 import os
+import sqlite3
 import tempfile
 import time
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from pymisp import PyMISP
+from pymisp import MISPEvent, MISPObject, PyMISP
 
 from webapp import collection_cache
 
@@ -60,6 +64,12 @@ class GetEvents(unittest.TestCase):
         self.assertEqual(len(events), 3)
         # Newest first.
         self.assertEqual([e["uuid"] for e in events], ["e-09", "e-08", "e-07"])
+
+    def test_without_a_limit_every_event_is_returned_newest_first(self):
+        for i in range(10):
+            collection_cache.insert_event(_row(f"e-{i:02d}", f"2024-03-{i + 1:02d}", ["x"]))
+        events = collection_cache.get_events(["src"], [], limit=None)
+        self.assertEqual([e["uuid"] for e in events], [f"e-{i:02d}" for i in range(9, -1, -1)])
 
     def test_requires_all_tag_filters(self):
         collection_cache.insert_event(_row("both", "2024-01-02", ["a", "b"]))
@@ -174,6 +184,109 @@ class EventCves(unittest.TestCase):
 
     def test_an_event_with_nothing_to_go_on_has_no_cves(self):
         self.assertEqual(self.cves(info="A phishing campaign"), [])
+
+
+def _ids_attribute(to_ids, deleted=False):
+    return SimpleNamespace(to_ids=to_ids, deleted=deleted)
+
+
+class IdsAttributeCount(unittest.TestCase):
+    """MISP gives an event's attribute_count but not how many of them have
+    to_ids, so the cache counts those itself when it stores the event."""
+
+    def count(self, attributes=(), objects=()):
+        return collection_cache.ids_attribute_count(
+            SimpleNamespace(attributes=list(attributes), objects=list(objects)))
+
+    def test_only_attributes_with_to_ids_count(self):
+        self.assertEqual(self.count([_ids_attribute(True), _ids_attribute(False), _ids_attribute(True)]), 2)
+
+    def test_the_attributes_of_objects_count(self):
+        obj = SimpleNamespace(attributes=[_ids_attribute(True), _ids_attribute(False)])
+        self.assertEqual(self.count([_ids_attribute(True)], [obj]), 2)
+
+    def test_a_deleted_attribute_does_not_count(self):
+        self.assertEqual(self.count([_ids_attribute(True, deleted=True)]), 0)
+
+    def test_an_event_without_attributes_has_none(self):
+        self.assertEqual(collection_cache.ids_attribute_count(SimpleNamespace()), 0)
+
+
+class CountsInTheCache(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        self._tmp.close()
+        self._orig_db = collection_cache._DB_FILE
+        collection_cache._DB_FILE = self._tmp.name
+
+    def tearDown(self):
+        collection_cache._DB_FILE = self._orig_db
+        os.unlink(self._tmp.name)
+
+    def test_a_stored_event_keeps_both_attribute_counts(self):
+        """Read from a PyMISP event as the refresh gets it, an object included."""
+        collection_cache.init_db()
+        event = MISPEvent()
+        event.uuid, event.id, event.info, event.date = "e-1", 1, "From MISP", "2026-12-01"
+        event.attribute_count = 4
+        event.add_attribute("ip-dst", "198.51.100.7", to_ids=True)
+        event.add_attribute("text", "a note", to_ids=False)
+        person = MISPObject("person")
+        person.add_attribute("e-mail", value="actor@example.org", to_ids=True)
+        person.add_attribute("full-name", value="An Actor", to_ids=False)
+        event.add_object(person)
+        collection_cache.insert_event(collection_cache._extract_row(event, "src"))
+        for read in (collection_cache.get_events(["src"], [], None), collection_cache.get_events_by_uuids(["e-1"])):
+            with self.subTest(read=read):
+                self.assertEqual((read[0]["attribute_count"], read[0]["ids_attribute_count"]), (4, 2))
+
+    def test_a_cache_from_before_the_count_upgrades_in_place(self):
+        """The column is added to an existing table, and the rows already in it
+        have no count until their source is refreshed."""
+        with sqlite3.connect(self._tmp.name) as conn:
+            conn.execute("""CREATE TABLE events (
+                source_id TEXT NOT NULL, uuid TEXT NOT NULL, event_id TEXT, info TEXT, date TEXT,
+                tags TEXT, org TEXT, orgc TEXT, attribute_count INTEGER DEFAULT 0,
+                object_count INTEGER DEFAULT 0, galaxy_names TEXT, report_count INTEGER DEFAULT 0,
+                has_ai_summary INTEGER DEFAULT 0, fetched_at REAL, PRIMARY KEY (source_id, uuid))""")
+            conn.execute("INSERT INTO events (source_id, uuid, date, tags, attribute_count)"
+                         " VALUES ('src', 'old', '2026-01-01', '[]', 4)")
+        conn.close()
+        collection_cache.init_db()
+        [old] = collection_cache.get_events(["src"], [], None)
+        self.assertEqual((old["attribute_count"], old["ids_attribute_count"], old["report_indicator_count"]),
+                         (4, None, None))
+
+    def test_a_stored_event_keeps_the_indicators_of_its_article(self):
+        collection_cache.init_db()
+        article = SimpleNamespace(name="Article", content="C2 at 45.115.26[.]23 and ns[.]mo7sen[.]dev.")
+        event = SimpleNamespace(uuid="e-2", id=2, info="An article", date="2026-12-01", event_reports=[article])
+        collection_cache.insert_event(collection_cache._extract_row(event, "src"))
+        self.assertEqual(collection_cache.get_events(["src"], [], None)[0]["report_indicator_count"], 2)
+        self.assertEqual(collection_cache.get_events_by_uuids(["e-2"])[0]["report_indicator_count"], 2)
+
+
+def _report(content, name="Article", deleted=False):
+    return SimpleNamespace(name=name, content=content, deleted=deleted)
+
+
+class ReportIndicatorCount(unittest.TestCase):
+    """Only the article is read: not what zsazsa wrote itself, which repeats
+    the article's indicators, and not a deleted report."""
+
+    def test_the_article_is_counted(self):
+        self.assertEqual(collection_cache.report_indicator_count([_report("From 185.99.255[.]28.")]), 1)
+
+    def test_an_ai_summary_or_a_lookup_is_not_the_article(self):
+        own = [_report("From 185.99.255[.]28.", name=collection_cache.AI_SUMMARY_PREFIX + " Summary"),
+               _report("From 185.99.255[.]28.", name=collection_cache.LOOKUP_REPORT_PREFIX + " Lookup")]
+        self.assertEqual(collection_cache.report_indicator_count(own), 0)
+
+    def test_a_deleted_report_is_not_read(self):
+        self.assertEqual(collection_cache.report_indicator_count([_report("From 185.99.255[.]28.", deleted=True)]), 0)
+
+    def test_an_event_without_reports_has_none(self):
+        self.assertEqual(collection_cache.report_indicator_count([]), 0)
 
 
 if __name__ == "__main__":

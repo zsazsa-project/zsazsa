@@ -5,17 +5,18 @@ import os
 import secrets
 from pathlib import Path
 
-from flask import Flask, abort, g, redirect, request, session, jsonify, render_template
+from flask import Flask, abort, g, redirect, request, session, jsonify, render_template, url_for
 from markupsafe import Markup
 from pymisp.exceptions import PyMISPError
 from requests.exceptions import RequestException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 import config
-from core import pymisp_compat, rulezet_lookup
+from core import indicators, pymisp_compat, rulezet_lookup
 from webapp import audit, misp_session, org_store, sso_users, collection_cache, indicator_meta_store
 from webapp.models import subscribed_products
-from webapp.utils import fill_product_tag_defaults, human_size, md_to_html, md_to_html_inline
+from webapp.utils import (bold_lead_labels, fill_product_tag_defaults, human_size, list_item_count, markdown_list,
+                          md_to_html, md_to_html_inline, md_to_text, nest_headings)
 from webapp.version import APP_VERSION
 
 
@@ -73,8 +74,9 @@ def create_app():
     # The API (webapp/routes/api_v1.py) is not used from a browser: a caller
     # sends its MISP API key instead of a session, and the blueprint checks the
     # key before anything else. These two hooks would refuse it for want of a
-    # CSRF token or send it to the MISP login. They know it by its path, as a
-    # request that matched no route, a wrong method for one, has no blueprint.
+    # CSRF token or send it to the MISP login. They go by the path, because a
+    # request that matches no route, or uses a method its route does not take,
+    # has no blueprint.
     @app.before_request
     def _validate_csrf():
         if request.path.startswith("/api/v1/"):
@@ -103,6 +105,17 @@ def create_app():
     app.jinja_env.globals["csrf_token"] = _csrf_token
 
     app.jinja_env.globals["app_version"] = APP_VERSION
+
+    def _indicator_lookup_config():
+        """What _indicator_lookup.html hands the page: the patterns, the servers
+        an indicator can be looked up on and where to ask. Config only."""
+        from webapp import misp_store
+        return {**indicators.browser_config(),
+                "servers": [{"id": s["id"], "label": s["label"]} for s in misp_store.lookup_servers()],
+                "lookupUrl": url_for("api.indicator_lookup"), "cveUrl": url_for("api.cve_lookup")}
+
+    app.jinja_env.globals["indicator_lookup_config"] = _indicator_lookup_config
+    app.jinja_env.globals["indicator_kind"] = indicators.kind_of
 
     @app.context_processor
     def _inject_globals():
@@ -133,6 +146,26 @@ def create_app():
         other server-rendered output where client-side Markdown is unavailable)."""
         return Markup(md_to_html(s)) if s else ""
 
+    @app.template_filter("bold_lead_labels")
+    def _bold_lead_labels(s):
+        return bold_lead_labels(s)
+
+    @app.template_filter("markdown_list")
+    def _markdown_list(lines):
+        return markdown_list(lines)
+
+    @app.template_filter("list_item_count")
+    def _list_item_count(lines):
+        return list_item_count(lines)
+
+    @app.template_filter("nest_headings")
+    def _nest_headings(s):
+        return nest_headings(s)
+
+    @app.template_filter("md_text")
+    def _md_text(s):
+        return md_to_text(s)
+
     @app.template_filter("slug")
     def _slug(s):
         if not s:
@@ -153,6 +186,18 @@ def create_app():
         from webapp.misp_store import mitre_technique_label
 
         return mitre_technique_label(s)
+
+    @app.template_filter("galaxy_values")
+    def _galaxy_values(values, items):
+        from webapp.misp_store import galaxy_values
+
+        return galaxy_values(values, items)
+
+    @app.template_filter("technique_parts")
+    def _technique_parts(s):
+        from webapp.misp_store import technique_parts
+
+        return technique_parts(s)
 
     @app.template_filter("filesize")
     def _filesize(size):
@@ -181,6 +226,8 @@ def create_app():
     from webapp.routes.logs import bp as logs_bp
     from webapp.routes.config_page import bp as config_page_bp
     from webapp.routes.data_collection import bp as data_collection_bp
+    from webapp.routes.report_import import bp as report_import_bp
+    from webapp.routes.article_events import bp as article_events_bp
     from webapp.routes.rfi import bp as rfi_bp
     from webapp.routes.products import bp as products_bp
     from webapp.routes.indicator_feed import bp as indicator_feed_bp
@@ -205,6 +252,8 @@ def create_app():
     app.register_blueprint(logs_bp)
     app.register_blueprint(config_page_bp)
     app.register_blueprint(data_collection_bp)
+    app.register_blueprint(report_import_bp)
+    app.register_blueprint(article_events_bp)
     app.register_blueprint(rfi_bp)
     app.register_blueprint(products_bp)
     app.register_blueprint(indicator_feed_bp)

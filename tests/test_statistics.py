@@ -6,7 +6,9 @@ publishes without publishing the event, when it last changed. Products are named
 after their type whatever tag value the settings give it, every page of them is
 read, a rejected one is left out, and a stakeholder is covered by an active PIR
 they own. Indicator health counts every enabled server once, from a cache. Scope values are
-counted once per record, whatever their case. The pipeline never purges history
+counted once per record, whatever their case, a value that is a focus point is
+marked, a retired PIR or GIR among the records says so, and the page and its
+CSV filter alike. The pipeline never purges history
 on an answer MISP refused, and the audit log says when it shows only part of
 itself. A day chosen on its chart narrows the who, what and on what, not the
 figures that say they cover the last 90 days.
@@ -156,10 +158,10 @@ class ProgramHealth(unittest.TestCase):
 
 
 class ScopeStats(unittest.TestCase):
-    def categories(self, pirs=(), fias=()):
-        empty = {name: mock.Mock(return_value=[]) for name in
-                 ("list_girs", "list_threat_actor_profiles", "list_briefings")}
+    def categories(self, pirs=(), fias=(), girs=()):
+        empty = {name: mock.Mock(return_value=[]) for name in ("list_threat_actor_profiles", "list_briefings")}
         with mock.patch.multiple(misp_store, list_pirs=mock.Mock(return_value=list(pirs)),
+                                 list_girs=mock.Mock(return_value=list(girs)),
                                  list_fias=mock.Mock(return_value=list(fias)), **empty):
             return {c["attr"]: c for c in misp_store.scope_stats()}
 
@@ -174,6 +176,15 @@ class ScopeStats(unittest.TestCase):
         geography = self.categories([pir], [alert])["geographic_scope"]
         self.assertEqual([(i["value"], i["count"]) for i in geography["items"]], [("Belgium", 2)])
         self.assertEqual([e["kind"] for e in geography["items"][0]["entries"]], ["pir", "fia"])
+
+    def test_a_retired_pir_or_gir_is_marked_so(self):
+        retired = SimpleNamespace(uuid="p1", pir_id="PIR-001", question="q", status="Retired", geographic_scope=["BE"])
+        active = SimpleNamespace(uuid="p2", pir_id="PIR-002", question="q", status="Active", geographic_scope=["BE"])
+        gir = SimpleNamespace(uuid="g1", gir_id="GIR-001", topic="t", status="Retired", geographic_scope=["BE"])
+        alert = SimpleNamespace(uuid="f", fia_id="FIA-00001", title="t", geographic_scope=["BE"])
+        entries = self.categories([retired, active], [alert], [gir])["geographic_scope"]["items"][0]["entries"]
+        self.assertEqual([(e["uuid"], e["retired"]) for e in entries],
+                         [("p1", True), ("p2", False), ("g1", True), ("f", False)])
 
 
 class IndicatorHealth(unittest.TestCase):
@@ -301,7 +312,8 @@ class SourceCounts(unittest.TestCase):
                                                       "scraper:data-collection-source:B": "0"}}
         with mock.patch.object(misp_store, "scraper_enabled", return_value=True), \
              mock.patch.object(misp_store, "_scraper_misp", return_value=misp):
-            self.assertEqual(misp_store.data_collection_source_counts(), [{"source_feed": "A", "n": 3}])
+            self.assertEqual(misp_store.data_collection_source_counts(),
+                             [{"source_feed": "A", "tag": "scraper:data-collection-source:A", "n": 3}])
 
 
 class _App(_TempDatabase):
@@ -356,7 +368,7 @@ class AuditLog(_App):
         busy = self.write_on(5, 7)
         page = self.soup("/logs")
         self.assertIn("The busiest day was", page.get_text(" ", strip=True))
-        tile = page.select_one("a.stats-count[href*='day=']")
+        tile = page.select_one("section.record-hero a.record-kpi[href*='day=']")
         self.assertIn(f"day={busy}", tile["href"])
         self.assertEqual(page.select_one(".day-chart-col.peak .day-chart-mark").get_text(strip=True), "7")
         on_that_day = self.soup(f"/logs?day={busy}")
@@ -404,7 +416,7 @@ class AuditLog(_App):
         """Its tile says the last 90 days, whatever the day chosen."""
         day = self.write_on(1, 2, user="one@example.org")
         self.write_on(2, 5, user="other@example.org")
-        tile = self.soup(f"/logs?day={day}").select("a.stats-count")[-1].get_text(" ", strip=True)
+        tile = self.soup(f"/logs?day={day}").select("section.record-hero a.record-kpi")[-1].get_text(" ", strip=True)
         self.assertIn("other@example.org", tile)
 
     def test_a_day_without_entries_says_so(self):
@@ -419,7 +431,7 @@ class AuditLog(_App):
     def test_an_empty_log(self):
         text = self.page()
         self.assertIn("No log entries yet.", text)
-        self.assertIn("Nothing in the last 90 days", text)
+        self.assertIn("nothing in the last 90 days", text)
         self.assertNotIn("The busiest day was", text)
 
     def test_a_day_before_the_chart_has_no_count(self):
@@ -474,20 +486,21 @@ class StatisticsPage(_App):
         self.text = self.page.get_text(" ", strip=True)
 
     def test_the_counts_and_the_warnings(self):
-        for shown in ("1 / 2 Active / total PIRs", "0 / 0 Active / total GIRs", "10 Stakeholders",
-                      "1 Active requirements without scope items",
+        for shown in ("1 / 2 PIRs active", "0 / 0 GIRs active", "10 stakeholders",
+                      "1 active requirement without scope",
                       "1 active PIR has no scope items.",
                       "Collection gap: 1 active PIR has no collection sources mapped."):
             self.assertIn(shown, self.text)
 
     def test_the_counts_link_to_their_lists(self):
         with self.client.application.test_request_context():
-            expected = {"Active / total PIRs": url_for("requirements.pir_list"),
-                        "Active / total GIRs": url_for("requirements.gir_list"),
-                        "Stakeholders": url_for("stakeholders.list"),
+            expected = {"PIRs active": url_for("requirements.pir_list"),
+                        "GIRs active": url_for("requirements.gir_list"),
+                        "stakeholders": url_for("stakeholders.list"),
+                        "products": url_for("products.index"),
                         "Open RFIs": url_for("rfi.rfi_list")}
-        links = {a.select_one(".label, .name").get_text(): a["href"]
-                 for a in self.page.select("a.stats-count, a.stats-metric")}
+        links = {a.select_one("a.record-kpi > span, .label, .name").get_text(): a["href"]
+                 for a in self.page.select("section.record-hero a.record-kpi, a.stats-metric")}
         self.assertEqual(links, expected)
 
     def test_the_program_health_figures(self):
@@ -518,37 +531,159 @@ class StatisticsPage(_App):
 
 
 class ScopePage(_App):
+    FOCUS = {"FOCUS_POINTS_GEOGRAPHIES": ["belgium"], "FOCUS_POINTS_SECTORS": ["Energy"],
+             "FOCUS_POINTS_THREAT_TYPES": ["Phishing"], "FOCUS_POINTS_THREAT_ACTORS": [],
+             "FOCUS_POINTS_VENDORS": [], "FOCUS_POINTS_TECHNOLOGIES": []}
+
     def setUp(self):
         super().setUp()
-        pir = {"kind": "pir", "label": "PIR-001 Wipers", "uuid": PIR}
-        alert = {"kind": "fia", "label": "FIA-00001 Grid", "uuid": "f" * 36}
-        categories = [
-            {"label": "Geographic scope", "attr": "geographic_scope", "total": 3, "distinct": 2,
-             "items": [{"value": "Belgium", "count": 2, "entries": [pir, alert]},
-                       {"value": "Europe", "count": 1, "entries": [pir]}]},
-            {"label": "Campaign", "attr": "campaign", "total": 0, "distinct": 0, "items": []},
-        ]
-        with mock.patch.object(misp_store, "scope_stats", return_value=categories):
-            self.page = self.soup("/stats/scope")
+        pir = {"kind": "pir", "label": "PIR-001 Wipers", "uuid": PIR, "retired": True}
+        alert = {"kind": "fia", "label": "FIA-00001 Grid", "uuid": "f" * 36, "retired": False}
+
+        def categories():
+            return [
+                {"label": "Geographic scope", "attr": "geographic_scope", "total": 3, "distinct": 2,
+                 "items": [{"value": "Belgium", "count": 2, "entries": [pir, alert]},
+                           {"value": "Europe", "count": 1, "entries": [pir]}]},
+                {"label": "MITRE ATT&CK techniques", "attr": "mitre_attack_techniques", "total": 2, "distinct": 2,
+                 "items": [{"value": "Phishing - T1566", "count": 1, "entries": [alert]},
+                           {"value": "=T1190", "count": 1, "entries": [pir]}]},
+                {"label": "Campaign", "attr": "campaign", "total": 0, "distinct": 0, "items": []},
+            ]
+
+        for patcher in (mock.patch.object(misp_store, "scope_stats", side_effect=categories),
+                        mock.patch.multiple(config, create=True, **self.FOCUS)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.page = self.soup("/stats/scope")
         self.text = self.page.get_text(" ", strip=True)
+
+    def rows(self, page, category):
+        return [r.get_text(" ", strip=True) for r in page.select(f"#scope-{category} .scope-row")]
 
     def test_every_value_its_count_and_its_records(self):
         geography = self.page.select_one("#scope-geographic_scope")
         self.assertIn("2 distinct · 3 total", geography.get_text(" ", strip=True))
-        rows = [r.get_text(" ", strip=True) for r in geography.select(".scope-row")]
-        self.assertEqual(rows, ["1 Belgium 2", "2 Europe 1"])
+        self.assertEqual(self.rows(self.page, "geographic_scope"), ["1 Belgium 2", "2 Europe 1"])
         records = [(a.find_previous_sibling().get_text(), a["href"]) for a in geography.select(".scope-entries a")]
         self.assertEqual(records[:2], [("PIR", f"/pirs/{PIR}"), ("Alert", f"/products/flash-intel/{'f' * 36}")])
+
+    def test_a_retired_requirement_says_so_after_its_name(self):
+        pir, alert = self.page.select("#scope-geographic_scope .scope-entries li")[:2]
+        self.assertEqual(pir.select_one("a + .scope-retired").get_text(), "(retired)")
+        self.assertIsNone(alert.select_one(".scope-retired"))
 
     def test_bars_are_split_by_record_type(self):
         belgium = self.page.select_one("#scope-geographic_scope .chart-bar")
         self.assertEqual([s["title"] for s in belgium.find_all("span")], ["PIR: 1", "Alert: 1"])
 
     def test_the_page_totals_and_an_empty_category(self):
-        self.assertIn("3 scope values counted 2 distinct values 1 / 2 categories in use", self.text)
-        self.assertIn("PIRs 1", self.text)
-        self.assertIn("Flash intel alerts 1", self.text)
-        self.assertIn("Campaign No scope items recorded. 0 distinct · 0 total", self.text)
+        for shown in ("5 scope values on events 4 different values 2 / 3 categories in use 2 / 3 focus points in scope",
+                      "PIRs 1", "Flash intel alerts 1",
+                      "Campaign No scope items recorded. 0 distinct · 0 total"):
+            self.assertIn(shown, self.text)
+        self.assertNotIn("differ only in case", self.text)
+
+    def test_every_value_can_be_linked_to(self):
+        """The stakeholder page links a scope item or focus point to its line."""
+        ids = [a["id"] for a in self.page.select(".scope-row")]
+        self.assertEqual(ids, ["value-geographic_scope-belgium", "value-geographic_scope-europe",
+                               "value-mitre_attack_techniques-=t1190", "value-mitre_attack_techniques-phishing---t1566"])
+        self.assertIn("Scope and Focus points statistics", self.text)
+        self.assertEqual(self.page.title.get_text(), "Scope and Focus points stats | zsazsa CTI")
+
+    def test_the_focus_points_in_no_scope(self):
+        """Listed, so a focus point can be linked to even when no record has it."""
+        missing = [(s.find_previous_sibling(class_="text-muted").get_text(), s.get_text(), s["id"])
+                   for s in self.page.select(".scope-missing")]
+        self.assertEqual(missing, [("Sector scope:", "Energy", "value-sectors-energy")])
+        fia = self.soup("/stats/scope?kind=fia")
+        self.assertEqual([s.get_text() for s in fia.select(".scope-missing")], ["Energy"])
+        pir = self.soup("/stats/scope?kind=pir")
+        self.assertEqual([s.get_text() for s in pir.select(".scope-missing")], ["Energy", "Phishing"])
+        self.assertIn("Not a scope value of any record shown.", pir.get_text(" ", strip=True))
+
+    def test_the_focus_points_in_no_scope_follow_the_categories(self):
+        with mock.patch.object(config, "FOCUS_POINTS_TECHNOLOGIES", ["VPN"]):
+            page = self.soup("/stats/scope?kind=pir")
+        block = page.select_one(".scope-missing").find_parent(class_="scope-empty")
+        rows = [" ".join(r.get_text(" ", strip=True).split()) for r in block.select(".d-flex.flex-wrap")]
+        self.assertEqual(rows, ["Sector scope: Energy", "Threat types: Phishing", "Technology: VPN"])
+        self.assertIn("Focus points in no scope Not a scope value of any record shown.",
+                      block.get_text(" ", strip=True))
+
+    def test_a_value_that_is_a_focus_point_is_marked(self):
+        """In any case, and a technique by its name as a threat type."""
+        marks = {m.find_parent(class_="scope-row").select_one(".name").get_text(): m["title"]
+                 for m in self.page.select(".scope-row .focus-mark")}
+        self.assertEqual(marks, {"Belgium": "Focus point: belgium", "Phishing - T1566": "Focus point: Phishing"})
+        self.assertIn("2 distinct · 3 total · 1 focus point", self.text)
+
+    def test_no_focus_points_set(self):
+        with mock.patch.multiple(config, **{key: [] for key in self.FOCUS}):
+            page = self.soup("/stats/scope")
+        self.assertIn("0 / 0 focus points in scope", page.get_text(" ", strip=True))
+        self.assertEqual(page.select(".scope-row .focus-mark, .scope-top-item .focus-mark"), [])
+        self.assertEqual(self.rows(page, "geographic_scope"), ["1 Belgium 2", "2 Europe 1"])
+
+    def test_the_focus_point_filter(self):
+        page = self.soup("/stats/scope?focus=1")
+        self.assertEqual(self.rows(page, "geographic_scope"), ["1 Belgium 2"])
+        self.assertEqual(self.rows(page, "mitre_attack_techniques"), ["1 Phishing - T1566 1"])
+        text = page.get_text(" ", strip=True)
+        self.assertIn("3 scope values on events 2 different values", text)
+        self.assertIn("2 / 3 focus points in scope", text)
+        self.assertEqual(page.select_one("a[aria-pressed]")["aria-pressed"], "true")
+
+    def test_one_kind_of_record(self):
+        """Only the values of the alerts, counted on alerts, while the record
+        counts stay whole so another kind can be picked."""
+        page = self.soup("/stats/scope?kind=fia")
+        self.assertEqual(self.rows(page, "geographic_scope"), ["1 Belgium 1"])
+        self.assertEqual([a.get_text() for a in page.select(".scope-entries a")], ["FIA-00001 Grid", "FIA-00001 Grid"])
+        text = page.get_text(" ", strip=True)
+        self.assertIn("PIRs 1", text)
+        self.assertIn("Only Flash intel alerts", text)
+        active = page.select_one(".kind-row.active")
+        self.assertIn("Flash intel alerts", active.get_text())
+        self.assertEqual(active["href"], "/stats/scope")
+        pirs = [a for a in page.select("a.kind-row") if "PIRs" in a.get_text()][0]
+        self.assertEqual(pirs["href"], "/stats/scope?kind=pir")
+        self.assertEqual(page.select_one("section.record-hero a[href*=csv]")["href"], "/stats/scope.csv?kind=fia")
+
+    def test_both_filters_keep_each_other(self):
+        page = self.soup("/stats/scope?kind=pir&focus=1")
+        self.assertEqual(self.rows(page, "geographic_scope"), ["1 Belgium 1"])
+        self.assertIn("Categories with nothing for this filter", page.get_text(" ", strip=True))
+        focus = page.select_one("a[aria-pressed]")["href"]
+        self.assertEqual(focus, "/stats/scope?kind=pir")
+
+    def test_an_unknown_kind_shows_everything(self):
+        page = self.soup("/stats/scope?kind=nope&focus=yes")
+        self.assertEqual(self.rows(page, "geographic_scope"), ["1 Belgium 2", "2 Europe 1"])
+        self.assertIsNone(page.select_one(".scope-filter-chip"))
+        self.assertEqual(page.select_one("a[aria-pressed]")["aria-pressed"], "false")
+        self.assertNotIn("Show all", page.get_text(" ", strip=True))
+
+    def test_the_csv(self):
+        with mock.patch.object(stats.audit, "record") as record:
+            response = self.client.get("/stats/scope.csv")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, "text/csv")
+        self.assertIn("attachment", response.headers["Content-Disposition"])
+        self.assertEqual(response.get_data(as_text=True).splitlines(), [
+            "scope,value,number",
+            "Geographic scope,Belgium,2",
+            "Geographic scope,Europe,1",
+            "MITRE ATT&CK techniques,'=T1190,1",
+            "MITRE ATT&CK techniques,Phishing - T1566,1",
+        ])
+        record.assert_called_once_with("export", "scope", details=mock.ANY)
+
+    def test_the_csv_has_the_filters_of_the_page(self):
+        with mock.patch.object(stats.audit, "record"):
+            lines = self.client.get("/stats/scope.csv?kind=pir&focus=1").get_data(as_text=True).splitlines()
+        self.assertEqual(lines, ["scope,value,number", "Geographic scope,Belgium,1"])
 
 
 if __name__ == "__main__":

@@ -23,6 +23,9 @@ logger = logging.getLogger(__name__)
 _FLASH_INTEL_PRODUCT_NAME = "Flash intel alert"
 # Default classification, raised when the source is more restricted.
 _AUTO_TLP = "amber"
+# Who drafted, and on automated mode approved, the alert. Outside a request the
+# webapp's user would otherwise be its fallback address.
+_ANALYSER_NAME = "analyser"
 
 
 def draft_alert(event, source, verdict: dict, judge, article: str, summary: str, why: str,
@@ -35,11 +38,12 @@ def draft_alert(event, source, verdict: dict, judge, article: str, summary: str,
 
     grounds = verdict["alert"]["grounds"]
     requirements = judge.requirements_of(grounds)
-    names = [g.get("focus_point") or g["id"] for g in grounds]
     reliability = tagger.tag_value(event, "admiralty-scale:source-reliability=")
+    credibility = tagger.tag_value(event, "admiralty-scale:information-credibility=")
     draft = llm.generate_fia_draft(
         article or summary, event_info=event.info or "", event_date=str(event.date or ""),
-        source_reliability=reliability or "unknown", matched_points=names, feature="generate_flash_intel")
+        source_reliability=reliability or "unknown", information_credibility=credibility,
+        grounds=[(g.get("focus_point") or g["id"], g["quote"]) for g in grounds], feature="generate_flash_intel")
     fields = parse_fia_draft(draft)
     if not fields["summary"] and not fields["what_happened"]:
         # A model out of tokens answers with nothing, and one that declines
@@ -57,12 +61,14 @@ def draft_alert(event, source, verdict: dict, judge, article: str, summary: str,
     quoted = "; ".join(f'{g.get("focus_point") or g["id"]}: "{g["quote"]}"' for g in grounds)
     return {
         **fields,
+        # The field is Markdown, and the facts a list in it.
+        "what_happened": [f"- {fact}" for fact in fields["what_happened"]],
         "title": event.info or "Untitled",
         "tlp": tlp,
         "audience": audience or misp_store.subscriber_audience(_FLASH_INTEL_PRODUCT_NAME, tlp),
         "source_reliability": reliability.upper(),
-        "information_credibility": tagger.tag_value(event, "admiralty-scale:information-credibility="),
-        "author": "analyser",
+        "information_credibility": credibility,
+        "author": _ANALYSER_NAME,
         "source_event_uuids": [event.uuid],
         "source_event_hints": {event.uuid: source.hint},
         "linked_requirement_uuids": [r.uuid for r in requirements],
@@ -80,7 +86,7 @@ def file_alert(data: dict, event, source, verdict: dict) -> tuple[str, str]:
     automated mode. Returns its id, and what went wrong in publishing it, or ""."""
     from webapp import misp_store
 
-    uuid, fia_id = misp_store.create_fia(data)
+    uuid, fia_id = misp_store.create_fia(data, creator=_ANALYSER_NAME)
     # MISP cannot tag an event report (it answers Invalid Target), so the
     # source type goes on the event, when the event is ours to tag.
     if source.own and verdict.get("source_type"):
@@ -108,7 +114,7 @@ def _publish_to_automated_subscribers(uuid: str, fia_id: str, tlp: str) -> str:
         return ""
     problems = []
     try:
-        if not misp_store.publish_fia(uuid):
+        if not misp_store.publish_fia(uuid, approver=_ANALYSER_NAME):
             # Sent all the same, as from the alert's page: it is approved now.
             problems.append("MISP did not publish it")
         fia = misp_store.get_fia(uuid)
@@ -144,6 +150,8 @@ _LINE_FIELDS = {
 }
 _LIST_FIELDS = {"actor_types", "geographic_scope", "sectors", "threat_types", "technology", "vendor", "incident",
                 "campaign"}
+# A label ("**Action required:**") or a heading in bold ("**Summary**").
+_LABEL_RE = re.compile(r"^\*\*[^*]+(?::\*\*|\*\*$)")
 # Sections whose bullets are a list field of their own.
 _BULLET_SECTIONS = {"what_happened", "actions_immediate", "actions_near_term", "mitre_techniques",
                     "hunting_hypotheses"}
@@ -189,7 +197,9 @@ def parse_fia_draft(text: str) -> dict:
         if section == "summary":
             if s.startswith("**Action required:**"):
                 fields["action_required"] = s[len("**Action required:**"):].strip()
-            elif not s.startswith(("**", "#")):
+            # A label or a heading is not the summary, but a sentence that
+            # opens on a name in bold is.
+            elif not s.startswith("#") and not _LABEL_RE.match(s):
                 fields["summary"] = f"{fields['summary']}\n{s}".strip()
             continue
         labelled = next(((label, name) for label, name in _LINE_FIELDS.get(section, ()) if s.startswith(label)), None)

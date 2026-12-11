@@ -4,7 +4,7 @@ the MISP threat-actor galaxy with the analyst's own investigation."""
 import base64
 import hmac
 import logging
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from hashlib import sha256
 
 from flask import Blueprint, Response, current_app, flash, jsonify, redirect, render_template, request, url_for
@@ -13,8 +13,9 @@ import config
 from webapp import audit, branding, misp_session, misp_store, notify_jobs
 from webapp.rate_limit import rate_limited
 from webapp.diamond import render_diamond_png
-from webapp.models import STAKEHOLDER_ROLES
-from webapp.utils import TLP_NAMES, matching, ordered_counts, sort_products, tlp_counts, tlp_of
+from webapp.models import STAKEHOLDER_ROLES, TLP_LEVELS
+from webapp.utils import (TLP_NAMES, matching, nest_headings, ordered_counts, review_answer, sort_products,
+                          tlp_counts, tlp_of)
 from notifier import dispatcher
 
 logger = logging.getLogger(__name__)
@@ -74,7 +75,7 @@ def _form_context(tap=None):
     return {
         "tap": tap,
         "audiences": misp_store.FIA_AUDIENCES,
-        "tlp_levels": misp_store.FIA_TLP_LEVELS,
+        "tlp_levels": TLP_LEVELS,
         "reliabilities": misp_store.FIA_RELIABILITIES,
         "credibilities": misp_store.FIA_CREDIBILITIES,
         "threat_actor_items": misp_store.galaxy_threat_actors(),
@@ -217,7 +218,7 @@ def pdf(id):
         pdf_bytes = weasyprint.HTML(string=html).write_pdf()
     except Exception as exc:
         logger.warning("pdf: weasyprint failed for %s: %s", id, exc)
-        return f"PDF generation failed: {exc}", 500
+        return "The PDF could not be made.", 500
     return Response(
         pdf_bytes,
         mimetype="application/pdf",
@@ -307,23 +308,22 @@ def publish(id):
     if tap is None:
         return "Threat actor profile not found", 404
     if tap.status == "Published":
-        flash(f"{tap.tap_id} is already published.", "warning")
-        return redirect(return_url)
+        return review_answer(return_url, [("warning", f"{tap.tap_id} is already published.")])
     if not misp_session.current_user_can_publish():
-        flash(misp_session.publish_denied_message(), "warning")
-        return redirect(return_url)
+        return review_answer(return_url, [("warning", misp_session.publish_denied_message())])
     if not (tap.audience or "").strip():
-        flash("A target audience is required before publishing. Edit the profile and select an audience first.", "warning")
-        return redirect(return_url)
+        return review_answer(return_url, [("warning", "A target audience is required before publishing. "
+                                                      "Edit the profile and select an audience first.")])
     try:
         in_misp = misp_store.publish_threat_actor_profile(id)
-        audit.record("publish", "threat-actor-profile", entity_id=id, entity_label=tap.tap_id)
-        flash(f"{tap.tap_id} published.", "success")
-        if not in_misp:
-            flash(misp_store.MISP_NOT_PUBLISHED, "warning")
     except Exception as exc:
-        flash(f"Could not publish: {exc}", "warning")
-    return redirect(return_url)
+        return review_answer(return_url, [("warning", f"Could not publish: {exc}")])
+    messages = [("success", f"{tap.tap_id} published.")]
+    if not in_misp:
+        messages.append(("warning", misp_store.MISP_NOT_PUBLISHED))
+    audit.record_review("publish", "threat-actor-profile", id, tap.tap_id)
+    # The date publish_threat_actor_profile stored, which the list shows.
+    return review_answer(return_url, messages, "Published", published=date.today().isoformat())
 
 
 @bp.route("/<string:id>/notify", methods=["POST"])
@@ -476,7 +476,7 @@ def _markdown(tap, pir=None):
     lines += [f"**{label}:** {_one_line(value)}" for label, value in meta if _one_line(value)]
     lines.append("")
     if tap.summary:
-        lines += ["## Summary", "", tap.summary, ""]
+        lines += ["## Summary", "", nest_headings(tap.summary), ""]
 
     origin = get("suspected_origin")
     if origin and get("origin_confidence"):
@@ -496,10 +496,10 @@ def _markdown(tap, pir=None):
         for label, value in rows:
             lines += [f"**{label}:** {value}", ""]
         for label, value in blocks:
-            lines += [f"**{label}:**", "", value, ""]
+            lines += [f"**{label}:**", "", nest_headings(value), ""]
 
     if tap.attribution_rationale:
-        lines += ["## Attribution", "", tap.attribution_rationale, ""]
+        lines += ["## Attribution", "", nest_headings(tap.attribution_rationale), ""]
 
     scope = [(label, ", ".join(values)) for label, values in
              (("Geographic scope", get("geographic_scope", [])),
@@ -523,7 +523,7 @@ def _markdown(tap, pir=None):
     if written:
         lines += ["## Recommendations", ""]
         for label, value in written:
-            lines += [f"**{label}:**", "", value, ""]
+            lines += [f"**{label}:**", "", nest_headings(value), ""]
 
     references = [r for r in get("external_references", []) if r.strip()]
     if references:

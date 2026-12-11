@@ -16,8 +16,9 @@ from markupsafe import escape
 from analyser import relevance, settings as analyser_settings
 from core import ai_connector, asset_inventory, flowintel_client
 from core.atomic_write import write_atomically
-from webapp import audit, misp_session, misp_store, newsletter_parsers
+from webapp import audit, misp_session, misp_store, newsletter_parsers, report_stories
 from webapp.collection_cache import _split_tags, filter_events_by_org, partner_tag_filter
+from webapp.models import FOCUS_POINT_SETTINGS
 from webapp.rate_limit import rate_limited
 from webapp.routes import setup_wizard
 from webapp.utils import (
@@ -33,6 +34,9 @@ logger = logging.getLogger(__name__)
 _ROOT = Path(__file__).parent.parent.parent
 _UPLOADS_DIR = _ROOT / "data" / "uploads"
 _LOGO_MAX_BYTES = 2 * 1024 * 1024
+# What Settings lets the PDF of an imported threat report be, in MB: the web
+# app holds it in memory, and MISP is sent it base64-encoded in one request.
+_REPORT_IMPORT_MAX_MB = 200
 _CONFIG_FILE = _ROOT / "config" / "__init__.py"
 _BACKUP_FILE = _ROOT / "config" / "__init__.py.backup"
 _PROMPTS_DIR = _ROOT / "zsazsaprompts"
@@ -263,6 +267,8 @@ def _read() -> dict:
         "FOCUS_POINTS_THREAT_TYPES": focus_points_threat_types,
         "FOCUS_POINTS_THREAT_ACTORS": focus_points_threat_actors,
         "THREAT_ACTOR_TYPES": threat_actor_types,
+        "REPORT_STORY_KINDS": report_stories.kinds(),
+        "THREAT_LANDSCAPE_THREAT_TYPES": misp_store.tlr_threat_types(),
         "ASSET_INVENTORY_ENABLED": getattr(_config, "ASSET_INVENTORY_ENABLED", False),
         "ASSET_INVENTORY_FILE": getattr(_config, "ASSET_INVENTORY_FILE", "data/assets.csv"),
         "ASSET_INVENTORY_REFRESH_MINUTES": getattr(_config, "ASSET_INVENTORY_REFRESH_MINUTES", 60),
@@ -308,6 +314,7 @@ def _read() -> dict:
         "EVENT_LOG_RETENTION_DAYS": getattr(_config, "EVENT_LOG_RETENTION_DAYS", 90),
         "PIPELINE_RUN_LOG_RETENTION_DAYS": getattr(_config, "PIPELINE_RUN_LOG_RETENTION_DAYS", 90),
         "AUDIT_LOG_RETENTION_DAYS": getattr(_config, "AUDIT_LOG_RETENTION_DAYS", 365),
+        "REPORT_IMPORT_MAX_MB": getattr(_config, "REPORT_IMPORT_MAX_MB", 30),
         "LOG_LEVEL": _config.LOG_LEVEL,
         "HOSTNAME": getattr(_config, "HOSTNAME", "0.0.0.0"),
         "PORT": getattr(_config, "PORT", 5000),
@@ -488,12 +495,17 @@ def _write(values):
         tat_repr = "".join(tat_lines)
     else:
         tat_repr = "[]"
+    kinds_repr = "[\n" + "".join(
+        f"    {{'name': {k['name']!r}, 'description': {k['description']!r}, 'ticked': {bool(k['ticked'])!r}}},\n"
+        for k in values.get("REPORT_STORY_KINDS", [])) + "]"
+    threat_types = values.get("THREAT_LANDSCAPE_THREAT_TYPES") or misp_store.DEFAULT_THREAT_TYPES
+    threat_types_repr = "[\n" + "".join(f"    {t!r},\n" for t in threat_types) + "]"
     servers = values.get("MISP_SERVERS", [])
     if servers:
         lines = []
         for s in servers:
             lines.append("    {")
-            for k in ("id", "label", "url", "api_key", "verify_tls", "enabled", "allow_reports", "analyse",
+            for k in ("id", "label", "url", "api_key", "verify_tls", "enabled", "allow_reports", "allow_push", "analyse",
                       "tags", "tags_and", "tags_not",
                       "org_filter_type", "org_filter", "since_days", "limit"):
                 if k in s:
@@ -655,6 +667,16 @@ PRODUCT_TYPES = {products_repr}
 # Threat actor types (ENISA taxonomy) - reference list available to all CTI products
 THREAT_ACTOR_TYPES = {tat_repr}
 
+# The kinds a story of an imported threat report can be, with what each means,
+# and whether select all ticks it in the threat landscape queue. "excluded",
+# what Leave out sets, is always there besides them.
+REPORT_STORY_KINDS = {kinds_repr}
+
+# The threat types of a threat landscape report: its entries, its sections and
+# the stories of an imported threat report. ENISA's prime threats and
+# vulnerability exploitation by default.
+THREAT_LANDSCAPE_THREAT_TYPES = {threat_types_repr}
+
 # Daily briefing analyser: skip source events/reports whose titles contain
 # any of these substrings (case-insensitive).
 DAILY_BRIEFING_TITLE_EXCLUSIONS = {briefing_title_exclusions_repr}
@@ -713,6 +735,10 @@ EVENT_LOG_RETENTION_DAYS = {int(values.get('EVENT_LOG_RETENTION_DAYS') or 90)}
 PIPELINE_RUN_LOG_RETENTION_DAYS = {int(values.get('PIPELINE_RUN_LOG_RETENTION_DAYS') or 90)}
 # 0 keeps the audit log for good.
 AUDIT_LOG_RETENTION_DAYS = {int(values.get('AUDIT_LOG_RETENTION_DAYS', 365))}
+
+# The largest PDF of a threat report Data collection imports, in MB. MISP
+# stores it base64-encoded, so its own request limits must allow a third more.
+REPORT_IMPORT_MAX_MB = {int(values.get('REPORT_IMPORT_MAX_MB') or 30)}
 
 # The analyser's workflow (analyser.settings has what each one does).
 {workflow_lines}
@@ -851,6 +877,14 @@ def index():
                 ]
             except (json.JSONDecodeError, ValueError):
                 threat_actor_types = []
+        kinds_posted = request.form.get("REPORT_STORY_KINDS")
+        try:
+            story_kinds = (report_stories.normalise_kinds(json.loads(kinds_posted)) if kinds_posted is not None
+                           else report_stories.kinds())
+        except ValueError:
+            story_kinds = report_stories.kinds()
+        # Without one, nothing could be picked; the defaults come back.
+        threat_types = list(dict.fromkeys(lines("THREAT_LANDSCAPE_THREAT_TYPES"))) or misp_store.DEFAULT_THREAT_TYPES
         tag_strip_prefixes = lines("COLLECTION_TAG_STRIP_PREFIXES")
         tag_hide_prefixes = lines("COLLECTION_TAG_HIDE_PREFIXES")
         # When single sign-on is enabled, derive the MISP session cookie name from
@@ -922,6 +956,9 @@ def index():
             "FOCUS_POINTS_THREAT_TYPES": fp_threat_types,
             "FOCUS_POINTS_THREAT_ACTORS": fp_threat_actors,
             "THREAT_ACTOR_TYPES": threat_actor_types,
+            # Without one, a story could be no kind but left out.
+            "REPORT_STORY_KINDS": story_kinds or report_stories.DEFAULT_KINDS,
+            "THREAT_LANDSCAPE_THREAT_TYPES": threat_types,
             "ASSET_INVENTORY_ENABLED": _form_bool("ASSET_INVENTORY_ENABLED"),
             "ASSET_INVENTORY_FILE": _form_str("ASSET_INVENTORY_FILE") or "data/assets.csv",
             "ASSET_INVENTORY_REFRESH_MINUTES": max(1, _form_int("ASSET_INVENTORY_REFRESH_MINUTES", 60)),
@@ -952,6 +989,7 @@ def index():
             "EVENT_LOG_RETENTION_DAYS": max(1, _form_int("EVENT_LOG_RETENTION_DAYS", 90)),
             "PIPELINE_RUN_LOG_RETENTION_DAYS": max(1, _form_int("PIPELINE_RUN_LOG_RETENTION_DAYS", 90)),
             "AUDIT_LOG_RETENTION_DAYS": max(0, _form_int("AUDIT_LOG_RETENTION_DAYS", 365)),
+            "REPORT_IMPORT_MAX_MB": min(_REPORT_IMPORT_MAX_MB, max(1, _form_int("REPORT_IMPORT_MAX_MB", 30))),
             "LOG_LEVEL": _form_str("LOG_LEVEL") or "INFO",
             "HOSTNAME": _form_str("HOSTNAME") or "0.0.0.0",
             "PORT": _form_int("PORT", 5000),
@@ -1033,6 +1071,47 @@ def index():
                            key_shortcomings=key_shortcomings, asset_count=asset_count, asset_error=asset_error,
                            analyser_settings=analyser_settings, focus_choices=focus_choices,
                            focus_missing=focus_missing, focus_lists=setup_wizard.FOCUS_LISTS)
+
+
+def _add_focus_point(category, name):
+    """Add ``name`` to the focus points of a requirement's scope category.
+    Returns the message for the analyst and the HTTP status that goes with it."""
+    setting = FOCUS_POINT_SETTINGS.get(category)
+    if not setting or not name:
+        return "Only a geography, sector, threat actor, threat type, technology or vendor can be a focus point.", 400
+    current = _read()
+    if name.lower() in (n.lower() for n in current[setting]):
+        return f"{name} is already a focus point.", 200
+    current[setting] = current[setting] + [name]
+    try:
+        _write(current)
+        importlib.reload(_config)
+    except Exception:
+        logger.exception("Could not add the focus point %s", name)
+        return "Could not save configuration.", 500
+    audit.record("update", "config", entity_label="focus-points", details=f"{setting}: added {name}")
+    return f"{name} is now a focus point.", 200
+
+
+@bp.route("/config/focus-points/add", methods=["POST"])
+def add_focus_point():
+    """Add a scope item of a PIR or GIR to the focus points, from the overlap in
+    its Scope card. The record's page posts a form and goes back to the record
+    with the overlap open. The edit form posts JSON and stays, so what the
+    analyst has not saved yet is kept."""
+    if request.is_json:
+        data, err = _json_object()
+        if err:
+            return err
+        message, status = _add_focus_point(str(data.get("category") or ""), str(data.get("value") or "").strip())
+        return jsonify({"ok": status == 200, "message": message}), status
+    message, status = _add_focus_point(request.form.get("category", ""), request.form.get("value", "").strip())
+    flash(message, "success" if status == 200 else "warning")
+    kind = request.form.get("kind")
+    record_id = request.form.get("id", "")
+    if kind in ("pir", "gir") and record_id.replace("-", "").isalnum():
+        return redirect(url_for(f"requirements.{kind}_detail", id=record_id, overlap=1, _anchor="scope-overlap"))
+    return redirect(url_for("config_page.index", tab="tab-products", _anchor="products-focus"))
 
 
 @bp.route("/config/run-migration", methods=["POST"])
@@ -1156,6 +1235,7 @@ def save_server_config():
         verify_tls = _parse_bool(data.get("verify_tls", True), default=True)
         enabled = _parse_bool(data.get("enabled", True), default=True)
         allow_reports = _parse_bool(data.get("allow_reports", False), default=False)
+        allow_push = _parse_bool(data.get("allow_push", False), default=False)
         analyse = _parse_bool(data.get("analyse", False), default=False)
     except ValueError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
@@ -1178,6 +1258,7 @@ def save_server_config():
         "verify_tls": verify_tls,
         "enabled": enabled,
         "allow_reports": allow_reports,
+        "allow_push": allow_push,
         "analyse": analyse,
         "tags": (data.get("tags") or "").strip(),
         "tags_and": (data.get("tags_and") or "").strip(),

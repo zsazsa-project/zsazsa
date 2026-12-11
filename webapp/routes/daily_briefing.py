@@ -11,12 +11,13 @@ from datetime import datetime, timezone
 
 import config
 import weasyprint
-from flask import Blueprint, Response, flash, redirect, render_template, request, url_for
+from flask import Blueprint, Response, flash, jsonify, redirect, render_template, request, url_for
 from webapp import (audit, branding, collection_cache, job_store, misp_session,
                     misp_store, notify_jobs, product_log)
-from webapp.collection_cache import AI_SUMMARY_PREFIX
-from webapp.utils import (TLP_NAMES, dedup_lower, matching, md_to_html, mute_lead_labels, ordered_counts,
-                          sort_products, tlp_counts)
+from webapp.models import TLP_LEVELS
+from webapp.utils import (TLP_NAMES, dedup_lower, mark_lead_labels, matching, md_to_html, ordered_counts,
+                          review_answer, sort_products, tlp_counts)
+from webapp.routes import data_collection
 from webapp.routes.source_event_utils import parse_source_tokens, source_id_from_event_ref
 
 logger = logging.getLogger(__name__)
@@ -111,7 +112,7 @@ def _render_briefing_form(
         briefing_title=title,
         briefing_author=author,
         briefing_tlp=tlp,
-        tlp_levels=misp_store.FIA_TLP_LEVELS,
+        tlp_levels=TLP_LEVELS,
         briefing_escalations=escalations,
         briefing_notes=notes,
         briefing_detection_rules=detection_rules,
@@ -147,14 +148,6 @@ def _render_briefing_form(
 
 
 
-def _extract_ai_summary(event) -> str:
-    """Return the AI-generated summary report content if one exists on this event."""
-    for r in (getattr(event, "event_reports", []) or []):
-        if (getattr(r, "name", "") or "").startswith(AI_SUMMARY_PREFIX):
-            return (getattr(r, "content", "") or "").strip()
-    return ""
-
-
 def _seed_story_from_event(ev_uuid, source_hint=""):
     """Build a story stub dict from a MISP event, for pre-loading into a briefing draft.
 
@@ -180,7 +173,7 @@ def _seed_story_from_event(ev_uuid, source_hint=""):
         "source_url": source_url,
         "source_event_uuid": ev.uuid,
         "source_id": source_id,
-        "ai_summary": _extract_ai_summary(ev),
+        "ai_summary": collection_cache.ai_summary(misp_store.live_reports(ev)),
         "report_count": len(misp_store.live_reports(ev)),
         "source_tlp": misp_store.source_events_tlp([ev], "clear"),
     }
@@ -526,6 +519,42 @@ def save():
         return redirect(url_for("daily_briefing.compose"))
 
 
+@bp.route("/<string:id>/source-events")
+def source_events_fragment(id):
+    """The stories' source events, read from MISP when the page asks for them:
+    a briefing has many, too many to read on every view of its page."""
+    briefing = misp_store.get_briefing(id)
+    if briefing is None:
+        return "Briefing not found", 404
+    sources = misp_store._briefing_sources(briefing.stories)
+    hints = {uuid: source_id for uuid, source_id in sources.items() if source_id}
+    events = misp_store.fetch_source_events(list(sources), hints, strict_source=bool(hints))
+    return render_template("_source_events.html", source_events=events, missing=len(sources) - len(events))
+
+
+@bp.route("/<string:id>/queue-for-tlr", methods=["POST"])
+def queue_for_tlr(id):
+    """Put the stories' source articles in the threat landscape queue, or the
+    one of the story named by {"uuid": ...}. Only articles saved on the
+    briefing, so one older than Data collection holds is queued too."""
+    briefing = misp_store.get_briefing(id)
+    if briefing is None:
+        return jsonify({"ok": False, "error": "Briefing not found"}), 404
+    events = [(uuid, source_id or "scraper")
+              for uuid, source_id in misp_store._briefing_sources(briefing.stories).items()]
+    data = request.get_json(silent=True)
+    wanted = str(data.get("uuid") or "").strip() if isinstance(data, dict) else ""
+    if wanted:
+        events = [event for event in events if event[0] == wanted]
+        if not events:
+            return jsonify({"ok": False, "error": "That story's article is not saved in the briefing. Save it first."}), 400
+    if not events:
+        return jsonify({"ok": False, "error": "The briefing has no source articles."}), 400
+    return jsonify(data_collection.queue_events_for_tlr(
+        events, collected_only=False, audit_type="daily-briefing", audit_id=id,
+        audit_label=briefing.title or f"Daily briefing {briefing.date}"))
+
+
 @bp.route("/<string:id>")
 def detail(id):
     briefing = misp_store.get_briefing(id)
@@ -552,14 +581,16 @@ def detail(id):
         blocked=misp_store.stakeholders_blocked_by_tlp("Daily threat briefing", briefing.tlp),
         notify_status=notify_status,
         source_meta=source_meta,
+        source_count=len(misp_store._briefing_sources(briefing.stories)),
         scope_summary=misp_store.briefing_combined_scope_summary(briefing),
         misp_webapp_url=config.MISP_WEBAPP_URL.rstrip("/"),
         can_publish=misp_session.current_user_can_publish(),
     )
 
 
-# weasyprint has no JS engine to run marked.js like the HTML views do, so
-# story content is rendered to HTML server-side before going into the PDF.
+# weasyprint has no JS engine to run marked.js like the HTML views do, so the
+# summary and the stories are rendered to HTML server-side before going into the
+# PDF, with their labels in bold as the pages and the mail show them.
 
 
 @bp.route("/<string:id>/pdf")
@@ -568,10 +599,11 @@ def pdf(id):
     if briefing is None:
         return "Briefing not found", 404
     for story in briefing.stories:
-        story.html = mute_lead_labels(md_to_html(getattr(story, "content", "")))
+        story.html = mark_lead_labels(md_to_html(getattr(story, "content", "")))
     document_html = render_template(
         "daily_briefing/pdf.html",
         briefing=briefing,
+        summary_html=mark_lead_labels(md_to_html(briefing.summary)),
         css_url=branding.pdf_css_url(),
         brand=branding.brand(),
         scope_summary=misp_store.briefing_combined_scope_summary(briefing),
@@ -737,27 +769,32 @@ def publish(id):
     if briefing is None:
         return "Briefing not found", 404
     if briefing.review_state == misp_store.BRIEFING_REVIEW_PUBLISHED:
-        flash(f"Daily briefing {briefing.date} is already published. Resend delivers it again.", "warning")
-        return redirect(return_url)
+        return review_answer(return_url, [("warning", f"Daily briefing {briefing.date} is already published. "
+                                                      "Resend delivers it again.")])
     if briefing.review_state == misp_store.BRIEFING_REVIEW_REJECTED:
-        flash("Rejected briefings cannot be published.", "warning")
-        return redirect(return_url)
+        return review_answer(return_url, [("warning", "Rejected briefings cannot be published.")])
     if not misp_session.current_user_can_publish():
-        flash(misp_session.publish_denied_message(), "warning")
-        return redirect(return_url)
+        return review_answer(return_url, [("warning", misp_session.publish_denied_message())])
     try:
         in_misp = misp_store.publish_briefing(id)
-        audit.record("publish", "daily-briefing", entity_id=id,
-                     entity_label=f"Daily briefing {briefing.date}")
+    except Exception as exc:
+        return review_answer(return_url, [("warning", f"Could not publish briefing: {exc}")])
+    label = f"Daily briefing {briefing.date}"
+    messages = [("success", f"{label} published.")]
+    if not in_misp:
+        messages.append(("warning", misp_store.MISP_NOT_PUBLISHED))
+    audit.record_review("publish", "daily-briefing", id, label)
+    # MISP has it published now: a delivery that does not start is a warning,
+    # not a failed approval.
+    try:
         _start_briefing_delivery(id, briefing.date,
                                  url_for("daily_briefing.detail", id=id, _external=True), "publish")
-        flash(f"Daily briefing {briefing.date} published.", "success")
-        if not in_misp:
-            flash(misp_store.MISP_NOT_PUBLISHED, "warning")
-        flash("Notifications are being sent in the background; the job badge reports the result.", "info")
+        messages.append(("info", "Notifications are being sent in the background; the job badge reports the result."))
     except Exception as exc:
-        flash(f"Could not publish briefing: {exc}", "warning")
-    return redirect(return_url)
+        logger.exception("%s was published, but its delivery did not start", label)
+        messages.append(("warning", f"Its delivery did not start: {exc}. Resend delivers it."))
+    return review_answer(return_url, messages, misp_store.BRIEFING_REVIEW_PUBLISHED,
+                         published=misp_store.published_today() if in_misp else "")
 
 
 @bp.route("/<string:id>/resend", methods=["POST"])
@@ -790,16 +827,14 @@ def reject(id):
     if briefing is None:
         return "Briefing not found", 404
     if briefing.review_state == misp_store.BRIEFING_REVIEW_PUBLISHED:
-        flash("Published briefings cannot be rejected.", "warning")
-        return redirect(return_url)
+        return review_answer(return_url, [("warning", "Published briefings cannot be rejected.")])
     try:
         misp_store.reject_briefing(id, reason=request.form.get("reason", "").strip())
-        audit.record("reject", "daily-briefing", entity_id=id,
-                     entity_label=f"Daily briefing {briefing.date}")
-        flash(f"Daily briefing {briefing.date} rejected.", "info")
     except Exception as exc:
-        flash(f"Could not reject briefing: {exc}", "warning")
-    return redirect(return_url)
+        return review_answer(return_url, [("warning", f"Could not reject briefing: {exc}")])
+    label = f"Daily briefing {briefing.date}"
+    audit.record_review("reject", "daily-briefing", id, label)
+    return review_answer(return_url, [("info", f"{label} rejected.")], misp_store.BRIEFING_REVIEW_REJECTED)
 
 
 @bp.route("/rejected/delete", methods=["POST"])

@@ -24,6 +24,7 @@ import urllib3
 from pymisp import PyMISP
 
 import config
+from core import indicators
 from core.vuln_lookup import CVE_RE
 from webapp import job_store
 from webapp.utils import scraper_enabled
@@ -55,8 +56,14 @@ def _db():
 AI_SUMMARY_PREFIX = "[AI-Summary]"
 # A summary of the whole event, written by the AI-connector MISP module.
 AI_EVENT_SUMMARY_PREFIX = "[AI-Event-Summary]"
+# What an indicator lookup found, added to the event by an analyst.
+LOOKUP_REPORT_PREFIX = "[zsazsa-lookup]"
+# The note the analyser leaves on an event it turned down.
+REJECTION_PREFIX = "zsazsa:analyser-rejection"
 
 WORKFLOW_REJECTED_TAG = 'workflow:state="rejected"'
+# Puts an event in the threat landscape queue, which is read from this cache.
+TLR_QUEUE_TAG = 'zsazsa:product="threat-landscape-report"'
 
 
 def dismissed_tag() -> str:
@@ -78,9 +85,55 @@ def is_set_aside(tags) -> bool:
     return WORKFLOW_REJECTED_TAG in tags or dismissed_tag() in tags
 
 
-def is_ai_summary_report(name: str) -> bool:
-    """True for a report zsazsa wrote as an AI summary, of a report or of the event."""
-    return (name or "").startswith((AI_SUMMARY_PREFIX, AI_EVENT_SUMMARY_PREFIX))
+def is_own_report(name: str) -> bool:
+    """True for a report zsazsa wrote itself: an AI summary, of a report or of
+    the event, or an indicator lookup. None of them is the article."""
+    return (name or "").startswith((AI_SUMMARY_PREFIX, AI_EVENT_SUMMARY_PREFIX, LOOKUP_REPORT_PREFIX))
+
+
+def _live(reports) -> list:
+    """The reports minus the deleted ones, which MISP keeps on the event."""
+    return [r for r in reports if not getattr(r, "deleted", False)]
+
+
+def _text(report) -> str:
+    return (report.content or "").strip()
+
+
+def _changed_at(report) -> float:
+    stamp = getattr(report, "timestamp", None)
+    return stamp.timestamp() if isinstance(stamp, _dt.datetime) else 0
+
+
+def is_article(name: str, content: str) -> bool:
+    """Whether a report has the article: content that zsazsa did not write
+    itself, as it writes an AI summary or a rejection note."""
+    return bool((content or "").strip()) and not is_own_report(name) and not (name or "").startswith(REJECTION_PREFIX)
+
+
+def article_report(reports):
+    """The report with the article, the first one is_article() takes."""
+    for report in _live(reports):
+        if is_article(report.name, report.content):
+            return report
+    return None
+
+
+def report_indicator_count(reports) -> int:
+    """How many distinct indicators the article of an event names."""
+    article = article_report(reports)
+    return len(indicators.report_indicators(_text(article))) if article else 0
+
+
+def ai_summary(reports) -> str:
+    """The newest AI summary of an event, or "" when there is none or the
+    article changed after it was written: it would tell the old story."""
+    summary = max((r for r in _live(reports) if r.name.startswith(AI_SUMMARY_PREFIX)),
+                  key=_changed_at, default=None)
+    article = article_report(reports)
+    if summary is None or (article is not None and _changed_at(article) > _changed_at(summary)):
+        return ""
+    return _text(summary)
 
 
 def init_db():
@@ -126,6 +179,38 @@ def init_db():
                 fetched_at REAL,
                 error TEXT
             );
+            -- The indicators of the cached events that the pew-pew map shows,
+            -- replaced with their events on every refresh of a source.
+            CREATE TABLE IF NOT EXISTS indicators (
+                source_id TEXT NOT NULL,
+                event_uuid TEXT NOT NULL,
+                uuid TEXT NOT NULL,
+                type TEXT NOT NULL,
+                value TEXT NOT NULL,
+                timestamp REAL,
+                fetched_at REAL,
+                PRIMARY KEY (source_id, uuid)
+            );
+            CREATE INDEX IF NOT EXISTS indicators_event ON indicators(source_id, event_uuid);
+            -- The articles extracted into a MISP event: the draft on zsazsa's
+            -- MISP, and where it was pushed last, for the icon on Data collection.
+            CREATE TABLE IF NOT EXISTS extractions (
+                source_uuid TEXT PRIMARY KEY,
+                draft_uuid TEXT NOT NULL,
+                pushed_to TEXT DEFAULT '',
+                pushed_url TEXT DEFAULT '',
+                updated_at REAL
+            );
+            -- Where ip.circl.lu puts an address. country is '' for one it does
+            -- not know, so it is not asked again on every sweep.
+            CREATE TABLE IF NOT EXISTS ip_geo (
+                ip TEXT PRIMARY KEY,
+                country TEXT NOT NULL,
+                name TEXT,
+                lat REAL,
+                lon REAL,
+                looked_up_at REAL
+            );
         """)
         # Migrations: add columns to existing databases that lack them. Only a
         # "duplicate column" error (column already present) is expected and
@@ -139,6 +224,10 @@ def init_db():
             "ALTER TABLE source_status ADD COLUMN last_limit_reached INTEGER",
             "ALTER TABLE events ADD COLUMN has_ai_event_summary INTEGER DEFAULT 0",
             "ALTER TABLE events ADD COLUMN source_report_count INTEGER",
+            # NULL for a row cached before the column existed, until the next
+            # refresh of its source replaces it.
+            "ALTER TABLE events ADD COLUMN ids_attribute_count INTEGER",
+            "ALTER TABLE events ADD COLUMN report_indicator_count INTEGER",
         ]:
             try:
                 conn.execute(_col_ddl)
@@ -192,7 +281,7 @@ def cached_event_counts() -> list[dict]:
     return rows
 
 
-def get_events(source_ids: list, tag_filters: list, limit: int, exclude=()) -> list:
+def get_events(source_ids: list, tag_filters: list, limit: int | None, exclude=()) -> list:
     """Return cached events for the given source IDs, applying tag filters.
 
     Tags are stored as a JSON array per row, so the tag filter is applied in
@@ -200,7 +289,7 @@ def get_events(source_ids: list, tag_filters: list, limit: int, exclude=()) -> l
     than a pre-capped slice: capping the SQL result first would silently drop
     matching events that happen to be older than the cap. Events whose UUID is
     in ``exclude`` are skipped the same way, so they do not count towards
-    ``limit``.
+    ``limit``. A ``limit`` of None returns every match.
     """
     if not source_ids:
         return []
@@ -212,7 +301,7 @@ def get_events(source_ids: list, tag_filters: list, limit: int, exclude=()) -> l
     )
     try:
         with _db() as conn:
-            if required or exclude:
+            if required or exclude or limit is None:
                 # Filtering in Python: scan everything, stop once `limit` match.
                 rows = conn.execute(base_sql, source_ids).fetchall()
             else:
@@ -235,6 +324,8 @@ def get_events(source_ids: list, tag_filters: list, limit: int, exclude=()) -> l
             "org": r["org"],
             "orgc": r["orgc"],
             "attribute_count": r["attribute_count"],
+            "ids_attribute_count": r["ids_attribute_count"],
+            "report_indicator_count": r["report_indicator_count"],
             "object_count": r["object_count"],
             "galaxy_names": json.loads(r["galaxy_names"] or "[]"),
             "report_count": r["report_count"],
@@ -245,7 +336,7 @@ def get_events(source_ids: list, tag_filters: list, limit: int, exclude=()) -> l
             "source_id": r["source_id"],
             "fetched_at": r["fetched_at"],
         })
-        if len(result) >= limit:
+        if limit is not None and len(result) >= limit:
             break
     return result
 
@@ -295,6 +386,21 @@ def event_cves(event) -> list[str]:
     return list(dict.fromkeys(values))
 
 
+def _all_attributes(event) -> list:
+    """The attributes of an event, its objects' included."""
+    attributes = list(getattr(event, "attributes", []) or [])
+    for obj in getattr(event, "objects", []) or []:
+        attributes.extend(getattr(obj, "attributes", []) or [])
+    return attributes
+
+
+def ids_attribute_count(event) -> int:
+    """How many attributes of an event have to_ids set. MISP gives the total as
+    attribute_count, but nothing for to_ids."""
+    return sum(1 for a in _all_attributes(event)
+               if getattr(a, "to_ids", False) and not getattr(a, "deleted", False))
+
+
 def _extract_row(e, source_id: str) -> dict:
     tags = [t.name for t in getattr(e, "tags", []) or []]
     galaxies = []
@@ -313,7 +419,7 @@ def _extract_row(e, source_id: str) -> dict:
         orgc_name = getattr(orgc_obj, "name", "") or ""
     # An event carries its soft-deleted reports too; those are not shown anywhere,
     # so leave them out of the count and the AI-summary marker.
-    reports = [r for r in (getattr(e, "event_reports", []) or []) if not getattr(r, "deleted", False)]
+    reports = _live(getattr(e, "event_reports", []) or [])
     names = [getattr(r, "name", "") or "" for r in reports]
     return {
         "uuid": e.uuid,
@@ -324,16 +430,58 @@ def _extract_row(e, source_id: str) -> dict:
         "org": org_name,
         "orgc": orgc_name,
         "attribute_count": int(getattr(e, "attribute_count", 0) or 0),
+        "ids_attribute_count": ids_attribute_count(e),
         "object_count": len(getattr(e, "Object", []) or []),
         "galaxy_names": galaxies,
         "report_count": len(reports),
         "has_ai_summary": any(n.startswith(AI_SUMMARY_PREFIX) for n in names),
         "has_ai_event_summary": any(n.startswith(AI_EVENT_SUMMARY_PREFIX) for n in names),
-        # The reports a summary can be made from: the ones that are not AI summaries.
-        "source_report_count": sum(not is_ai_summary_report(n) for n in names),
+        # The reports a summary can be made from: the ones zsazsa did not write.
+        "source_report_count": sum(not is_own_report(n) for n in names),
+        "report_indicator_count": report_indicator_count(reports),
         "vulnerability_ids": event_cves(e),
         "source_id": source_id,
+        "indicators": _extract_indicators(e),
     }
+
+
+# The attribute types the pew-pew map shows. An address flies to its country, a
+# domain, hostname or URL to that of its top-level domain; the rest have no
+# place on a map and land in its litter box.
+IP_TYPES = {"ip-src", "ip-dst", "ip-src|port", "ip-dst|port", "domain|ip"}
+INDICATOR_TYPES = IP_TYPES | {"domain", "hostname", "url", "md5", "sha1", "sha256", "vulnerability"}
+# An event of a few thousand addresses would fill the map on its own.
+_INDICATORS_PER_EVENT = 200
+
+
+def indicator_ip(type_: str, value: str) -> str:
+    """The address in an attribute of one of the IP_TYPES."""
+    if type_ == "domain|ip":
+        return value.rpartition("|")[2]
+    return value.partition("|")[0]
+
+
+def _extract_indicators(e) -> list[dict]:
+    """The attributes of an event, its objects' included, that the map shows."""
+    found, seen = [], set()
+    for a in _all_attributes(e):
+        # The type first: PyMISP reads some values as something other than
+        # text, a datetime attribute's as a datetime.
+        type_ = getattr(a, "type", "")
+        if type_ not in INDICATOR_TYPES:
+            continue
+        value, uuid = str(getattr(a, "value", "") or "").strip(), getattr(a, "uuid", "")
+        if not value or not uuid or getattr(a, "deleted", False):
+            continue
+        if (type_, value) in seen:
+            continue
+        seen.add((type_, value))
+        stamp = getattr(a, "timestamp", None)
+        found.append({"uuid": uuid, "type": type_, "value": value,
+                      "timestamp": stamp.timestamp() if hasattr(stamp, "timestamp") else None})
+        if len(found) >= _INDICATORS_PER_EVENT:
+            break
+    return found
 
 
 def _split_tags(raw: str) -> list[str]:
@@ -360,6 +508,19 @@ def source_slug(name: str) -> str:
 def manual_source_id(name: str) -> str:
     """Source id a manual collection source is cached under."""
     return f"manual-{source_slug(name)}"
+
+
+def source_labels() -> dict:
+    """{source id: label} of the sources in the configuration, for source_label()."""
+    return {s["id"]: s["label"] for s in _build_sources(with_manual=False)}
+
+
+def source_label(source_id: str, labels: dict) -> str:
+    """A source's name as the pages show it. ``labels`` is what source_labels()
+    returned; a manual source is named by its id, which is its own name."""
+    if source_id.startswith("manual-"):
+        return source_id[len("manual-"):].replace("-", " ")
+    return labels.get(source_id, source_id)
 
 
 def _build_sources(with_manual: bool = True) -> list:
@@ -400,22 +561,33 @@ def _build_sources(with_manual: bool = True) -> list:
     if not with_manual:
         return srcs
     try:
-        from webapp import misp_store
-        for src in misp_store.list_collection_sources():
-            if not src.enabled or not (src.name or "").strip():
-                continue
-            slug = source_slug(src.name)
-            srcs.append({
-                "id": manual_source_id(src.name),
-                "label": src.name,
-                "kind": "manual",
-                "url": config.MISP_WEBAPP_URL,
-                "api_key": config.MISP_WEBAPP_KEY,
-                "verify_tls": config.MISP_WEBAPP_VERIFYCERT,
-                "source_tag": f'zsazsa:source="{slug}"',
-            })
+        srcs.extend(_manual_sources())
     except Exception as exc:
         logger.warning("collection cache: could not load manual sources: %s", exc)
+    return srcs
+
+
+def _manual_sources(strict: bool = False) -> list:
+    """The enabled manual collection sources, as _build_sources() lists them.
+
+    ``strict`` raises when the registry could not be read in full, where
+    otherwise the list would come back empty or short.
+    """
+    from webapp import misp_store
+    srcs = []
+    for src in misp_store.list_collection_sources(strict=strict):
+        if not src.enabled or not (src.name or "").strip():
+            continue
+        slug = source_slug(src.name)
+        srcs.append({
+            "id": manual_source_id(src.name),
+            "label": src.name,
+            "kind": "manual",
+            "url": config.MISP_WEBAPP_URL,
+            "api_key": config.MISP_WEBAPP_KEY,
+            "verify_tls": config.MISP_WEBAPP_VERIFYCERT,
+            "source_tag": f'zsazsa:source="{slug}"',
+        })
     return srcs
 
 
@@ -435,7 +607,8 @@ def cached_source_ids() -> list:
     The scraper and the configured servers come from config, so one that has
     been removed or switched off drops out at once. The manual sources would
     cost a search to name, so they are read off the rows the cache already
-    holds; one that has since been disabled lingers until its rows go.
+    holds; one that has since been disabled or removed lingers until the next
+    sweep drops its rows.
     """
     ids = [s["id"] for s in _build_sources(with_manual=False)]
     try:
@@ -484,6 +657,32 @@ def _sync_flags(conn, source_id: str, rows: list, since: float) -> None:
                      [(r["uuid"], since) for r in rows if r["uuid"] not in keep])
 
 
+def scraper_since_days() -> int:
+    """How many days back the scraper is read, 0 for no limit. Unset, 30."""
+    try:
+        return int(getattr(config, "MISP_SCRAPER_SINCE_DAYS", 30))
+    except (TypeError, ValueError):
+        return 30
+
+
+def _queued_beyond_window(misp, search: dict) -> tuple[list, str | None]:
+    """The events queued for the threat landscape, whatever their date, so the
+    queue keeps an older article an analyst put in it. ``search`` is the
+    source's own search, with its tags narrowed to its queued events and no
+    date. Returns them and MISP's error, if any.
+    """
+    queued = misp.search(**search)
+    error = _search_payload_error(queued)
+    if error or not queued or isinstance(queued, dict):
+        return [], error
+    return queued, None
+
+
+def _add_missing_rows(rows: list, events, source_id: str) -> None:
+    have = {r["uuid"] for r in rows}
+    rows.extend(_extract_row(e, source_id) for e in events if e.uuid not in have)
+
+
 def refresh_source(src: dict) -> dict:
     """Re-read one source into the cache.
 
@@ -503,11 +702,7 @@ def refresh_source(src: dict) -> dict:
 
     if src["kind"] == "scraper":
         scraper_limit = getattr(config, "MISP_SCRAPER_LIMIT", 500)
-        # Default to a 30-day window when unset; an explicit 0 disables it.
-        try:
-            since_days = int(getattr(config, "MISP_SCRAPER_SINCE_DAYS", 30))
-        except (TypeError, ValueError):
-            since_days = 30
+        since_days = scraper_since_days()
         try:
             misp = PyMISP(config.MISP_URL, config.MISP_KEY, config.MISP_VERIFYCERT, False,
                           timeout=misp_store.HTTP_TIMEOUT)
@@ -529,6 +724,12 @@ def refresh_source(src: dict) -> dict:
                 limit_reached = len(events) >= scraper_limit
                 for e in events:
                     rows.append(_extract_row(e, source_id))
+            if not error and since_days > 0:
+                del kwargs["date_from"]
+                kwargs["tags"] = misp.build_complex_query(
+                    and_parameters=[config.SCRAPER_MARKER_TAG, TLR_QUEUE_TAG])
+                queued, error = _queued_beyond_window(misp, kwargs)
+                _add_missing_rows(rows, queued, source_id)
         except Exception as exc:
             error = str(exc)
             logger.warning("collection cache: scraper error - %s", exc)
@@ -573,17 +774,22 @@ def refresh_source(src: dict) -> dict:
                 if src.get("since_days"):
                     cutoff = (_dt.date.today() - _dt.timedelta(days=int(src["since_days"]))).isoformat()
                     kwargs["date_from"] = cutoff
+                org_filter_type = src.get("org_filter_type", "")
+                org_filter = {o.lower() for o in (src.get("org_filter") or [])}
                 events = misp.search(**kwargs)
                 payload_err = _search_payload_error(events)
                 if payload_err:
                     error = payload_err
                 elif events and not isinstance(events, dict):
                     limit_reached = len(events) >= limit
-                    org_filter_type = src.get("org_filter_type", "")
-                    org_filter = {o.lower() for o in (src.get("org_filter") or [])}
                     events = filter_events_by_org(events, org_filter_type, org_filter)
                     for e in events:
                         rows.append(_extract_row(e, source_id))
+                if not error and src.get("since_days"):
+                    del kwargs["date_from"]
+                    kwargs["tags"] = [TLR_QUEUE_TAG]
+                    queued, error = _queued_beyond_window(misp, kwargs)
+                    _add_missing_rows(rows, filter_events_by_org(queued, org_filter_type, org_filter), source_id)
             except Exception as exc:
                 error = str(exc)
                 logger.warning("collection cache: %s error - %s", source_id, exc)
@@ -613,19 +819,21 @@ def refresh_source(src: dict) -> dict:
                 conn.executemany(
                     """INSERT OR REPLACE INTO events
                        (source_id, uuid, event_id, info, date, tags, org, orgc,
-                        attribute_count, object_count, galaxy_names, report_count,
-                        has_ai_summary, has_ai_event_summary, source_report_count,
+                        attribute_count, ids_attribute_count, object_count, galaxy_names, report_count,
+                        has_ai_summary, has_ai_event_summary, source_report_count, report_indicator_count,
                         vulnerability_ids, fetched_at)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     [(r["source_id"], r["uuid"], r["event_id"], r["info"], r["date"],
                       json.dumps(r["tags"]), r["org"], r["orgc"],
-                      r["attribute_count"], r["object_count"],
+                      r["attribute_count"], r.get("ids_attribute_count", 0), r["object_count"],
                       json.dumps(r["galaxy_names"]), r["report_count"],
                       1 if r.get("has_ai_summary") else 0,
                       1 if r.get("has_ai_event_summary") else 0, r.get("source_report_count", 0),
+                      r.get("report_indicator_count", 0),
                       json.dumps(r.get("vulnerability_ids") or []), now)
                      for r in rows],
                 )
+            _replace_indicators(conn, source_id, rows, t0, now)
             _sync_flags(conn, source_id, rows, t0)
         # event_count is intentionally not written: get_source_status computes
         # it live from the events table, so persisting a copy here would only
@@ -644,6 +852,119 @@ def refresh_source(src: dict) -> dict:
         )
     logger.info("collection cache: %s done - %d events in %.1fs", source_id, len(rows), duration)
     return {"events": len(rows), "new": new_count or 0, "error": error or ""}
+
+
+def _replace_indicators(conn, source_id: str, rows: list, since: float, now: float) -> None:
+    """Swap a source's indicators for the ones this refresh read, as the events
+    are swapped: only what was cached before the refresh started goes."""
+    conn.execute("DELETE FROM indicators WHERE source_id = ? AND (fetched_at IS NULL OR fetched_at < ?)",
+                 (source_id, since))
+    _insert_indicators(conn, rows, now)
+
+
+def _insert_indicators(conn, rows: list, now: float) -> None:
+    conn.executemany(
+        "INSERT OR REPLACE INTO indicators (source_id, event_uuid, uuid, type, value, timestamp, fetched_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [(r["source_id"], r["uuid"], i["uuid"], i["type"], i["value"], i["timestamp"], now)
+         for r in rows for i in r.get("indicators") or []],
+    )
+
+
+def event_indicators(events: list) -> list[dict]:
+    """The cached indicators of these events, each with the source_id and
+    event_uuid it belongs to."""
+    wanted = {(e["source_id"], e["uuid"]) for e in events}
+    if not wanted:
+        return []
+    sources = sorted({source_id for source_id, _uuid in wanted})
+    try:
+        with _db() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM indicators WHERE source_id IN ({','.join('?' * len(sources))})", sources,
+            ).fetchall()
+    except sqlite3.Error as exc:
+        logger.warning("event_indicators failed: %s", exc)
+        return []
+    return [dict(r) for r in rows if (r["source_id"], r["event_uuid"]) in wanted]
+
+
+def ip_locations(ips) -> dict:
+    """{ip: {"country", "name", "lat", "lon"}} of the addresses already looked
+    up, an unknown one with an empty country."""
+    ips = sorted(set(ips))
+    found = {}
+    try:
+        with _db() as conn:
+            # In slices: SQLite caps the number of placeholders in one query.
+            for start in range(0, len(ips), 500):
+                part = ips[start:start + 500]
+                for r in conn.execute(f"SELECT * FROM ip_geo WHERE ip IN ({','.join('?' * len(part))})", part):
+                    found[r["ip"]] = {"country": r["country"], "name": r["name"], "lat": r["lat"], "lon": r["lon"]}
+    except sqlite3.Error as exc:
+        logger.warning("ip_locations failed: %s", exc)
+    return found
+
+
+# Addresses looked up after one sweep. The rest wait for the next, so a source
+# that brings in thousands does not hold the worker for long.
+_LOOKUPS_PER_SWEEP = 200
+
+
+def ips_to_locate(limit: int = _LOOKUPS_PER_SWEEP) -> list[str]:
+    """Addresses on cached events not looked up yet, newest first, from events
+    marked TLP:CLEAR or TLP:GREEN only: the lookup sends the address to CIRCL,
+    which TLP:AMBER and above do not allow."""
+    with _db() as conn:
+        rows = conn.execute(
+            "SELECT i.type, i.value, e.tags FROM indicators i"
+            " JOIN events e ON e.source_id = i.source_id AND e.uuid = i.event_uuid"
+            f" WHERE i.type IN ({','.join('?' * len(IP_TYPES))})"
+            " ORDER BY i.timestamp DESC",
+            sorted(IP_TYPES),
+        ).fetchall()
+        known = {r[0] for r in conn.execute("SELECT ip FROM ip_geo")}
+    ips = []
+    for r in rows:
+        ip = indicator_ip(r["type"], r["value"])
+        if ip in known or ip in ips or event_tlp(json.loads(r["tags"] or "[]")) not in ("clear", "green"):
+            continue
+        ips.append(ip)
+        if len(ips) >= limit:
+            break
+    return ips
+
+
+def event_tlp(tags) -> str:
+    """The strictest TLP tag of an event, amber when it has none, as a product
+    without one is read."""
+    from webapp import misp_store
+
+    levels = [t for t in tags if t.lower().startswith("tlp:")]
+    return misp_store.strictest_tlp(levels) if levels else "amber"
+
+
+def locate_ips() -> int:
+    """Look up the addresses ips_to_locate() names. Returns how many were stored."""
+    import requests
+
+    from core import ip_geolocation
+
+    stored = 0
+    with requests.Session() as session:
+        for ip in ips_to_locate():
+            found = ip_geolocation.lookup(ip, session=session)
+            if found is None:
+                # The service is down or refusing: the rest can wait for the next sweep.
+                break
+            with _db() as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO ip_geo (ip, country, name, lat, lon, looked_up_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    (ip, found.get("country", ""), found.get("name"), found.get("lat"), found.get("lon"), time.time()))
+            stored += 1
+    if stored:
+        logger.info("collection cache: located %d address(es)", stored)
+    return stored
 
 
 _refresh_event = threading.Event()
@@ -672,17 +993,25 @@ def _sweep():
     # then left without an answer would sit on "queued" until it ages out, which
     # is a worse thing to look at than a failure.
     try:
-        sources = _build_sources()
+        sources = _build_sources(with_manual=False)
     except Exception as exc:
         report(status="failed", message=f"Could not read the source list: {exc}")
         raise
+    try:
+        manual = _manual_sources(strict=True)
+    except Exception as exc:
+        logger.warning("collection cache: could not load manual sources: %s", exc)
+        manual = None
+    sources += manual or []
 
-    # Nothing refreshes a scraper that has been switched off, so its rows would
-    # sit here until it came back. Only the scraper is swept this way: manual
-    # sources are read from MISP and dropped from the list when that read fails,
-    # so pruning every id missing from it could empty the cache over one bad call.
+    # Nothing refreshes a source that is gone, so its rows would sit here, and
+    # the scope previews and the reports would keep finding them. A manual
+    # source is only pruned when the registry was read in full: one bad call
+    # must not empty the cache.
     if not scraper_enabled():
         forget_source("scraper")
+    if manual is not None:
+        _forget_removed_manual_sources({s["id"] for s in manual})
 
     report(status="running", message=f"Refreshing {len(sources)} source(s)...")
     events = new = failures = 0
@@ -707,6 +1036,10 @@ def _sweep():
         refresh_indicator_stats()
     except Exception:
         logger.exception("collection cache: indicator statistics failed")
+    try:
+        refresh_extractions()
+    except Exception:
+        logger.exception("collection cache: the extracted events could not be read")
 
     message = f"{events} event(s) from {len(sources) - failures} source(s), {new} new"
     if failures:
@@ -717,6 +1050,13 @@ def _sweep():
     all_failed = failures > 0 and failures == len(sources)
     report(status="failed" if all_failed else "completed", message=message,
            result={"events": events, "new": new, "sources": len(sources), "failures": failures})
+
+    # Last, after the job has its answer: the lookups go to ip.circl.lu one
+    # address at a time, and a Refresh click need not wait for them.
+    try:
+        locate_ips()
+    except Exception:
+        logger.exception("collection cache: locating addresses failed")
 
 
 def _worker_loop(interval: int):
@@ -777,25 +1117,30 @@ def insert_event(row: dict) -> None:
         conn.execute(
             """INSERT OR REPLACE INTO events
                (source_id, uuid, event_id, info, date, tags, org, orgc,
-                attribute_count, object_count, galaxy_names, report_count,
-                has_ai_summary, has_ai_event_summary, source_report_count,
+                attribute_count, ids_attribute_count, object_count, galaxy_names, report_count,
+                has_ai_summary, has_ai_event_summary, source_report_count, report_indicator_count,
                 vulnerability_ids, fetched_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 row["source_id"], row["uuid"], row.get("event_id", ""),
                 row.get("info", ""), row.get("date", ""),
                 json.dumps(row.get("tags", [])),
                 row.get("org", ""), row.get("orgc", ""),
-                row.get("attribute_count", 0), row.get("object_count", 0),
+                row.get("attribute_count", 0), row.get("ids_attribute_count", 0),
+                row.get("object_count", 0),
                 json.dumps(row.get("galaxy_names", [])),
                 row.get("report_count", 0),
                 1 if row.get("has_ai_summary") else 0,
                 1 if row.get("has_ai_event_summary") else 0,
                 row.get("source_report_count", 0),
+                row.get("report_indicator_count", 0),
                 json.dumps(row.get("vulnerability_ids") or []),
                 time.time(),
             ),
         )
+        if "indicators" in row:
+            conn.execute("DELETE FROM indicators WHERE source_id = ? AND event_uuid = ?", (row["source_id"], row["uuid"]))
+            _insert_indicators(conn, [row], time.time())
 
 
 def get_events_by_uuids(uuids: list) -> list:
@@ -819,6 +1164,8 @@ def get_events_by_uuids(uuids: list) -> list:
                 "org": r["org"],
                 "orgc": r["orgc"],
                 "attribute_count": r["attribute_count"],
+                "ids_attribute_count": r["ids_attribute_count"],
+                "report_indicator_count": r["report_indicator_count"],
                 "object_count": r["object_count"],
                 "galaxy_names": json.loads(r["galaxy_names"] or "[]"),
                 "report_count": r["report_count"],
@@ -896,12 +1243,30 @@ def forget_source(source_id: str) -> None:
     try:
         with _db() as conn:
             cur = conn.execute("DELETE FROM events WHERE source_id = ?", (source_id,))
+            conn.execute("DELETE FROM indicators WHERE source_id = ?", (source_id,))
             conn.execute("DELETE FROM source_status WHERE source_id = ?", (source_id,))
             if cur.rowcount:
                 logger.info("collection cache: dropped %d row(s) for removed source %s",
                             cur.rowcount, source_id)
     except Exception as exc:
         logger.warning("forget_source failed for %s: %s", source_id, exc)
+
+
+def _forget_removed_manual_sources(listed: set) -> None:
+    """Drop the cached rows of every manual source not in ``listed``: one that
+    was deleted, renamed or switched off."""
+    try:
+        with _db() as conn:
+            rows = conn.execute(
+                "SELECT source_id FROM events WHERE source_id LIKE 'manual-%'"
+                " UNION SELECT source_id FROM source_status WHERE source_id LIKE 'manual-%'"
+            ).fetchall()
+    except Exception as exc:
+        logger.warning("collection cache: could not read the cached manual sources: %s", exc)
+        return
+    for row in rows:
+        if row["source_id"] not in listed:
+            forget_source(row["source_id"])
 
 
 def unflag_event(uuid: str) -> None:
@@ -920,6 +1285,46 @@ def is_flagged(uuid: str) -> bool:
     except Exception as exc:
         logger.warning("is_flagged failed for %s: %s", uuid, exc)
         return False
+
+
+def set_extraction(source_uuid: str, draft_uuid: str, pushed_to: str = "", pushed_url: str = "") -> None:
+    """Record that an article was extracted into a draft, and where it was pushed last."""
+    try:
+        with _db() as conn:
+            conn.execute("INSERT OR REPLACE INTO extractions (source_uuid, draft_uuid, pushed_to, pushed_url, updated_at) "
+                         "VALUES (?, ?, ?, ?, ?)", (source_uuid, draft_uuid, pushed_to, pushed_url, time.time()))
+    except Exception as exc:
+        logger.warning("set_extraction failed for %s: %s", source_uuid, exc)
+
+
+def replace_extractions(rows: list) -> None:
+    """Make the extracted articles exactly ``rows``, as read from zsazsa's MISP:
+    each {"source_uuid", "draft_uuid", "pushed_to", "pushed_url"}."""
+    with _db() as conn:
+        conn.execute("DELETE FROM extractions")
+        conn.executemany("INSERT OR REPLACE INTO extractions (source_uuid, draft_uuid, pushed_to, pushed_url, updated_at) "
+                         "VALUES (?, ?, ?, ?, ?)",
+                         [(r["source_uuid"], r["draft_uuid"], r["pushed_to"], r["pushed_url"], time.time()) for r in rows])
+
+
+def get_extractions() -> dict:
+    """The extracted articles by the uuid of their event."""
+    try:
+        with _db() as conn:
+            rows = conn.execute("SELECT source_uuid, draft_uuid, pushed_to, pushed_url FROM extractions").fetchall()
+        return {r["source_uuid"]: {"draft": r["draft_uuid"], "pushed_to": r["pushed_to"] or "",
+                                   "pushed_url": r["pushed_url"] or ""} for r in rows}
+    except Exception as exc:
+        logger.warning("get_extractions failed: %s", exc)
+        return {}
+
+
+def refresh_extractions() -> None:
+    """Re-read which articles were extracted into a MISP event. The drafts are
+    on zsazsa's own MISP, which article_events reads."""
+    from webapp import article_events
+
+    article_events.sync_extraction_index()
 
 
 def get_flagged_uuids() -> set:
