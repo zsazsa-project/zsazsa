@@ -11,7 +11,10 @@ work; nothing here touches MISP or the network. New newsletters are added by
 writing a parser and registering it in PARSERS.
 """
 
+import email
 import re
+
+from core import imap_collector
 
 # Untrusted newsletter text (pasted into the importer or mailed to a monitored
 # box) is bounded before any line-by-line regex work. The patterns below are
@@ -404,9 +407,128 @@ def parse_itisac(text: str) -> dict:
     }
 
 
+# Kraven Security's "Triaging the Week" is a Substack post. A theme is headed
+# "Theme N: Name" and a story is a paragraph opening with a newspaper emoji:
+# the title and its link, "(Publisher) - summary", and sometimes a magnifier
+# with a "Threat Hunting Package" link. The link is "[ url ]" after the title in
+# the mail's plain text, "<url>" in a forward, and "[Title](url)" in converted
+# HTML, which can have the whole post on one line. A copy pasted out of a mail
+# client has no links at all, and a forward can wrap a long story over several
+# lines. So the text is split at the markers instead of at line ends.
+_KRAVEN_STORY = "\U0001F5DE"
+_KRAVEN_HUNT = "\U0001F50E"
+_KRAVEN_BREAK_RE = re.compile(r'[\U0001F5DE\u2611]|Theme\s+\d+\s*:|\*\*Recommendations\*\*')
+_KRAVEN_THEME_RE = re.compile(r'^Theme\s+\d+\s*:\s*(\S.*)$')
+_KRAVEN_PUBLISHER_RE = re.compile(r'\(([^()]+)\)\s+[-\u2013\u2014]\s+')
+_KRAVEN_POST_RE = re.compile(r'substack\.com/(?:pub/[\w-]+/)?p/([a-z0-9-]+)')
+# The Subject of a forward, without the "Fwd:" or "FW:" a mail client put on it.
+_SUBJECT_RE = re.compile(r'^Subject:\s*(?:(?:fwd?|re)\s*:\s*)*(\S.*)', re.IGNORECASE)
+_MAIL_HEADER_RE = re.compile(r'^(MIME-Version|Content-Type):', re.IGNORECASE | re.MULTILINE)
+
+
+def _mail_source_body(text: str) -> str:
+    """The text of a pasted e-mail source ("Show original"), decoded and led by
+    its Subject. Anything else is returned as it came."""
+    if not _MAIL_HEADER_RE.search(text.lstrip().split("\n\n", 1)[0]):
+        return text
+    msg = email.message_from_string(text)
+    subject = imap_collector.subject(msg)
+    body = imap_collector.extract_body(msg)
+    return f"Subject: {subject}\n\n{body}" if subject else body
+
+
+def _kraven_report_title(text: str) -> str:
+    """The Subject of a forward or a pasted source, else the post's address."""
+    for line in text.split("\n")[:25]:
+        match = _SUBJECT_RE.match(line.strip())
+        if match:
+            return _clean_title(match.group(1))
+    match = _KRAVEN_POST_RE.search(text)
+    return match.group(1).replace("-", " ").capitalize() if match else ""
+
+
+def _kraven_title_and_rest(story: str, link: re.Match | None) -> tuple[str, str]:
+    """The title of a story, and what follows it: "(Publisher) - summary"."""
+    if link:
+        title = story[:link.start()].rstrip()
+        if title.endswith("]("):
+            title = title[:-2].removeprefix("[")
+        else:
+            title = title.rstrip("[<")
+        return title.strip(), story[link.end():].lstrip(" ])")
+    # Without a link the title can only end where the publisher starts.
+    publisher = _KRAVEN_PUBLISHER_RE.search(story)
+    if publisher:
+        return story[:publisher.start()].strip(), story[publisher.start():]
+    return story.strip(), ""
+
+
+def _kraven_article(story: str, section: str) -> dict | None:
+    """One article from the text of one story, or None if it has no title."""
+    # A bold theme heading that follows the story leaves its '**' behind.
+    story = story.strip().rstrip("*").rstrip()
+    story, _, hunting = story.partition(_KRAVEN_HUNT)
+    link = _URL_RE.search(story)
+    title, rest = _kraven_title_and_rest(story, link)
+    if not title:
+        return None
+    publisher = _KRAVEN_PUBLISHER_RE.match(rest)
+    if publisher:
+        source, intro = publisher.group(1), rest[publisher.end():]
+    else:
+        source, intro = "", rest.lstrip("-\u2013\u2014 ")
+    return {
+        "section": section,
+        "title": _clean_title(title),
+        "intro": _clean_title(intro),
+        "source": _clean_title(source),
+        "priority_rank": 0,
+        "priority_label": "",
+        "priority_key": "",
+        "relevance": "",
+        "primary_url": _clean_url(link.group()) if link else "",
+        "related_urls": [_clean_url(u) for u in _URL_RE.findall(hunting)],
+    }
+
+
+def parse_kraven(text: str) -> dict:
+    """Parse a Kraven Security "Triaging the Week" post into report metadata and articles.
+
+    The newsletter grades nothing and has no TLP marking, so those fields stay
+    empty. Its recommendations are not articles.
+    """
+    text = _bounded(text)
+    text = _dequote(text.replace("\r\n", "\n").replace("\r", "\n"))
+    text = _mail_source_body(text)
+    report_title = _kraven_report_title(text)
+
+    text = _KRAVEN_BREAK_RE.sub(r"\n\g<0>", text)
+    stories = []  # (theme, lines) for each story
+    section = ""
+    wrapped = False  # whether the next line can go on with the story above it
+    for line in text.split("\n"):
+        line = line.strip()
+        theme = _KRAVEN_THEME_RE.match(line)
+        if theme:
+            # In converted HTML the heading is bold, with "Stories" after it.
+            section = _clean_title(theme.group(1).split("**")[0])
+            wrapped = False
+        elif line.startswith(_KRAVEN_STORY):
+            stories.append((section, [line.lstrip(_KRAVEN_STORY + "\ufe0f")]))
+            wrapped = True
+        elif wrapped and line and line.strip("*") != "Recommendations":
+            stories[-1][1].append(line)
+        else:
+            wrapped = False
+
+    articles = [a for a in (_kraven_article(" ".join(lines), section) for section, lines in stories) if a]
+    return {"report_title": report_title, "tlp": "", "articles": articles}
+
+
 PARSERS = {
     "ETDA CTI Robot": parse_etda,
     "IT-ISAC Open Source News": parse_itisac,
+    "Kraven Security": parse_kraven,
 }
 
 

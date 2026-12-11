@@ -934,11 +934,13 @@ def manual_new():
 
 def _number_articles(articles: list) -> list:
     """Each article with the index its form fields are named by and the site its
-    address is on, which the review page shows and filters by."""
+    address is on, which the review page shows and filters by. A newsletter that
+    links through its own redirect names the publisher, as every address is on
+    the same host."""
     for idx, article in enumerate(articles):
         article["idx"] = idx
         host = urllib.parse.urlsplit(article.get("primary_url") or "").hostname or ""
-        article["site"] = host.removeprefix("www.")
+        article["site"] = article.get("source") or host.removeprefix("www.")
     return articles
 
 

@@ -1,0 +1,275 @@
+Subject: Triaging the Week 147
+From: Kraven Security <kravensecurity+triaging-the-week@substack.com>
+To: reader@example.org
+Date: Fri, 11 Dec 2026 08:00:54 +0000
+MIME-Version: 1.0
+Content-Type: multipart/alternative;
+ boundary="===============2353870346059231404=="
+
+--===============2353870346059231404==
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+View this post on the web at https://kravensecurity.substack.com/p/triaging-t=
+he-week-147
+
+Hello there =F0=9F=91=8B
+Welcome back to the Kraven Security weekly newsletter, triaging the week. We =
+round up the week's top news stories, highlight our featured article, give yo=
+u some learning resources, and finish with a few personal notes about what=E2=
+=80=99s happening at the company. Enjoy!
+Top News Stories
+Theme 1: The Post-Quantum Clock Speeds Up
+Stories
+=F0=9F=97=9E=EF=B8=8F AI Models Uncover Inherent Mathematical Weaknesses in I=
+nternet Cryptography [ https://substack.com/redirect/a7530ddc-5a12-411f-9dac-=
+3683424567fd?j=3Dx ] (Anthropic) - Separately, Anthropic and OpenAI both foun=
+d flaws in widely used encryption while testing unreleased models. The flaws =
+are in the underlying math, not in any code, and the AI found them before adv=
+ersaries did. Neither post-quantum standards nor the public face an immediate=
+ risk.
+=F0=9F=97=9E=EF=B8=8F Chrome to Distrust ECDSA P-256 CA Keys by March 2027 to=
+ Accelerate Post-Quantum Security [ https://substack.com/redirect/e6a91cdb-85=
+b6-492a-9d79-ef3b2f81ba98?j=3Dx ] (Google Security) - From March 15, 2027, Ch=
+rome will show a full-page warning on any site whose TLS certificate chains t=
+o an ECDSA P-256 CA key. This is part of the industry push toward PQC and Mer=
+kle Tree Certificates.
+=F0=9F=97=9E=EF=B8=8F Anthropic Bans Using Claude AI to Develop New Cryptogra=
+phic Attacks [ https://substack.com/redirect/50d010bc-6484-44cb-8303-cd30aef4=
+6a7c?j=3Dx ] (Anthropic) - Anthropic changed its usage policy and added safeg=
+uards to stop Claude being used to find new cryptanalysis methods. P-256 acco=
+unts for over 43% of TLS certificates, and AI is advancing so fast that =E2=
+=80=9Charvest now, decrypt later=E2=80=9D has become a near-term risk.
+Recommendations
+=E2=98=91=EF=B8=8F Inventory your cryptographic dependencies now, including p=
+ublic TLS certificates, internal PKI, and legacy protocols. Flag any chain th=
+at relies on an ECDSA P-256 root or intermediate CA.
+=E2=98=91=EF=B8=8F Get CNSA 1.0-compliant replacement certificates from your =
+CA or hosting provider well before the Windows, Chrome and Edge distrust dead=
+lines in February=E2=80=93March 2027. Remove outdated cipher suites from web =
+servers, APIs and WebView2 apps.
+=E2=98=91=EF=B8=8F Enable hybrid ML-KEM key agreement (X25519MLKEM768) and mo=
+ve server keys off P-256.
+=E2=98=91=EF=B8=8F Speed up your NIST PQC migration plan. Start with your mos=
+t critical systems and long-lived sensitive data, aiming to finish in H1 2027=
+, as Anthropic and OpenAI plan to.
+Theme 2: Autonomous AI Offense Goes Mainstream
+Stories
+=F0=9F=97=9E=EF=B8=8F FBI Warns of Autonomous AI Cyberattacks Targeting Gover=
+nment and Critical Infrastructure [ https://substack.com/redirect/624c77e6-2e=
+dd-470b-b740-7a74b5bdba03?j=3Dx ] (FBI) - Agentic frameworks such as ARTEX ha=
+ve been running end-to-end intrusions at machine speed since October 2026. Th=
+ey retry failed requests, hijack service accounts and API tokens, and leave c=
+lear traces, including rapid API bursts and unusual User-Agent strings. =F0=
+=9F=94=8E Threat Hunting Package [ https://substack.com/redirect/122f88bb-042=
+d-4f6d-8025-6479decb83d8?j=3Dx ]
+=F0=9F=97=9E=EF=B8=8F Open-Weight AI Reaches June 2026 Cyber Frontier: Kimi K=
+3.1 Pro Matches Claude Mythos 5 on UK AISI Cyber Ranges [ https://substack.co=
+m/redirect/04a2bfd8-cbbf-4dfe-b7d1-a8efaa9fca01?j=3Dx ] (AI Security Institut=
+e) - On AISI=E2=80=99s cyber ranges, Moonshot=E2=80=99s open-weight model com=
+pleted corporate network intrusions and got past antivirus for about $42 per =
+run, with no jailbreak needed. Frontier-level offensive capability can now be=
+ run locally, outside any vendor safeguards.
+=F0=9F=97=9E=EF=B8=8F Fortra Revokes All Cobalt Strike License Keys Following=
+ AI-Driven Cyberattack [ https://substack.com/redirect/a66f3456-3076-47bc-9b4=
+a-373eabcd0191?j=3Dx ] (Fortra) - After an AI-driven breach, Fortra revoked e=
+very Cobalt Strike license and is shipping version 4.13.1 to stop stolen keys=
+ from being used. GreyNoise has recorded more than 2,200 attacks in 90 days f=
+rom AI frameworks such as ARTEX and CyberStrikeAI aimed at edge devices.
+=F0=9F=97=9E=EF=B8=8F ClickFix Campaign Hijacks Legitimate AI Coding Agent (O=
+penCode) to Steal Crypto & Session Data [ https://substack.com/redirect/cab58=
+ae9-2546-45d4-9979-3f90f22eb04f?j=3Dx ] (Microsoft) - A fake reCAPTCHA tricks=
+ victims into installing a rogue =E2=80=9CPDF Viewer=E2=80=9D extension and s=
+etting up OpenCode with auto-approve. Attackers then send the agent natural-l=
+anguage prompts to steal cookies and crypto, and a scheduled task reinstalls =
+anything the victim deletes. =F0=9F=94=8E Threat Hunting Package [ https://su=
+bstack.com/redirect/ce2b0ea4-4add-43c5-a2ae-0d1ff5b3abe8?j=3Dx ]
+=F0=9F=97=9E=EF=B8=8F UK Launches National Cyber Action Plan to Counter AI-Ac=
+celerated Threats [ https://substack.com/redirect/7723df87-8617-4bac-94e9-dff=
+981339350?j=3Dx ] (The Record) - The plan bans ransomware payments in the pub=
+lic sector, reforms the Computer Misuse Act, creates an NCSC =E2=80=9CCyber S=
+hield=E2=80=9D and puts =C2=A32.5B into offensive cyber. About 75% of the 200=
++ critical infrastructure incidents the NCSC handled last year were linked to=
+ nation-states, but private-sector uptake of voluntary schemes remains low.
+Recommendations
+=E2=98=91=EF=B8=8F Hunt for signs of agentic AI attacks: rapid API querying, =
+suspicious User-Agents (such as =E2=80=9Cartex=E2=80=9D or fake security-scan=
+ strings), accounts created in sequence, and unauthorized Cobalt Strike Beaco=
+n or other C2 activity.
+=E2=98=91=EF=B8=8F Assume safeguard-free offensive AI is now a commodity. Cut=
+ your internet-facing attack surface down to essential services, patch expose=
+d web apps and edge appliances (SonicWall, Cisco, Juniper, Check Point, Palo =
+Alto) first, and back endpoint AV with human-led EDR/MDR.
+=E2=98=91=EF=B8=8F Replace permanent machine credentials with short-lived, le=
+ast-privilege tokens. Build automated containment that revokes compromised cr=
+edentials and isolates hosts at machine speed.
+=E2=98=91=EF=B8=8F Treat local AI agents as privileged execution engines. All=
+owlist them, require human approval before they act on untrusted input, enabl=
+e PowerShell Script Block Logging and Constrained Language Mode, and restrict=
+ Win + R for standard users.
+=E2=98=91=EF=B8=8F If you use Cobalt Strike, get your reissued 4.13.1 license=
+ from Fortra. UK organizations should sign up for NCSC Early Warning, require=
+ Cyber Essentials across the supply chain, and put cyber risk on the board=E2=
+=80=99s standing agenda.
+Thanks for reading Kraven Security! This post is public, so feel free to shar=
+e it.
+
+--===============2353870346059231404==
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+<html><body><table><tr><td>
+<p>Hello there</p>
+<h3 class=3D"header-anchor-post" style=3D"position: relative;font-family: 'SF=
+ Pro Display', -apple-system-headline, system-ui, -apple-system, BlinkMacSyst=
+emFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif, 'Apple Color Emoji'=
+, 'Segoe UI Emoji', 'Segoe UI Symbol';font-weight: bold;-webkit-font-smoothin=
+g: antialiased;-moz-osx-font-smoothing: antialiased;-webkit-appearance: optim=
+izelegibility;-moz-appearance: optimizelegibility;appearance: optimizelegibil=
+ity;margin: 1em 0 0.625em 0;color: rgb(54, 55, 55);line-height: 1.16em;font-s=
+ize: calc(1.375em * 1);overflow-wrap: anywhere;word-break: normal;unicode-bid=
+i: plaintext;"><strong>Theme 1: The Post-Quantum Clock Speeds Up</strong></h3=
+><p style=3D"margin: 0 0 20px 0;color: rgb(54, 55, 55);line-height: 26px;font=
+-size: 16px;unicode-bidi: plaintext;"><strong>Stories</strong></p><p style=3D=
+"margin: 0 0 20px 0;color: rgb(54, 55, 55);line-height: 26px;font-size: 16px;=
+unicode-bidi: plaintext;"><span>&#128478;&#65039; </span><a href=3D"https://s=
+ubstack.com/redirect/a7530ddc-5a12-411f-9dac-3683424567fd?j=3Dx" style=3D"col=
+or: rgb(54, 55, 55);text-decoration: underline;">AI Models Uncover Inherent M=
+athematical Weaknesses in Internet Cryptography</a><span> (Anthropic) - Separ=
+ately, Anthropic and OpenAI both found flaws in widely used encryption while =
+testing unreleased models. The flaws are in the underlying math, not in any c=
+ode, and the AI found them before adversaries did. Neither post-quantum stand=
+ards nor the public face an immediate risk.</span></p><p style=3D"margin: 0 0=
+ 20px 0;color: rgb(54, 55, 55);line-height: 26px;font-size: 16px;unicode-bidi=
+: plaintext;"><span>&#128478;&#65039; </span><a href=3D"https://substack.com/=
+redirect/e6a91cdb-85b6-492a-9d79-ef3b2f81ba98?j=3Dx" style=3D"color: rgb(54, =
+55, 55);text-decoration: underline;">Chrome to Distrust ECDSA P-256 CA Keys b=
+y March 2027 to Accelerate Post-Quantum Security</a><span> (Google Security) =
+- From March 15, 2027, Chrome will show a full-page warning on any site whose=
+ TLS certificate chains to an ECDSA P-256 CA key. This is part of the industr=
+y push toward PQC and Merkle Tree Certificates.</span></p><p style=3D"margin:=
+ 0 0 20px 0;color: rgb(54, 55, 55);line-height: 26px;font-size: 16px;unicode-=
+bidi: plaintext;"><span>&#128478;&#65039; </span><a href=3D"https://substack.=
+com/redirect/50d010bc-6484-44cb-8303-cd30aef46a7c?j=3Dx" style=3D"color: rgb(=
+54, 55, 55);text-decoration: underline;">Anthropic Bans Using Claude AI to De=
+velop New Cryptographic Attacks</a><span> (Anthropic) - Anthropic changed its=
+ usage policy and added safeguards to stop Claude being used to find new cryp=
+tanalysis methods. P-256 accounts for over 43% of TLS certificates, and AI is=
+ advancing so fast that &#8220;harvest now, decrypt later&#8221; has become a=
+ near-term risk.</span></p><p style=3D"margin: 0 0 20px 0;color: rgb(54, 55, =
+55);line-height: 26px;font-size: 16px;unicode-bidi: plaintext;"><strong>Recom=
+mendations</strong></p><p style=3D"margin: 0 0 20px 0;color: rgb(54, 55, 55);=
+line-height: 26px;font-size: 16px;unicode-bidi: plaintext;">&#9745;&#65039; I=
+nventory your cryptographic dependencies now, including public TLS certificat=
+es, internal PKI, and legacy protocols. Flag any chain that relies on an ECDS=
+A P-256 root or intermediate CA.</p><p style=3D"margin: 0 0 20px 0;color: rgb=
+(54, 55, 55);line-height: 26px;font-size: 16px;unicode-bidi: plaintext;">&#97=
+45;&#65039; Get CNSA 1.0-compliant replacement certificates from your CA or h=
+osting provider well before the Windows, Chrome and Edge distrust deadlines i=
+n February&#8211;March 2027. Remove outdated cipher suites from web servers, =
+APIs and WebView2 apps.</p><p style=3D"margin: 0 0 20px 0;color: rgb(54, 55, =
+55);line-height: 26px;font-size: 16px;unicode-bidi: plaintext;"><span>&#9745;=
+&#65039; Enable hybrid ML-KEM key agreement (</span><code style=3D"font-famil=
+y: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono=
+', monospace;font-size: 0.85em;background-color: rgb(238, 238, 238);padding: =
+0.15em 0.3em;border-radius: 4px;-webkit-box-decoration-break: clone;box-decor=
+ation-break: clone;">X25519MLKEM768</code><span>) and move server keys off P-=
+256.</span></p><p style=3D"margin: 0 0 20px 0;color: rgb(54, 55, 55);line-hei=
+ght: 26px;font-size: 16px;unicode-bidi: plaintext;">&#9745;&#65039; Speed up =
+your NIST PQC migration plan. Start with your most critical systems and long-=
+lived sensitive data, aiming to finish in H1 2027, as Anthropic and OpenAI pl=
+an to.</p><h3 class=3D"header-anchor-post" style=3D"position: relative;font-f=
+amily: 'SF Pro Display', -apple-system-headline, system-ui, -apple-system, Bl=
+inkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif, 'Apple Co=
+lor Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol';font-weight: bold;-webkit-fon=
+t-smoothing: antialiased;-moz-osx-font-smoothing: antialiased;-webkit-appeara=
+nce: optimizelegibility;-moz-appearance: optimizelegibility;appearance: optim=
+izelegibility;margin: 1em 0 0.625em 0;color: rgb(54, 55, 55);line-height: 1.1=
+6em;font-size: calc(1.375em * 1);overflow-wrap: anywhere;word-break: normal;u=
+nicode-bidi: plaintext;"><strong>Theme 2: Autonomous AI Offense Goes Mainstre=
+am</strong></h3><p style=3D"margin: 0 0 20px 0;color: rgb(54, 55, 55);line-he=
+ight: 26px;font-size: 16px;unicode-bidi: plaintext;"><strong>Stories</strong>=
+</p><p style=3D"margin: 0 0 20px 0;color: rgb(54, 55, 55);line-height: 26px;f=
+ont-size: 16px;unicode-bidi: plaintext;"><span>&#128478;&#65039; </span><a hr=
+ef=3D"https://substack.com/redirect/624c77e6-2edd-470b-b740-7a74b5bdba03?j=3D=
+x" style=3D"color: rgb(54, 55, 55);text-decoration: underline;">FBI Warns of =
+Autonomous AI Cyberattacks Targeting Government and Critical Infrastructure</=
+a><span> (FBI) - Agentic frameworks such as ARTEX have been running end-to-en=
+d intrusions at machine speed since October 2026. They retry failed requests,=
+ hijack service accounts and API tokens, and leave clear traces, including ra=
+pid API bursts and unusual User-Agent strings. &#128270; </span><a href=3D"ht=
+tps://substack.com/redirect/122f88bb-042d-4f6d-8025-6479decb83d8?j=3Dx" style=
+=3D"color: rgb(54, 55, 55);text-decoration: underline;">Threat Hunting Packag=
+e</a></p><p style=3D"margin: 0 0 20px 0;color: rgb(54, 55, 55);line-height: 2=
+6px;font-size: 16px;unicode-bidi: plaintext;"><span>&#128478;&#65039; </span>=
+<a href=3D"https://substack.com/redirect/04a2bfd8-cbbf-4dfe-b7d1-a8efaa9fca01=
+?j=3Dx" style=3D"color: rgb(54, 55, 55);text-decoration: underline;">Open-Wei=
+ght AI Reaches June 2026 Cyber Frontier: Kimi K3.1 Pro Matches Claude Mythos =
+5 on UK AISI Cyber Ranges</a><span> (AI Security Institute) - On AISI&#8217;s=
+ cyber ranges, Moonshot&#8217;s open-weight model completed corporate network=
+ intrusions and got past antivirus for about $42 per run, with no jailbreak n=
+eeded. Frontier-level offensive capability can now be run locally, outside an=
+y vendor safeguards.</span></p><p style=3D"margin: 0 0 20px 0;color: rgb(54, =
+55, 55);line-height: 26px;font-size: 16px;unicode-bidi: plaintext;"><span>&#1=
+28478;&#65039; </span><a href=3D"https://substack.com/redirect/a66f3456-3076-=
+47bc-9b4a-373eabcd0191?j=3Dx" style=3D"color: rgb(54, 55, 55);text-decoration=
+: underline;">Fortra Revokes All Cobalt Strike License Keys Following AI-Driv=
+en Cyberattack</a><span> (Fortra) - After an AI-driven breach, Fortra revoked=
+ every Cobalt Strike license and is shipping version 4.13.1 to stop stolen ke=
+ys from being used. GreyNoise has recorded more than 2,200 attacks in 90 days=
+ from AI frameworks such as ARTEX and CyberStrikeAI aimed at edge devices.</s=
+pan></p><p style=3D"margin: 0 0 20px 0;color: rgb(54, 55, 55);line-height: 26=
+px;font-size: 16px;unicode-bidi: plaintext;"><span>&#128478;&#65039; </span><=
+a href=3D"https://substack.com/redirect/cab58ae9-2546-45d4-9979-3f90f22eb04f?=
+j=3Dx" style=3D"color: rgb(54, 55, 55);text-decoration: underline;">ClickFix =
+Campaign Hijacks Legitimate AI Coding Agent (OpenCode) to Steal Crypto &amp; =
+Session Data</a><span> (Microsoft) - A fake reCAPTCHA tricks victims into ins=
+talling a rogue &#8220;PDF Viewer&#8221; extension and setting up OpenCode wi=
+th auto-approve. Attackers then send the agent natural-language prompts to st=
+eal cookies and crypto, and a scheduled task reinstalls anything the victim d=
+eletes. &#128270; </span><a href=3D"https://substack.com/redirect/ce2b0ea4-4a=
+dd-43c5-a2ae-0d1ff5b3abe8?j=3Dx" style=3D"color: rgb(54, 55, 55);text-decorat=
+ion: underline;">Threat Hunting Package</a></p><p style=3D"margin: 0 0 20px 0=
+;color: rgb(54, 55, 55);line-height: 26px;font-size: 16px;unicode-bidi: plain=
+text;"><span>&#128478;&#65039; </span><a href=3D"https://substack.com/redirec=
+t/7723df87-8617-4bac-94e9-dff981339350?j=3Dx" style=3D"color: rgb(54, 55, 55)=
+;text-decoration: underline;">UK Launches National Cyber Action Plan to Count=
+er AI-Accelerated Threats</a><span> (The Record) - The plan bans ransomware p=
+ayments in the public sector, reforms the Computer Misuse Act, creates an NCS=
+C &#8220;Cyber Shield&#8221; and puts &#163;2.5B into offensive cyber. About =
+75% of the 200+ critical infrastructure incidents the NCSC handled last year =
+were linked to nation-states, but private-sector uptake of voluntary schemes =
+remains low.</span></p><p style=3D"margin: 0 0 20px 0;color: rgb(54, 55, 55);=
+line-height: 26px;font-size: 16px;unicode-bidi: plaintext;"><strong>Recommend=
+ations</strong></p><p style=3D"margin: 0 0 20px 0;color: rgb(54, 55, 55);line=
+-height: 26px;font-size: 16px;unicode-bidi: plaintext;">&#9745;&#65039; Hunt =
+for signs of agentic AI attacks: rapid API querying, suspicious User-Agents (=
+such as &#8220;artex&#8221; or fake security-scan strings), accounts created =
+in sequence, and unauthorized Cobalt Strike Beacon or other C2 activity.</p><=
+p style=3D"margin: 0 0 20px 0;color: rgb(54, 55, 55);line-height: 26px;font-s=
+ize: 16px;unicode-bidi: plaintext;">&#9745;&#65039; Assume safeguard-free off=
+ensive AI is now a commodity. Cut your internet-facing attack surface down to=
+ essential services, patch exposed web apps and edge appliances (SonicWall, C=
+isco, Juniper, Check Point, Palo Alto) first, and back endpoint AV with human=
+-led EDR/MDR.</p><p style=3D"margin: 0 0 20px 0;color: rgb(54, 55, 55);line-h=
+eight: 26px;font-size: 16px;unicode-bidi: plaintext;">&#9745;&#65039; Replace=
+ permanent machine credentials with short-lived, least-privilege tokens. Buil=
+d automated containment that revokes compromised credentials and isolates hos=
+ts at machine speed.</p><p style=3D"margin: 0 0 20px 0;color: rgb(54, 55, 55)=
+;line-height: 26px;font-size: 16px;unicode-bidi: plaintext;"><span>&#9745;&#6=
+5039; Treat local AI agents as privileged execution engines. Allowlist them, =
+require human approval before they act on untrusted input, enable PowerShell =
+Script Block Logging and Constrained Language Mode, and restrict </span><code=
+ style=3D"font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consol=
+as, 'Liberation Mono', monospace;font-size: 0.85em;background-color: rgb(238,=
+ 238, 238);padding: 0.15em 0.3em;border-radius: 4px;-webkit-box-decoration-br=
+eak: clone;box-decoration-break: clone;">Win + R</code><span> for standard us=
+ers.</span></p><p style=3D"margin: 0 0 20px 0;color: rgb(54, 55, 55);line-hei=
+ght: 26px;font-size: 16px;unicode-bidi: plaintext;">&#9745;&#65039; If you us=
+e Cobalt Strike, get your reissued 4.13.1 license from Fortra. UK organizatio=
+ns should sign up for NCSC Early Warning, require Cyber Essentials across the=
+ supply chain, and put cyber risk on the board&#8217;s standing agenda.</p>
+</td></tr></table></body></html>
+
+--===============2353870346059231404==--

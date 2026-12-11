@@ -57,6 +57,12 @@ class EndToEnd(_Timed):
         body = "# a" + " " * N + "b\n" + "Priority: 1 - x" + " " * N + "y\n"
         self.assertFast(lambda: newsletter_parsers.parse_etda(body))
 
+    def test_parse_kraven_on_pathological_bodies(self):
+        story = "\U0001F5DE"
+        for body in (story * N, "Theme 1:" * N, "*" * N, story + " (" * N, story + "( " * N + ") - " * N,
+                     story + " " * N + "x", story + " a\n" * N):
+            self.assertFast(lambda: newsletter_parsers.parse_kraven(body))
+
 
 class BehaviourPreserved(unittest.TestCase):
     def test_atx_closing_hashes_still_stripped(self):

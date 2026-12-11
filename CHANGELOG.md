@@ -7,6 +7,7 @@
 - An article on Data collection can be extracted into a MISP event.
 - Filter for events or reports with minimal number of attributes/indicators in data collection.
 - An API, accessible with a MISP key. It is off until switched on under Settings > Connections, and then the footer links to it.
+- A newsletter parser for the Kraven Security weekly post, *Triaging the Week*.
 - An MCP server, `run_mcp.py`, to search zsazsa's products and collected stories (#98). It is read-only, requires the MISP authkey of a user in zsazsa's organisation, and is switched on and limited to a TLP under Settings, System, MCP server.
 
 ### Changed
@@ -25,6 +26,7 @@
 - An extracted event has the new `zsazsa-article-extraction` object, and the collection cache has a new table for the extracted articles.
 - "Allow pushing extracted events" is a new setting for each MISP server, off by default.
 - `flash_intel_generate.md` and `analyser_relevance.md` changed. Copy them into the Docker volumes if you run zsazsa in Docker.
+- The Kraven Security parser changes no database and no stored record. Nothing needs doing.
 - The collection cache gets two columns on start. Nothing needs doing; the new filters see an event once its source has been refreshed.
 - The MCP server needs the new dependency `mcp`: run `venv/bin/pip install -r requirements.txt`. The new setting `MCP_MAX_TLP` defaults to `amber` when it is not in your configuration. The MCP server is off until you switch it on (`MCP_ENABLED`).
 

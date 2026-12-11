@@ -315,7 +315,7 @@ The text of another MISP server's events goes to the AI features whatever its TL
 
 Curated security newsletters can list dozens of articles per edition. Rather than copy them in one by one, open "Import from newsletter" on the Data collection page, choose the format, paste the e-mail and select "Parse and review". The importer lists each article with its links and the grading the newsletter gives it.
 
-Two formats are supported. The **ETDA Cyber Threat Intelligence (CTI Robot)** digest grades its items, so its **critical** and **urgent** articles are pre-selected. **IT-ISAC Open Source News** does not, so you pick the articles yourself.
+Three formats are supported. The **ETDA Cyber Threat Intelligence (CTI Robot)** digest grades its items, so its **critical** and **urgent** articles are pre-selected. **IT-ISAC Open Source News** and the weekly **Kraven Security** post, *Triaging the Week*, do not, so you pick the articles yourself. Kraven Security links every story through a Substack redirect, so the review list names the publisher in place of the site.
 
 Each selected link goes to misp-scraper, which fetches the article and creates a MISP event. The newsletter itself is archived as a MISP event, with the e-mail as a report and the links attached.
 
@@ -460,6 +460,10 @@ Open the mailbox under **IMAP mailboxes**, select **Add source** and fill it in:
 Press **Save** on the source itself, not only on the mailbox.
 
 Match on the subject here. IT-ISAC sends through FIRST's `first-news` list, so `From` is `first-news@lists.first.org` and `it-isac.org` is only in `Reply-To`, which the match does not read. `lists.first.org` would catch every other message from that list too.
+
+### Example: adding Kraven Security to an existing mailbox
+
+Add a source in the same way, with the parser `Kraven Security`. Kraven Security sends through Substack, and its weekly post is the one titled *Triaging the Week*, so match on that subject (`Triaging the Week`) and leave the senders empty. A story's link is a Substack redirect that the scraper follows to the article, so zsazsa cannot tell from the link alone whether it collected a story already. A mail forwarded to the mailbox works, whether your mail provider forwards it automatically or you forward it inline. Pasting the whole mail, headers included, into the importer works as well, but a mail forwarded as an attachment does not.
 
 ## MCP server
 
