@@ -5,10 +5,10 @@ analyser's logs, laid out by section; none is left on the System tab, which
 keeps the audit log's retention. Every other tab but Prompts is laid out the
 same way, with a menu of its sections, and the asset database is on
 Connections. The MCP server's card on System has its switch and offers every
-TLP level as its ceiling. The focus point lists offer the names of their MISP galaxy to pick
-from, and mark a name the galaxy does not have, unless the galaxy could not be
-read. The threat landscape threat types are a list as the product types are,
-ENISA's prime threats while none is set.
+TLP level as its ceiling. The focus point lists offer the names of their MISP
+galaxy to pick from, and mark a name the galaxy does not have, unless the galaxy
+could not be read. The threat landscape threat types are a list as the product
+types are, ENISA's prime threats while none is set.
 
 The database and the log are temporary, and the galaxies are stubbed.
 

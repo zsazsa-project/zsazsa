@@ -1,10 +1,11 @@
 """Who is calling the MCP server, and which records it may hand out.
 
 The analyst's own MISP authkey says who is asking. The server asks the webapp
-MISP about it on every tool call, so a revoked key or a disabled account stops
-working at once, and the answer gives the email address for the audit log. The
-key does not narrow what the analyst sees: the records are read with zsazsa's
-own keys, so the server shows what the web interface shows.
+MISP about it on every tool call, as the API does, so a revoked key or a
+disabled account stops working at once, and the answer gives the email address
+for the audit log. Its user has to be in the organisation of MISP_WEBAPP_KEY.
+The key does not narrow what the analyst sees: the records are read with
+zsazsa's own keys, so the server shows what the web interface shows.
 
 MCP_ENABLED switches the server on, and MCP_MAX_TLP caps what leaves it,
 because anything it returns can reach the model the analyst's client uses.
@@ -19,12 +20,11 @@ import os
 import config
 import requests
 
-from webapp import misp_store
+from webapp import misp_session, misp_store
 
 logger = logging.getLogger(__name__)
 
 AUTHKEY_ENV = "ZSAZSA_MISP_AUTHKEY"
-_TIMEOUT_S = 10
 
 
 class AccessDenied(Exception):
@@ -48,30 +48,25 @@ def check_enabled() -> None:
 def caller_email(authkey: str | None = None) -> str:
     """The email address of the MISP user the authkey belongs to.
 
-    Raises AccessDenied when there is no key, MISP does not accept it, the
-    account is disabled, or MISP cannot be asked.
+    Raises AccessDenied when there is no key, MISP does not accept it or the
+    account is disabled, its user is in another organisation than zsazsa's
+    records, or MISP cannot be asked.
     """
     key = (os.environ.get(AUTHKEY_ENV, "") if authkey is None else authkey).strip()
     if not key:
         raise AccessDenied(f"No MISP authkey: set {AUTHKEY_ENV} in the MCP client configuration.")
     try:
-        resp = requests.get(f"{config.MISP_WEBAPP_URL.rstrip('/')}/users/view/me.json",
-                            headers={"Authorization": key, "Accept": "application/json"},
-                            timeout=_TIMEOUT_S, verify=config.MISP_WEBAPP_VERIFYCERT, allow_redirects=False)
+        user = misp_session.key_user(key)
+        if user is None:
+            raise AccessDenied("MISP did not accept the authkey, or its account is disabled.")
+        records_org = misp_session.records_org_id()
     except requests.RequestException as exc:
         logger.warning("MCP: could not ask MISP who the authkey belongs to: %s", exc)
         raise AccessDenied("MISP could not be reached to check the authkey.") from exc
-    if resp.status_code != 200:
-        raise AccessDenied("MISP did not accept the authkey.")
-    try:
-        body = resp.json()
-    except ValueError:
-        raise AccessDenied("MISP did not answer the authkey check as expected.") from None
-    user = body.get("User") if isinstance(body, dict) and not body.get("errors") else None
-    if not isinstance(user, dict):
-        raise AccessDenied("MISP did not accept the authkey.")
-    if user.get("disabled") in (True, 1, "1"):
-        raise AccessDenied("The MISP account of this authkey is disabled.")
+    if records_org is None:
+        raise AccessDenied("zsazsa cannot check the organisation of the authkey at the moment.")
+    if str(user.get("org_id")) != records_org:
+        raise AccessDenied("The authkey's user is not in the organisation zsazsa's records belong to.")
     email = str(user.get("email") or "").strip()
     if not email:
         raise AccessDenied("MISP did not say whose authkey this is.")

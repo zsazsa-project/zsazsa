@@ -5,6 +5,7 @@
   <a href="INSTALL.md"><img alt="Installation" src="https://img.shields.io/badge/Installation-0052a3?style=for-the-badge&logo=gnubash&logoColor=white"></a>
   <a href="docker/README.md"><img alt="Docker" src="https://img.shields.io/badge/Docker-0052a3?style=for-the-badge&logo=docker&logoColor=white"></a>
   <a href="#configuration"><img alt="Configuration" src="https://img.shields.io/badge/Configuration-0052a3?style=for-the-badge&logo=files&logoColor=white"></a>
+  <a href="API.md"><img alt="API" src="https://img.shields.io/badge/API-0052a3?style=for-the-badge&logo=swagger&logoColor=white"></a>
   <a href="CHANGELOG.md"><img alt="Changelog" src="https://img.shields.io/badge/Changelog-6c757d?style=for-the-badge&logo=git&logoColor=white"></a>
   <a href="https://zsazsa-project.org"><img alt="Website" src="https://img.shields.io/badge/Website-6c757d?style=for-the-badge&logo=googlechrome&logoColor=white"></a>
 </p>
@@ -482,7 +483,7 @@ Every answer has a coverage block: the sources searched and the ones that failed
 
 ### Who may ask, and what they see
 
-The analyst puts their own MISP authkey in the client configuration as `ZSAZSA_MISP_AUTHKEY`. On every tool call the server asks the MISP in `MISP_WEBAPP_URL` whose key it is, so a revoked key or a disabled account stops working at once. Without a key MISP accepts, the server answers nothing. Any MISP user may ask, as any MISP user may sign in to zsazsa, and sees what the web interface shows: the records are read with zsazsa's own keys. Each call is in the audit log under the analyst's email, with its arguments and the number of results, not the content.
+The analyst puts their own MISP authkey in the client configuration as `ZSAZSA_MISP_AUTHKEY`. On every tool call the server asks the MISP in `MISP_WEBAPP_URL` whose key it is, so a revoked key or a disabled account stops working at once. Without a key MISP accepts, the server answers nothing. The key's user has to be in the organisation of `MISP_WEBAPP_KEY`, which zsazsa's records belong to, as for the [API](API.md). It sees what the web interface shows: the records are read with zsazsa's own keys. Each call is in the audit log under the analyst's email, with its arguments and the number of results, not the content.
 
 **`MCP_MAX_TLP`**, under Settings, System, MCP server, is the most restrictive TLP the server hands out, TLP:AMBER by default. A product counts at the strictest of its TLP tags and its TLP field, a story at its strictest TLP tag, and an event without one as TLP:AMBER. Records above the ceiling are left out and only counted. Whatever the server does return can reach the model the analyst's client uses, so set it to what your organisation allows to go to that model.
 
@@ -556,7 +557,7 @@ Saved keys and passwords are never shown again. Leave the field empty to keep on
 
 ### Connections
 
-This tab has the MISP server zsazsa stores its records on, Rulezet and the asset database.
+This tab has the MISP server zsazsa stores its records on, Rulezet, the API and the asset database.
 
 The **asset database** is a CSV file of `"Supplier","Product","Version"` rows (under `volumes/data` with Docker). A CVE whose supplier and product are in the file is in scope for an advisory, which names the asset under "Our exposure". Names are compared loosely: case, punctuation and "Inc." are ignored, "PAN-OS" is "PANOS", and initials match, so "HPE" is Hewlett Packard Enterprise. The version is not compared. A file that cannot be read fails the advisory run.
 
@@ -567,6 +568,7 @@ The **asset database** is a CSV file of `"Supplier","Product","Version"` rows (u
 | `MISP_WEBAPP_VERIFYCERT` | Verify that server's TLS certificate (on) |
 | `RULEZET_ENABLED` | Whether the Rulezet integration is on (on) |
 | `RULEZET_URL` | Base URL of a [Rulezet](https://rulezet.org) instance, searched by CVE or ATT&CK technique and used to validate a detection request's draft rule. Empty disables it |
+| `API_ENABLED` | Whether the [API](API.md) is on (off) |
 | `ASSET_INVENTORY_ENABLED` | Only make an advisory for a CVE in a product of the asset inventory |
 | `ASSET_INVENTORY_FILE` | The asset inventory CSV file |
 | `ASSET_INVENTORY_REFRESH_MINUTES` | How often the file is read again |

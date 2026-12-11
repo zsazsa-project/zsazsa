@@ -4,7 +4,8 @@ and how it finds products and stories.
 A switched off server, or one whose configuration cannot be read, answers
 nothing, and the switch is read again on every call. A caller is the MISP user
 of the authkey in ZSAZSA_MISP_AUTHKEY, asked of the webapp MISP on every call;
-without a key MISP accepts, a tool answers nothing and does no work.
+without a key MISP accepts, of a user in the organisation of MISP_WEBAPP_KEY,
+a tool answers nothing and does no work.
 MCP_MAX_TLP caps what leaves the server: records above it are only counted,
 also in the scope counts of a period, and an event without a TLP tag counts as
 amber. Article text is found through MISP's event report index, with the
@@ -42,7 +43,7 @@ import config
 from analyser import event_state
 from core import db
 from mcp_server import access, search, server
-from webapp import audit, collection_cache, misp_store
+from webapp import audit, collection_cache, misp_session, misp_store
 
 STORY = "11111111-1111-4111-8111-111111111111"
 OTHER_STORY = "22222222-2222-4222-8222-222222222222"
@@ -116,11 +117,21 @@ class _Base(unittest.TestCase):
 
 
 class Caller(unittest.TestCase):
+    """The key is checked by misp_session.key_user, as the API checks one, and
+    its user has to be in the organisation of MISP_WEBAPP_KEY."""
+
     def setUp(self):
-        self.get = self.enterContext(mock.patch.object(access.requests, "get"))
+        self.replies = {"service-key": (200, {"User": {"email": "zsazsa@example.org", "org_id": "1"}})}
+        self.get = self.enterContext(mock.patch.object(misp_session.requests, "get", side_effect=self.view_me))
+        self.enterContext(mock.patch.object(config, "MISP_WEBAPP_KEY", "service-key"))
+        self.enterContext(mock.patch.dict(misp_session._records_org, clear=True))
+
+    def view_me(self, url, headers, **_):
+        status, body = self.replies.get(headers["Authorization"], (403, {"message": "Authentication failed."}))
+        return mock.Mock(status_code=status, json=mock.Mock(return_value=body))
 
     def answer(self, status=200, body=None):
-        self.get.return_value = mock.Mock(status_code=status, json=mock.Mock(return_value=body))
+        self.replies["key"] = (status, body)
 
     def test_no_key_is_refused_without_asking_misp(self):
         with mock.patch.dict(os.environ, {access.AUTHKEY_ENV: ""}):
@@ -129,28 +140,41 @@ class Caller(unittest.TestCase):
         self.get.assert_not_called()
 
     def test_the_key_is_asked_of_the_webapp_misp(self):
-        self.answer(body={"User": {"email": "analyst@example.org", "disabled": False}})
+        self.replies["secret-key"] = (200, {"User": {"email": "analyst@example.org", "org_id": "1", "disabled": False}})
         with mock.patch.object(config, "MISP_WEBAPP_URL", "https://misp.example/"), \
                 mock.patch.object(config, "MISP_WEBAPP_VERIFYCERT", True):
             self.assertEqual(access.caller_email("secret-key"), "analyst@example.org")
-        url, kwargs = self.get.call_args.args[0], self.get.call_args.kwargs
+        url, kwargs = self.get.call_args_list[0].args[0], self.get.call_args_list[0].kwargs
         self.assertEqual(url, "https://misp.example/users/view/me.json")
         self.assertEqual((kwargs["headers"]["Authorization"], kwargs["verify"]), ("secret-key", True))
         self.assertIn("timeout", kwargs)
 
-    def test_misp_refusing_or_failing_refuses_the_caller(self):
+    def test_misp_refusing_the_key_or_another_organisation_refuses_the_caller(self):
         for label, status, body in (("refused", 403, {"message": "Authentication failed."}),
                                     ("errors", 200, {"errors": "Invalid key"}),
-                                    ("disabled", 200, {"User": {"email": "a@example.org", "disabled": True}}),
-                                    ("no email", 200, {"User": {"email": ""}})):
+                                    ("not an object", 200, ["a list"]),
+                                    ("disabled", 200, {"User": {"email": "a@example.org", "org_id": "1",
+                                                                "disabled": True}}),
+                                    ("another organisation", 200, {"User": {"email": "a@example.org", "org_id": "2"}}),
+                                    ("no email", 200, {"User": {"email": "", "org_id": "1"}})):
             with self.subTest(label):
                 self.answer(status, body)
                 with self.assertRaises(access.AccessDenied):
                     access.caller_email("key")
 
-    def test_unreachable_misp_refuses_the_caller(self):
-        self.get.side_effect = requests.ConnectionError("down")
-        with self.assertLogs("mcp_server.access", "WARNING"), self.assertRaises(access.AccessDenied):
+    def test_unreachable_or_failing_misp_refuses_the_caller(self):
+        for label, failure in (("unreachable", {"side_effect": requests.ConnectionError("down")}),
+                               ("failing", {"return_value": mock.Mock(status_code=502)})):
+            with self.subTest(label), mock.patch.object(misp_session.requests, "get", **failure), \
+                    self.assertLogs("mcp_server.access", "WARNING"), self.assertRaises(access.AccessDenied):
+                access.caller_email("key")
+
+    def test_misp_refusing_zsazsas_own_key_refuses_the_caller(self):
+        """The organisation cannot be checked then, so nobody is let in."""
+        del self.replies["service-key"]
+        self.answer(200, {"User": {"email": "a@example.org", "org_id": "1"}})
+        with self.assertLogs("webapp.misp_session", "ERROR"), \
+                self.assertRaisesRegex(access.AccessDenied, "organisation"):
             access.caller_email("key")
 
 

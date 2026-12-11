@@ -26,12 +26,13 @@ from functools import lru_cache
 import config
 from pymisp import PyMISP
 
-from analyser import event_state
+from analyser import event_state, tagger
 from core import db
 from core.vuln_lookup import CVE_RE
 from mcp_server import access
 from webapp import audit, collection_cache, misp_store
-from webapp.utils import PRODUCT_TAG_PREFIX, iso_day, product_detail_url, product_type_label, record_title
+from webapp.utils import (PRODUCT_TAG_PREFIX, iso_day, product_detail_url, product_type_from_tags,
+                          product_type_label, record_title)
 
 logger = logging.getLogger(__name__)
 
@@ -60,14 +61,10 @@ _PERIOD_SUMMARIES = 100
 _TOP_SCOPE_VALUES = 15
 _EVENT_ID_CHUNK = 200
 _PRODUCTS = "webapp MISP (products)"
-_WORKFLOW_PREFIX = "workflow:state="
 _PRODUCT_SOURCE_PREFIX = 'zsazsa:product="'
 # Object fields that are never handed out: an indicator feed's token opens its
 # public URL to anyone who has it.
 _PRIVATE_FIELDS = {"token", "public-url", "cache-anchor"}
-# A briefing keeps each story as a JSON report on its event, besides the
-# rendered briefing, which is what get_record returns.
-_STORY_REPORT_PREFIX = "[story-"
 
 
 # ── Input ────────────────────────────────────────────────────────────────────
@@ -575,22 +572,15 @@ def _product_fields(event) -> dict:
     return fields
 
 
-def _product_type(tags) -> str:
-    for tag in tags:
-        if tag.startswith(PRODUCT_TAG_PREFIX):
-            return product_type_label(tag.split("=", 1)[1].strip().strip('"'))
-    return ""
-
-
 def _product_reports(event) -> list:
     """A product's own reports: the rendered product, not stakeholder feedback
     or the JSON of a briefing's stories."""
     return [r for r in misp_store.live_reports(event)
-            if not (r.name or "").startswith(("feedback", _STORY_REPORT_PREFIX))]
+            if not (r.name or "").startswith(("feedback", misp_store._STORY_REPORT_PREFIX))]
 
 
 def _workflow_state(tags) -> str:
-    return next((t.split("=", 1)[1].strip('"') for t in tags if t.startswith(_WORKFLOW_PREFIX)), "")
+    return next((t.split("=", 1)[1].strip('"') for t in tags if t.startswith(tagger._WORKFLOW_PREFIX)), "")
 
 
 def _product_state(fields: dict, tags) -> str:
@@ -604,7 +594,7 @@ def _product_summary(event, fields: dict | None = None) -> dict:
     tags = _tag_names(event)
     fields = _product_fields(event) if fields is None else fields
     stored_tlp = fields.get("tlp") if isinstance(fields.get("tlp"), str) else ""
-    product_type = _product_type(tags)
+    product_type = product_type_from_tags(tags)
     return {
         "kind": "product",
         "uuid": event.uuid,
@@ -629,7 +619,7 @@ def _referenced_uuids(event) -> dict:
         for uuid in misp_store._UUID_RE.findall(str(attr.value)):
             found.setdefault(uuid.lower(), role)
     for report in misp_store.live_reports(event):
-        if (report.name or "").startswith(_STORY_REPORT_PREFIX):
+        if (report.name or "").startswith(misp_store._STORY_REPORT_PREFIX):
             for uuid in misp_store._UUID_RE.findall(report.content or ""):
                 found.setdefault(uuid.lower(), "source")
     found.pop(event.uuid.lower(), None)
