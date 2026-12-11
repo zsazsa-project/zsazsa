@@ -5,8 +5,8 @@
 ### Added
 
 - An article on Data collection can be extracted into a MISP event.
-- Filter for events or reports with minimal number of attributes/indicators in data collection.
-- An API, accessible with a MISP key. It is off until switched on under Settings > Connections, and then the footer links to it.
+- Add a filter for events or reports with minimal number of attributes/indicators in data collection.
+- An API, accessible with a MISP key. It is off until enabled under Settings > Connections,.
 - An MCP server, `run_mcp.py`, to search zsazsa's products and collected stories (#98). It is read-only, requires the MISP authkey of a user in zsazsa's organisation, and is switched on and limited to a TLP under Settings, System, MCP server.
 
 ### Changed
