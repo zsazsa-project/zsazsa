@@ -6,12 +6,17 @@
 
 - An article on Data collection can be extracted into a MISP event.
 - Filter for events or reports with minimal number of attributes/indicators in data collection.
+- An API, accessible with a MISP key. It is off until switched on under Settings > Connections, and then the footer links to it.
 
 ### Changed
 
 - Flash intel alerts state their confidence more carefully, and the relevance check no longer matches on a passing mention.
 - Improved relevance check in analyser_relevance.md prompt 
 - The relevance check asks OpenAI for valid JSON, so fewer articles are left open because the model's answer could not be read.
+
+### Fixed
+
+- An alert, advisory or detection engineering request submitted for review when it is written, or from its edit page, is ongoing in MISP instead of staying a draft.
 
 ### Upgrading
 
