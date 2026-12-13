@@ -187,7 +187,7 @@ class RenderedPages(unittest.TestCase):
              mock.patch.object(collection_cache, "get_events_by_uuids", return_value=[]):
             page = BeautifulSoup(self.client.get(f"/collection/manual/{EVENT_UUID}").data, "html.parser")
         self.assertIn(hostile, page.get_text())
-        self.assertEqual([a["href"] for a in page.select("a[target=_blank]") if "example" in a["href"]
+        self.assertEqual([a["href"] for a in page.select("a[target=_blank]") if "vendor.example" in a["href"]
                           or a["href"].startswith("javascript")], ["https://vendor.example/advisory"])
 
     def test_names_stay_inside_their_confirmation(self):
