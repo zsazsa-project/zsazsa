@@ -96,7 +96,7 @@ Data collection is the **central place for the daily work**: a cached view of ev
 
 ![docs/6-datacollection.png](docs/6-datacollection.png)
 
-**CTI evaluation** scores an event's relevance and confidence during triage.
+**CTI evaluation** scores an event's relevance and confidence during triage. The bullseye next to an event's scope buttons sets its relevance to high in one click, and a second click takes it off again.
 
 ![docs/6-ctievaluation.png](docs/6-ctievaluation.png)
 

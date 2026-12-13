@@ -373,8 +373,8 @@
   .preset-clear-btn:hover { opacity: .95; }
 
   /* Scope tagger buttons in the table */
-  .scope-btn-group { display: inline-flex; gap: .2rem; flex-wrap: wrap; }
-  .scope-btn {
+  .scope-btn-group { display: inline-flex; align-items: center; gap: .2rem; flex-wrap: wrap; }
+  .scope-btn, .relevance-high-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -389,8 +389,9 @@
     transition: border-color .12s, background .12s, color .12s;
     padding: 0;
   }
-  .scope-btn:hover { border-color: var(--accent-blue); background: var(--source-toggle-hover-bg); color: var(--accent-blue); }
+  .scope-btn:hover, .relevance-high-btn:hover { border-color: var(--accent-blue); background: var(--source-toggle-hover-bg); color: var(--accent-blue); }
   .scope-btn.active { border-color: var(--accent-blue); background: var(--source-toggle-on-bg); color: var(--pill-active-fg); }
+  .relevance-high-btn.active { border-color: var(--cti-eval-high-border); background: var(--cti-eval-high-bg); color: var(--cti-eval-high-fg); }
 
   /* CTI Evaluation inline panel */
   .cti-eval-panel-row > td { padding: 0 !important; border-top: 0 !important; }

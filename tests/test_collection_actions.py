@@ -10,9 +10,18 @@ product never takes one of zsazsa's own records as its source. A relevance
 score that pushes an event into the analysis opens it again when the analyser
 had rejected it, in zsazsa for a partner server's event. A score replaces the
 earlier value of the same score, a partner server's event is published again
+<<<<<<< HEAD
 after it or a scope tag, as MISP unpublishes it, and what fails after the score is set is a
 warning on a reply that says the score is set. Review by hand flags an event for
 follow-up before it opens it again, so that the analyser leaves it open.
+=======
+after it, as MISP unpublishes it, and what fails after the score is set is a
+warning on a reply that says the score is set. The relevance high button under
+an event takes that score off again, which neither opens the event again nor
+touches its other scores, and is highlighted when the event has it. Review by
+hand flags an event for follow-up before it opens it again, so that the analyser
+leaves it open.
+>>>>>>> ae89fd3 (Set CTI  relevance to high with a single button in data collection)
 
 MISP is an autospec of PyMISP; the collection cache and the sources are patched,
 and the database is temporary.
@@ -26,12 +35,13 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from flask import Flask
+from bs4 import BeautifulSoup
+from flask import Flask, render_template
 from pymisp import MISPEvent, PyMISP
 
 import config
 from core import db
-from webapp import misp_store
+from webapp import create_app, misp_store
 from webapp.routes import data_collection
 
 UUID = "5f0c7a3e-1b2c-4d5e-8f90-a1b2c3d4e5f6"
@@ -273,6 +283,84 @@ class AnEventTheCollectionLists(_Page):
         reply = self.client.post(f"/collection/{UUID}/reject", json={"source": PARTNER["id"]})
         self.assertEqual(reply.status_code, 400)
         self.assertIn("dismissed", reply.get_json()["error"])
+
+
+class RemovingAScore(_Page):
+    """The relevance high button under an event takes the score off again."""
+
+    cached = AnEventTheCollectionLists.cached
+
+    def remove(self, source=MANUAL["id"]):
+        return self.client.post(f"/collection/{UUID}/cti-tag", json={
+            "source": source, "predicate": "relevance", "value": "high", "action": "remove"})
+
+    def test_it_takes_only_that_tag_off(self):
+        """An event scored before a score replaced the earlier value can have
+        two relevance values; the other one stays."""
+        self.misp.untag.return_value = {}
+        self.misp.get_event.return_value = _event(misp_store.TAG_MANUAL_ENTRY, 'cti-evaluation:relevance="high"',
+                                                  'cti-evaluation:relevance="low"', 'cti-evaluation:usefulness="high"')
+        reply = self.remove()
+        self.assertEqual(reply.get_json(), {"ok": True, "tag": 'cti-evaluation:relevance="high"'})
+        self.misp.untag.assert_called_once_with(UUID, 'cti-evaluation:relevance="high"')
+        self.misp.tag.assert_not_called()
+        data_collection.audit.record.assert_called_once_with(
+            "untag", "misp-event", entity_id=UUID, details='cti-evaluation:relevance="high"')
+
+    def test_the_analyser_reads_the_event_again(self):
+        self.misp.untag.return_value = {}
+        self.remove()
+        self.assertEqual(data_collection.event_state.scored_by_analyst_since("manual", 0), {UUID})
+
+    def test_a_rejected_event_stays_rejected(self):
+        """Only a score that pushes it opens it again."""
+        self.misp.untag.return_value = {}
+        self.misp.get_event.return_value = _event(misp_store.TAG_MANUAL_ENTRY, 'workflow:state="rejected"')
+        with mock.patch.object(data_collection.tagger, "set_workflow_state") as state:
+            self.remove()
+        state.assert_not_called()
+
+    def test_a_removal_misp_refuses_is_an_error(self):
+        self.misp.untag.return_value = {"errors": "Untagging refused"}
+        reply = self.remove()
+        self.assertEqual(reply.status_code, 400)
+        data_collection.audit.record.assert_not_called()
+
+    def test_a_partner_event_is_published_again(self):
+        """MISP unpublishes it when a global tag comes off too."""
+        self.misp.untag.return_value = {}
+        with mock.patch.object(data_collection, "_misp_for_source", return_value=(self.misp, "")), \
+             mock.patch.object(data_collection.misp_store, "publish_event", return_value=False) as published:
+            reply = self.remove(source=PARTNER["id"])
+        self.assertEqual(published.call_args.args[:2], (self.misp, UUID))
+        self.assertTrue(reply.get_json()["warning"].startswith("Relevance is removed, but"))
+
+    def test_an_unknown_action_changes_nothing(self):
+        reply = self.post("cti-tag", predicate="relevance", value="high", action="toggle")
+        self.assertEqual(reply.status_code, 400)
+        self.misp.tag.assert_not_called()
+        self.misp.untag.assert_not_called()
+
+
+class RelevanceHighButton(unittest.TestCase):
+    """The button is highlighted when the event has relevance high, and only then."""
+
+    def test_it_shows_whether_the_event_has_the_tag(self):
+        rows = [{"uuid": uuid, "source_id": "community-misp", "source_kind": "misp", "info": "Event", "tags": tags}
+                for uuid, tags in (("high", ['cti-evaluation:relevance="high"']),
+                                   ("very-high", ['cti-evaluation:relevance="very-high"']),
+                                   ("none", []))]
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.multiple(config, DB_FILE=os.path.join(tmp, "test.db"), LOG_FILE=os.path.join(tmp, "test.log")), \
+             mock.patch.object(data_collection.collection_cache, "start_worker"):
+            app = create_app()
+            with app.test_request_context():
+                html = render_template("data_collection/_list_table.html", events=rows, flagged_uuids=set(),
+                                       events_being_summarised={}, summarisable_source_ids=set(),
+                                       event_summary_source_ids=set())
+        buttons = BeautifulSoup(html, "html.parser").select(".relevance-high-btn")
+        self.assertEqual({b["data-uuid"]: (b["aria-pressed"], "active" in b["class"]) for b in buttons},
+                         {"high": ("true", True), "very-high": ("false", False), "none": ("false", False)})
 
 
 class Pull(unittest.TestCase):

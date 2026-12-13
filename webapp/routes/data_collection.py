@@ -1398,9 +1398,9 @@ def _cache_manual_event(uuid: str, source_name: str) -> None:
 
 @bp.route("/<string:uuid>/cti-tag", methods=["POST"])
 def cti_tag(uuid):
-    """Apply a cti-evaluation taxonomy tag to a MISP event.
+    """Add or remove a cti-evaluation taxonomy tag on a MISP event.
 
-    POST JSON: {"source": "...", "predicate": "relevance", "value": "high"}
+    POST JSON: {"source": "...", "predicate": "relevance", "value": "high", "action": "add"|"remove"}
     The tag is pushed as a non-local tag so it syncs to the source MISP server.
     """
     data, err = _json_object()
@@ -1409,10 +1409,13 @@ def cti_tag(uuid):
     source_id = data.get("source") or _SCRAPER_SOURCE_ID
     predicate = (data.get("predicate") or "").strip().lower()
     value = (data.get("value") or "").strip().lower()
+    action = data.get("action", "add")
     if predicate not in _CTI_EVAL_PREDICATES:
         return jsonify({"ok": False, "error": f"Unknown predicate: {predicate!r}"}), 400
     if value not in settings.LEVELS:
         return jsonify({"ok": False, "error": f"Unknown value: {value!r}"}), 400
+    if action not in ("add", "remove"):
+        return jsonify({"ok": False, "error": "action must be add or remove"}), 400
     if not _is_collected(uuid, source_id):
         return jsonify({"ok": False, "error": "Event not found"}), 404
 
@@ -1421,24 +1424,29 @@ def cti_tag(uuid):
         return jsonify({"ok": False, "error": err_msg}), 502
 
     tag_name = f'{_CTI_EVAL_NAMESPACE}:{predicate}="{value}"'
-    # The new value goes on first: refused, the event keeps the one it had.
+    # An added value goes on before the earlier one comes off: refused, the
+    # event keeps the one it had.
     try:
-        r = misp.tag(uuid, tag_name, local=False)
+        if action == "remove":
+            r = misp.untag(uuid, tag_name)
+        else:
+            r = misp.tag(uuid, tag_name, local=False)
         if isinstance(r, dict) and "errors" in r:
             return jsonify({"ok": False, "error": str(r["errors"])}), 400
     except Exception as exc:
-        logger.warning("cti_tag failed for %s (%s): %s", uuid, tag_name, exc)
-        return jsonify({"ok": False, "error": "Could not apply tag."}), 502
+        logger.warning("cti_tag could not %s %s on %s: %s", action, tag_name, uuid, exc)
+        return jsonify({"ok": False, "error": f"Could not {action} the tag."}), 502
 
-    audit.record("tag", "misp-event", entity_id=uuid, details=tag_name)
-    # The score is set from here on: what fails after it is a warning.
+    audit.record("tag" if action == "add" else "untag", "misp-event", entity_id=uuid, details=tag_name)
+    # The score is changed from here on: what fails after it is a warning.
     warnings = []
-    try:
-        _drop_other_values(misp, uuid, predicate, tag_name)
-    except Exception as exc:
-        logger.warning("Could not remove the earlier %s of %s: %s", predicate, uuid, exc)
-        warnings.append(f"its earlier {predicate} could not be removed; remove it in MISP")
-    # MISP unpublishes an event that gets a global tag, and another server's
+    if action == "add":
+        try:
+            _drop_other_values(misp, uuid, predicate, tag_name)
+        except Exception as exc:
+            logger.warning("Could not remove the earlier %s of %s: %s", predicate, uuid, exc)
+            warnings.append(f"its earlier {predicate} could not be removed; remove it in MISP")
+    # MISP unpublishes an event whose global tags change, and another server's
     # events are read published only, by this page and by the analyser alike.
     if _is_remote_source(source_id) and not misp_store.publish_event(misp, uuid, f"{uuid} again after its score"):
         warnings.append("the event could not be published again; publish it in MISP to keep it on this page "
@@ -1448,7 +1456,7 @@ def cti_tag(uuid):
     except Exception as exc:
         logger.warning("Could not record the score of %s for the analyser: %s", uuid, exc)
         warnings.append("a run of the analyser going now may not see it")
-    if predicate == "relevance" and relevance.pushes(value):
+    if action == "add" and predicate == "relevance" and relevance.pushes(value):
         try:
             _reopen(uuid, source_id, misp, "pushed into the analysis by its relevance score")
         except Exception as exc:
@@ -1459,7 +1467,8 @@ def cti_tag(uuid):
     _refresh_cached_event(uuid, source_id, misp, context="cti_tag")
     reply = {"ok": True, "tag": tag_name}
     if warnings:
-        reply["warning"] = f"{predicate.capitalize()} is set, but " + "; ".join(warnings) + "."
+        done = "is set" if action == "add" else "is removed"
+        reply["warning"] = f"{predicate.capitalize()} {done}, but " + "; ".join(warnings) + "."
     return jsonify(reply)
 
 

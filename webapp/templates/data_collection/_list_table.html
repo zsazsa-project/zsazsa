@@ -328,6 +328,11 @@
                 <button class="scope-btn" data-scope-type="sectors" data-uuid="{{ e.uuid }}" data-source-id="{{ e.source_id }}" title="Add sector scope"><i class="fas fa-building"></i></button>
                 <button class="scope-btn" data-scope-type="threat_actors" data-uuid="{{ e.uuid }}" data-source-id="{{ e.source_id }}" title="Add threat actor scope"><i class="fas fa-user-secret"></i></button>
                 <button class="scope-btn" data-scope-type="mitre" data-uuid="{{ e.uuid }}" data-source-id="{{ e.source_id }}" title="Add MITRE ATT&amp;CK technique"><i class="fas fa-shield-halved"></i></button>
+                <span class="zs-sep" aria-hidden="true">|</span>
+                {% set _relevance_high = 'cti-evaluation:relevance="high"' in e.tags %}
+                <button class="relevance-high-btn{{ ' active' if _relevance_high }}" data-uuid="{{ e.uuid }}" data-source-id="{{ e.source_id }}"
+                        aria-pressed="{{ 'true' if _relevance_high else 'false' }}"
+                        title="CTI evaluation: relevance high. Click to add the tag, or to remove it when highlighted"><i class="fas fa-bullseye"></i></button>
               </div>
               {% if e.vulnerability_ids or e.req_matches or xr %}
               <div class="req-match-badges mt-1">
