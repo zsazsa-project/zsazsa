@@ -22,7 +22,7 @@
       el.textContent = raw;
       return false;
     }
-    el.innerHTML = DOMPurify.sanitize(marked.parse(raw));
+    el.innerHTML = DOMPurify.sanitize(marked.parse(raw), { FORBID_TAGS: ['img'] });
     // On a page with _indicator_lookup.html, its indicators can be looked up.
     if (window.zsazsaMarkIndicators) window.zsazsaMarkIndicators(el);
     return true;
@@ -44,7 +44,7 @@
       if (token.type !== 'space' && token.type !== 'def') starts.push(at);
       at += token.raw.length;
     });
-    el.innerHTML = DOMPurify.sanitize(marked.parser(tokens));
+    el.innerHTML = DOMPurify.sanitize(marked.parser(tokens), { FORBID_TAGS: ['img'] });
     var paired = el.children.length === starts.length ? starts : null;
     if (window.zsazsaMarkIndicators) window.zsazsaMarkIndicators(el);
     return paired;

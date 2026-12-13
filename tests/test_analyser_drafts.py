@@ -40,7 +40,7 @@ change of it is measured against.
 One event the model or MISP fails on no longer ends the run: its summary, its
 alert or its advisory is left out, and it is read again by the next run. A
 problem publishing an alert to the subscribers on automated mode is logged on
-its event.
+its event. The drafts the analyser writes name it as their creator.
 
 MISP and the model are stubbed.
 
@@ -51,7 +51,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest import mock
 
-from pymisp import PyMISP
+from pymisp import MISPEvent, PyMISP
 
 from analyser import relevance
 from analyser.products import flash_intel
@@ -345,10 +345,10 @@ class Advisories(unittest.TestCase):
         events = [_event(f"{i}" * 36, title, tags) for i, title in enumerate(cves_by_title, start=1)]
         self.created, self.logged = [], []
 
-        def create(data):
+        def create(data, creator):
             if data["title"] in refused:
                 raise RuntimeError("MISP refused the advisory")
-            self.created.append(data)
+            self.created.append({**data, "creator": creator})
             return "u" * 36, f"VEA-0010{len(self.created)}"
 
         def lookup(cve):
@@ -456,6 +456,11 @@ class Advisories(unittest.TestCase):
     def test_a_manual_source_is_saved_with_its_existing_server_hint(self):
         self.run_vea({"A manual entry": ["CVE-2026-110936"]}, manual=True)
         self.assertEqual(self.created[0]["source_event_hints"], {"1" * 36: "webapp"})
+
+    def test_the_analyser_is_named_as_the_creator(self):
+        """It was the fallback user of a request, admin@admin.test."""
+        self.run_vea({"A manual entry": ["CVE-2026-110936"]}, manual=True)
+        self.assertEqual(self.created[0]["creator"], "analyser")
 
     def test_a_restricted_source_is_not_downgraded(self):
         self.run_vea({"A manual entry": ["CVE-2026-110936"]}, manual=True, tlp="amber+strict")
@@ -574,7 +579,7 @@ class Briefing(unittest.TestCase):
                                side_effect=lambda e: f"https://example.org/{e.uuid[0]}"), \
              mock.patch.object(analyser_pipeline.misp_store, "briefing_scope_summary", return_value=[]), \
              mock.patch.object(analyser_pipeline.misp_store, "create_briefing",
-                               side_effect=lambda data: self.created.append(data) or "n" * 36), \
+                               side_effect=lambda data, creator: self.created.append({**data, "creator": creator}) or "n" * 36), \
              mock.patch.object(analyser_pipeline.misp_store, "update_briefing",
                                side_effect=lambda uuid, data, expected_state: self.updated.append(data)), \
              mock.patch.object(analyser_pipeline, "_close_declined", return_value=0) as self.closed, \
@@ -595,6 +600,7 @@ class Briefing(unittest.TestCase):
                                                                          "quote": "q", "priority": 1}]),
                     "a" * 36: _verdict(alert=True, briefing=True, alert_reason="In")})
         self.assertEqual(self.titles(), ["Event a", "Event s", "Event b", "Event m"])
+        self.assertEqual(self.created[0]["creator"], "analyser")
 
     def test_what_an_analyst_saved_during_the_run_stays(self):
         """The run read the draft minutes before it wrote, and wrote that copy
@@ -804,6 +810,12 @@ class Closing(unittest.TestCase):
         self.assertEqual(self.close(_verdict(), followed=["a" * 36]), 0)
         self.rejected.assert_not_called()
 
+    def test_the_follow_up_tag_counts_when_the_cache_has_not_seen_it(self):
+        """With the cache lost or not swept yet, a flagged event was closed."""
+        tag = analyser_pipeline.collection_cache.followup_tag()
+        self.assertEqual(self.close(_verdict(), tags=[tag]), 0)
+        self.rejected.assert_not_called()
+
     def test_an_event_every_product_declined_is_rejected_with_why(self):
         self.assertEqual(self.close(_verdict()), 1)
         self.assertEqual(self.rejected.call_args.args[2], "alert: Off; briefing: Off; advisory: no CVE")
@@ -991,6 +1003,34 @@ class OneFailedCall(unittest.TestCase):
         self.assertEqual(found.stats["hard_rejected"], 0)
         self.assertEqual(found.stats["event_decisions"][0]["outcome"], "left open")
         self.assertIn("an analyst follows it up", found.stats["event_decisions"][0]["reason"])
+
+    def test_nor_is_one_whose_tag_the_cache_has_not_seen(self):
+        event = _event("a" * 36, "Event a", [analyser_pipeline.collection_cache.followup_tag()])
+        found, _reading = self.common([event], [], http_error=True)
+        self.assertEqual(found.stats["hard_rejected"], 0)
+        self.assertEqual(found.stats["event_decisions"][0]["outcome"], "left open")
+
+
+class CreatorOfAnAnalyserDraft(unittest.TestCase):
+    """Outside a request the user is the fallback admin@admin.test, which an
+    advisory or a briefing the analyser made then named as its creator."""
+
+    def test_the_creator_given_is_written(self):
+        created = MISPEvent()
+        created.uuid, created.id, created.date = "5f0c7a3e-1b2c-4d5e-8f90-a1b2c3d4e5f6", 42, "2026-10-26"
+        for create, data in ((misp_store.create_vea, {"cve_id": "CVE-2026-1", "title": "T"}),
+                             (misp_store.create_briefing, {"title": "Daily"})):
+            with self.subTest(create.__name__):
+                misp = mock.create_autospec(PyMISP, instance=True)
+                misp.add_event.return_value = created
+                misp.tag.return_value = {}
+                misp.get_event.return_value = created
+                with mock.patch.object(misp_store, "_misp", return_value=misp), \
+                        mock.patch.object(misp_store, "_write_product_report"), \
+                        mock.patch.object(misp_store, "_tag_scraper_event_as_product_source"):
+                    create(dict(data), creator="analyser")
+                obj = misp.add_object.call_args.args[1]
+                self.assertEqual({a.object_relation: a.value for a in obj.attributes}["creator"], "analyser")
 
 
 if __name__ == "__main__":

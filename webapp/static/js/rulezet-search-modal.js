@@ -1,5 +1,5 @@
 /**
- * rulezet-search-modal.js — Rulezet search results, as a big searchable/
+ * rulezet-search-modal.js: Rulezet search results, as a big searchable/
  * filterable table (mirrors the look of Rulezet's own Rules Explorer table),
  * instead of a short inline list. Needed once a CVE/ATT&CK lookup can return
  * hundreds of rules and the analyst has to actually find the right one.
@@ -71,9 +71,9 @@
   let currentTarget = null;
   let currentPage = 1;
   // Selected rows, kept across pages/filters/re-renders until added or the
-  // search itself is reset — bulk-add works across as many pages as needed.
+  // search itself is reset: bulk-add works across as many pages as needed.
   let selectedRules = new Set();
-  // 'cve' or 'attack' — which field of a rule ({cve_ids} / {matched_techniques})
+  // 'cve' or 'attack': which field of a rule ({cve_ids} / {matched_techniques})
   // drove this search, so the table shows and filters on the right one.
   let currentMatchType = 'cve';
   // value -> checked. Rebuilt fresh on every new search; OR-filter (a rule
@@ -86,7 +86,7 @@
 
   // Changing a filter changes what "selected" even refers to (rows picked
   // under the old filter may no longer be visible, or may not even match the
-  // new one) — clear the selection rather than leave a stale, now meaningless
+  // new one), clear the selection rather than leave a stale, now meaningless
   // "Add N selected" behind. Paging through the SAME filter does not call
   // this, so a cross-page bulk selection still works.
   function onFilterChanged() {
@@ -97,7 +97,7 @@
   }
 
   // Builds the ONE shared modal element both this file and rulezet-code-modal.js
-  // use — a single Bootstrap modal instance that never closes/reopens when
+  // use: a single Bootstrap modal instance that never closes/reopens when
   // going from the results table into a rule's code and back. Switching views
   // is just toggling which header/body/footer blocks are visible, so there is
   // no hide()/show() transition (and no backdrop flicker) between them at all;
@@ -113,8 +113,8 @@
         <div class="modal-content">
           <div class="modal-header">
             <!-- Plain inline flex on these two, not Bootstrap's .d-flex utility: that
-                 class carries !important, which a later el.style.display = 'none'
-                 (a non-important inline style) cannot override — the two headers
+                 class has !important, which a later el.style.display = 'none'
+                 (a non-important inline style) cannot override, the two headers
                  would then show at the same time regardless of the current view. -->
             <div id="zs-rs-header" class="flex-grow-1 min-w-0" style="display:flex;align-items:center;gap:.5rem;">
               <h5 class="modal-title d-flex align-items-center gap-2 mb-0">
@@ -211,7 +211,7 @@
     return Object.values(matchCheckState).some((checked) => !checked);
   }
 
-  // Toggle between the two views living inside the one shared modal — no
+  // Toggle between the two views living inside the one shared modal, no
   // hide()/show() of the modal itself, so no transition and no backdrop
   // flicker going from the results table into a rule's code, or back.
   // Exposed globally so rulezet-code-modal.js can switch back to search.
@@ -245,7 +245,7 @@
   // Offers the choice the checkbox alone can't: select everything on this
   // page (the checkbox), or every row the current search/filters match,
   // across every page. Shown only when there is more than one page and every
-  // row on the current page is already selected — and swaps to "clear" once
+  // row on the current page is already selected, and swaps to "clear" once
   // the whole filtered set is selected, so the link's meaning always matches
   // what a click on it will do.
   function updateSelectAllFilteredLink(filtered, pageRows) {
@@ -524,7 +524,7 @@
   // and /api/rulezet-attack-lookup already return). targetTextareaEl: textarea
   // an "Add" click appends "title — url" to. queryLabel: shown in the modal
   // title (e.g. the CVE ID or ATT&CK technique searched for). matchType:
-  // 'cve' (default) or 'attack' — which field of a rule identifies why it
+  // 'cve' (default) or 'attack': which field of a rule identifies why it
   // matched, shown as its own table column and filter.
   window.zsazsaRulezetSearch = function (resultPromise, targetTextareaEl, queryLabel, matchType) {
     ensureModal();

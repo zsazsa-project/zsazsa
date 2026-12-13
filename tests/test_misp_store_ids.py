@@ -93,6 +93,15 @@ class ReservedId(unittest.TestCase):
         self.assertEqual(misp_store._reserve_sequence_id(misp, "tag", "PIR", "PIR-002"), "PIR-002")
         self.assertEqual(misp_store._reserve_sequence_id(misp, "tag", "PIR", ""), "PIR-005")
 
+    def test_no_id_is_claimed_when_misp_cannot_say_which_are_taken(self):
+        """A new counter seeded from a search MISP did not answer started again
+        at PIR-001, which a stakeholder may already know as another PIR."""
+        misp = PagedMisp([{"errors": (500, {"message": "Internal error"})}])
+        with self.assertRaises(RuntimeError):
+            misp_store._reserve_sequence_id(misp, "tag", "PIR", "")
+        self.assertEqual(misp_store._reserve_sequence_id(FakeMisp(["[zsazsa:pir] PIR-004"]), "tag", "PIR", ""),
+                         "PIR-005")
+
 
 class UncheckedTitles(unittest.TestCase):
     """Anyone who can tag an event in MISP writes the titles the scan reads. A

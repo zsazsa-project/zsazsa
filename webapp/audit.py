@@ -162,8 +162,8 @@ def latest_event(action, entity_type, entity_id=None):
 def latest_notify_status(entity_type, entity_id):
     """Summarise the most recent 'notify' audit event for an entity as a badge.
 
-    Shared by the product detail pages (briefing, flash intel, VEA), which all
-    record delivery results in the same `result=ok|failed` / skipped form.
+    Shared by the product detail pages, whose deliveries notify_jobs records
+    ending in `result=ok` or `result=failed`.
     Returns {"tone", "label", "timestamp", "details"} or None.
     """
     row = latest_event("notify", entity_type, entity_id=entity_id)
@@ -173,10 +173,14 @@ def latest_notify_status(entity_type, entity_id):
     lower = details.lower()
     if "result=ok" in lower or lower.startswith("ok"):
         tone, label = "success", "Delivered"
+    elif "result=failed" in lower:
+        tone, label = "danger", "Failed"
     elif "skip" in lower:
         tone, label = "warning", "Skipped"
     elif "fail" in lower:
         tone, label = "danger", "Failed"
     else:
         tone, label = "secondary", "Unknown"
-    return {"tone": tone, "label": label, "timestamp": row["timestamp"], "details": details}
+    # The badge says the result already.
+    shown = details.rsplit("; result=", 1)[0]
+    return {"tone": tone, "label": label, "timestamp": row["timestamp"], "details": shown}

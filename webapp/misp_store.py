@@ -203,7 +203,12 @@ def _fetch_galaxy_clusters(galaxy_uuid: str) -> list:
     try:
         m = _misp()
         clusters = m.search_galaxy_clusters(galaxy_uuid, pythonify=True)
-        if isinstance(clusters, dict) or not clusters:
+        if isinstance(clusters, dict):
+            # Not kept: a save in the next ten minutes would read the galaxy
+            # as empty.
+            logger.warning("Failed to fetch galaxy %s: %s", galaxy_uuid, clusters.get("errors") or clusters)
+            return []
+        if not clusters:
             values = []
             tag_map = {}
         else:
@@ -293,11 +298,17 @@ def _apply_scope_tags(misp, event_uuid: str, data: dict, new_info: str = None, _
         logger.warning("_apply_scope_tags: could not fetch event %s", event_uuid)
         return
     if new_info:
-        misp.update_event({"Event": {"id": event.id, "info": new_info}})
+        _check(misp.update_event({"Event": {"id": event.id, "info": new_info}}), "rename the record")
     current_scope = {t.name for t in (getattr(event, "tags", []) or [])
                      if t.name.startswith(_SCOPE_TAG_PREFIXES)}
     wanted = set(_build_scope_tags(data))
+    # A tag goes when its value has gone from the record, not when the galaxy
+    # lookup misses it: with MISP unable to list a galaxy, wanted is empty.
+    values = {v.strip().lower() for key in ("geographic_scope", "sectors", "threat_actors")
+              for v in data.get(key) or []}
     for name in current_scope - wanted:
+        if name.split("=", 1)[1].strip('"').strip().lower() in values:
+            continue
         r = misp.untag(event_uuid, name)
         if isinstance(r, dict) and "errors" in r:
             logger.warning("untag %s from %s: %s", name, event_uuid, r["errors"])
@@ -378,7 +389,7 @@ def galaxy_target_information() -> list:
 def _dedupe_casing(values):
     """Deduplicate strings case-insensitively, keeping the best-cased form.
 
-    The Country and Target Information galaxies sometimes carry the same
+    The Country and Target Information galaxies sometimes have the same
     place under different casing (e.g. "Belgium" and "belgium"). Picking one
     canonical entry avoids showing both as separate, selectable options.
     A capitalised form (e.g. "Belgium") is preferred over an all-lowercase one.
@@ -570,10 +581,10 @@ _mitre_name_ts: float = 0.0
 def mitre_technique_label(value: str) -> str:
     """Return "T1566 - Phishing" for a bare ATT&CK technique id.
 
-    Briefing stories store bare ids (that is all the galaxy tag carries), which
+    Briefing stories store bare ids (that is all the galaxy tag has), which
     say little on their own; the galaxy list holds "<name> - <id>" strings, so
     the name can be resolved locally. Anything that is not a bare id is returned
-    untouched: galaxy picks already carry the name, and analyst-written detection
+    untouched: galaxy picks already have the name, and analyst-written detection
     notes must not be rewritten.
     """
     global _mitre_name_ts
@@ -701,15 +712,23 @@ def _tag_local(misp, event_uuid, tag_name):
     r = misp.tag(event_uuid, tag_name, local=True)
     if isinstance(r, dict) and "errors" in r:
         _ensure_tag(misp, tag_name)
-        misp.tag(event_uuid, tag_name, local=True)
+        _check(misp.tag(event_uuid, tag_name, local=True), f"tag {tag_name}")
 
 
-def _add_event(misp, event, local_tags=None, label="create event"):
-    """Create an event, then attach its zsazsa-namespace tags as local tags."""
-    result = _check(misp.add_event(event, pythonify=True), label)
+def _add_event(misp, event, local_tags, label):
+    """Create an event, then attach its zsazsa-namespace tags as local tags.
+    An event whose tags could not be attached is deleted again: no zsazsa page
+    would find it without them."""
+    result = _check(misp.add_event(event, pythonify=True), f"create {label}")
     uuid = _event_uuid(result)
-    for name in local_tags or []:
-        _tag_local(misp, uuid, name)
+    if not uuid:
+        raise RuntimeError(f"create {label}: missing UUID in MISP response")
+    try:
+        for name in local_tags:
+            _tag_local(misp, uuid, name)
+    except Exception:
+        _delete_unfinished(misp, uuid, label)
+        raise
     return result
 
 
@@ -723,21 +742,22 @@ def _sync_tlp_tag(misp, event, tlp):
     """Leave a product's event with the one TLP tag the product has.
 
     MISP shares an event by its tags, so a product whose TLP was changed on its
-    form would otherwise leave MISP under the TLP it was created with.
+    form would otherwise leave MISP under the TLP it was created with. The new
+    tag goes on first, and the old ones come off only once it has: the other way
+    round, a refused tag left the event with no TLP at all. A refused tag
+    raises, since the product then says one TLP and MISP shares it under another.
     """
     if not tlp:
         return
     wanted = f"tlp:{tlp}"
     current = [t.name for t in getattr(event, "tags", []) or [] if t.name.startswith("tlp:")]
+    if wanted not in current:
+        _check(misp.tag(event.uuid, wanted), f"tag {wanted}")
     for name in current:
         if name != wanted:
             r = misp.untag(event.uuid, name)
             if isinstance(r, dict) and "errors" in r:
                 logger.warning("untag %s from %s: %s", name, event.uuid, r["errors"])
-    if wanted not in current:
-        r = misp.tag(event.uuid, wanted)
-        if isinstance(r, dict) and "errors" in r:
-            logger.warning("tag %s on %s: %s", wanted, event.uuid, r["errors"])
 
 
 def _source_client(source_id: str):
@@ -1237,6 +1257,20 @@ def _event_uuid(event):
     return getattr(event, "uuid", None)
 
 
+def _add_record(misp, event, tag, obj, label):
+    """Create a record's event with its type tag and its object, and return its
+    UUID. An event whose object could not be added is no record either, and is
+    deleted again."""
+    result = _add_event(misp, event, [tag], label)
+    uuid = _event_uuid(result)
+    try:
+        _check(misp.add_object(_event_ref(result), obj), f"add {label} object")
+    except Exception:
+        _delete_unfinished(misp, uuid, label)
+        raise
+    return uuid
+
+
 def _event_has_tag(event, tag_name: str) -> bool:
     return tag_name in {
         tag.name for tag in (getattr(event, "tags", []) or []) if getattr(tag, "name", "")
@@ -1392,6 +1426,7 @@ def _pir_ns(event):
         owner_id=owner_uuid,
         owner_uuid=owner_uuid,
         owner_name=owner_name,
+        owner_role=owner_role,
         owner_stakeholder=owner_stakeholder,
         owner_display=owner_name,
         priority=_obj_attr(obj, "priority") or "Should have",
@@ -1464,6 +1499,7 @@ def _gir_ns(event):
         owner_id=owner_uuid,
         owner_uuid=owner_uuid,
         owner_name=owner_name,
+        owner_role=owner_role,
         owner_stakeholder=owner_stakeholder,
         owner_display=owner_name,
         status=_obj_attr(obj, "status") or "Active",
@@ -1602,7 +1638,7 @@ def _gir_obj(data):
 _SEQUENCE_NUMBER_RE = re.compile(r"[0-9]{1,6}")
 
 
-def _scan_max_sequence(misp, tag, prefix):
+def _scan_max_sequence(misp, tag, prefix, strict=False):
     """Return the highest existing {prefix}-NNN sequence number, scanning event titles.
 
     Known limitation: the sequence is derived from event info titles. If a title
@@ -1616,8 +1652,12 @@ def _scan_max_sequence(misp, tag, prefix):
     longer than any id zsazsa gives out is skipped rather than taken as the
     highest. Taken, it would move the counter as far as it says, and one past
     what SQLite can store would fail every create of that type.
+
+    With ``strict``, as a create asks, a search that failed or stopped short
+    raises: the counter may be new, and a part of the titles would hand out an
+    id a record already has.
     """
-    events = _search_all(misp, tags=[tag], metadata=True, pythonify=True)
+    events = _search_all(misp, strict=strict, tags=[tag], metadata=True, pythonify=True)
     if not events or isinstance(events, dict):
         return 0
     max_n = 0
@@ -1659,7 +1699,7 @@ def _reserve_sequence_id(misp, tag, prefix, existing):
     existing = (existing or "").strip()
     if existing:
         return existing
-    number = next_sequence_value(prefix, _scan_max_sequence(misp, tag, prefix))
+    number = next_sequence_value(prefix, _scan_max_sequence(misp, tag, prefix, strict=True))
     return f"{prefix}-{number:03d}"
 
 
@@ -1677,12 +1717,8 @@ def next_gir_id():
 
 # ── Stakeholder CRUD ──────────────────────────────────────────────────────────
 
-def list_stakeholders():
-    misp = _misp()
-    events = _search_all(misp, tags=[config.TAG_STAKEHOLDER], pythonify=True)
-    if not events or isinstance(events, dict):
-        return []
-    result = [_stakeholder_ns(e) for e in events]
+def list_stakeholders(strict=False):
+    result = [_stakeholder_ns(e) for e in _tagged_events(config.TAG_STAKEHOLDER, strict)]
     result.sort(key=lambda s: s.name.lower())
     return result
 
@@ -1695,12 +1731,7 @@ def get_stakeholder(uuid):
 def create_stakeholder(data):
     misp = _misp()
     event = _make_event(f"[zsazsa:stakeholder] {data['name']}")
-    result = _add_event(misp, event, [config.TAG_STAKEHOLDER], "create stakeholder")
-    _check(misp.add_object(_event_ref(result), _stakeholder_obj(data)), "add stakeholder object")
-    uuid = _event_uuid(result)
-    if not uuid:
-        raise RuntimeError("create stakeholder: missing UUID in MISP response")
-    return uuid
+    return _add_record(misp, event, config.TAG_STAKEHOLDER, _stakeholder_obj(data), "stakeholder")
 
 
 def update_stakeholder(uuid, data):
@@ -1714,7 +1745,8 @@ def update_stakeholder(uuid, data):
         raise ValueError(f"stakeholder {uuid} not found")
     misp = _misp()
     _sync_object_attributes(misp, event, "zsazsa-stakeholder", _stakeholder_obj(data), "stakeholder")
-    misp.update_event({"Event": {"id": event.id, "info": f"[zsazsa:stakeholder] {data['name']}"}})
+    _check(misp.update_event({"Event": {"id": event.id, "info": f"[zsazsa:stakeholder] {data['name']}"}}),
+           "rename stakeholder")
 
 
 def delete_stakeholder(uuid):
@@ -1726,7 +1758,7 @@ def delete_stakeholder(uuid):
     event = _zsazsa_event(uuid, "zsazsa-stakeholder", config.TAG_STAKEHOLDER)
     if event is None:
         raise ValueError(f"stakeholder {uuid} not found")
-    owned = records_owned_by_stakeholders().get(event.uuid)
+    owned = records_owned_by_stakeholders(strict=True).get(event.uuid)
     if owned:
         raise ValueError(f"it owns {', '.join(owned)}")
     _check(_misp().delete_event(event.uuid), "delete stakeholder")
@@ -1807,11 +1839,7 @@ def create_pir(data):
     event = _make_event(f"[zsazsa:pir] {data['pir_id']}")
     for t in _build_scope_tags(data):
         event.add_tag(t)
-    result = _add_event(misp, event, [config.TAG_PIR], "create PIR")
-    _check(misp.add_object(_event_ref(result), _pir_obj(data)), "add PIR object")
-    req_uuid = _event_uuid(result)
-    if not req_uuid:
-        raise RuntimeError("create PIR: missing UUID in MISP response")
+    req_uuid = _add_record(misp, event, config.TAG_PIR, _pir_obj(data), "PIR")
     _replace_focus_points(req_uuid, data.get("focus_points", []))
     return req_uuid
 
@@ -1844,7 +1872,7 @@ def delete_pir(uuid):
 def update_pir_intake(uuid, intake_status, reason=None, linked_pir_uuid=None, checklist=None):
     """Update intake workflow fields without touching content fields.
 
-    Focus points are preserved explicitly because _pir_data_from_ns does not carry them.
+    Focus points are preserved explicitly because _pir_data_from_ns leaves them out.
     """
     event = _zsazsa_event(uuid, "zsazsa-pir", config.TAG_PIR)
     if event is None:
@@ -1900,11 +1928,7 @@ def create_gir(data):
     event = _make_event(f"[zsazsa:gir] {data['gir_id']}: {data.get('topic', '')}")
     for t in _build_scope_tags(data):
         event.add_tag(t)
-    result = _add_event(misp, event, [config.TAG_GIR], "create GIR")
-    _check(misp.add_object(_event_ref(result), _gir_obj(data)), "add GIR object")
-    uuid = _event_uuid(result)
-    if not uuid:
-        raise RuntimeError("create GIR: missing UUID in MISP response")
+    uuid = _add_record(misp, event, config.TAG_GIR, _gir_obj(data), "GIR")
     _replace_focus_points(uuid, data.get("focus_points", []))
     return uuid
 
@@ -2300,12 +2324,8 @@ def next_rfi_id():
 RFI_OPEN_STATUSES = ("New", "Acknowledged", "In Progress")
 
 
-def list_rfis():
-    misp = _misp()
-    events = _search_all(misp, tags=[config.TAG_RFI], pythonify=True)
-    if not events or isinstance(events, dict):
-        return []
-    result = [_rfi_ns(e) for e in events]
+def list_rfis(strict=False):
+    result = [_rfi_ns(e) for e in _tagged_events(config.TAG_RFI, strict)]
     result.sort(key=lambda r: r.rfi_id, reverse=True)
     return result
 
@@ -2321,12 +2341,7 @@ def create_rfi(data):
     data["rfi_id"] = _reserve_sequence_id(misp, config.TAG_RFI, "RFI", data.get("rfi_id"))
     info = f"[zsazsa:rfi] {data['rfi_id']}: {data.get('question', '')[:80]}"
     event = _make_event(info)
-    result = _add_event(misp, event, [config.TAG_RFI], "create RFI")
-    _check(misp.add_object(_event_ref(result), _rfi_obj(data)), "add RFI object")
-    uuid = _event_uuid(result)
-    if not uuid:
-        raise RuntimeError("create RFI: missing UUID in MISP response")
-    return uuid
+    return _add_record(misp, event, config.TAG_RFI, _rfi_obj(data), "RFI")
 
 
 def update_rfi(uuid, data):
@@ -2352,7 +2367,7 @@ def update_rfi(uuid, data):
     _sync_object_attributes(misp, event, "zsazsa-rfi", _rfi_obj(data), "RFI")
     rfi_id = data.get("rfi_id", "")
     info = f"[zsazsa:rfi] {rfi_id}: {data.get('question', '')[:80]}"
-    misp.update_event({"Event": {"id": event.id, "info": info}})
+    _check(misp.update_event({"Event": {"id": event.id, "info": info}}), "rename the RFI")
 
 
 def delete_rfi(uuid):
@@ -2382,7 +2397,7 @@ def fetch_attachment(attr_uuid):
     """Return one attachment attribute with the file itself attached.
 
     with_attachments is what makes MISP send the bytes along; a plain attribute
-    fetch describes the attachment without carrying it.
+    fetch describes the attachment without its content.
     """
     misp = _misp()
     found = misp.search(controller="attributes", uuid=attr_uuid,
@@ -2391,7 +2406,7 @@ def fetch_attachment(attr_uuid):
         raise RuntimeError(f"Attachment {attr_uuid} not found")
     attr = found[0]
     if attr.data is None:
-        raise RuntimeError(f"Attachment {attr_uuid} carries no file")
+        raise RuntimeError(f"Attachment {attr_uuid} has no file")
     return attr
 
 
@@ -2498,22 +2513,16 @@ def create_indicator_feed(data):
     data["feed_id"] = _reserve_sequence_id(misp, config.TAG_INDICATOR_FEED, "FEED", data.get("feed_id"))
     info = f"[zsazsa:indicator-feed] {data['feed_id']}: {(data.get('name') or '')[:80]}"
     event = _make_event(info, extra_tags=[f"tlp:{data['tlp']}"])
-    result = _add_event(misp, event, [config.TAG_INDICATOR_FEED], "create indicator feed")
-    _check(misp.add_object(_event_ref(result), _indicator_feed_obj(data)), "add indicator feed object")
-    uuid = _event_uuid(result)
-    if not uuid:
-        raise RuntimeError("create indicator feed: missing UUID in MISP response")
-    return uuid
+    return _add_record(misp, event, config.TAG_INDICATOR_FEED, _indicator_feed_obj(data), "indicator feed")
 
 
 def update_indicator_feed(uuid, data):
-    misp = _misp()
-    event = misp.get_event(uuid, pythonify=True)
-    if isinstance(event, dict):
-        logger.warning("Indicator feed event %s not found; recreating", uuid)
-        return create_indicator_feed(data)
-    if not _is_record(event, "zsazsa-indicator-feed", config.TAG_INDICATOR_FEED):
+    """Save ``data`` over a feed. One that has gone, or that MISP could not
+    read, is not made again: that would be a second feed with a new token."""
+    event = _zsazsa_event(uuid, "zsazsa-indicator-feed", config.TAG_INDICATOR_FEED)
+    if event is None:
         raise ValueError(f"Event {uuid} is not an indicator feed")
+    misp = _misp()
     old = _get_obj(event, "zsazsa-indicator-feed")
     if old:
         data.setdefault("creator", _obj_attr(old, "creator") or "")
@@ -2523,9 +2532,9 @@ def update_indicator_feed(uuid, data):
     obj = _indicator_feed_obj(data)
     _sync_object_attributes(misp, event, "zsazsa-indicator-feed", obj, "indicator feed")
     info = f"[zsazsa:indicator-feed] {data.get('feed_id', '')}: {(data.get('name') or '')[:80]}"
-    misp.update_event({"Event": {"id": event.id, "info": info}})
+    _check(misp.update_event({"Event": {"id": event.id, "info": info}}), "rename the indicator feed")
     _sync_tlp_tag(misp, event, _obj_attr(obj, "tlp"))
-    return uuid
+    return event.uuid
 
 
 def new_indicator_feed_token(uuid):
@@ -2756,11 +2765,7 @@ def create_threat_actor_profile(data):
     data["tap_id"] = _reserve_sequence_id(misp, config.TAG_THREAT_ACTOR_PROFILE, "TAP", data.get("tap_id"))
     info = f"[zsazsa:threat-actor-profile] {data['tap_id']}: {(data.get('title') or '')[:80]}"
     event = _make_event(info, extra_tags=[f"tlp:{data['tlp']}"])
-    result = _add_event(misp, event, [config.TAG_THREAT_ACTOR_PROFILE], "create threat actor profile")
-    _check(misp.add_object(_event_ref(result), _tap_obj(data)), "add threat actor profile object")
-    uuid = _event_uuid(result)
-    if not uuid:
-        raise RuntimeError("create threat actor profile: missing UUID in MISP response")
+    uuid = _add_record(misp, event, config.TAG_THREAT_ACTOR_PROFILE, _tap_obj(data), "threat actor profile")
     # Add the selected threat actors (and other scope) as local galaxy tags.
     _apply_scope_tags(misp, uuid, data, local=True)
     _add_victimology_notes(uuid, victimology)
@@ -2768,13 +2773,13 @@ def create_threat_actor_profile(data):
 
 
 def update_threat_actor_profile(uuid, data):
-    misp = _misp()
-    event = misp.get_event(uuid, pythonify=True)
-    if isinstance(event, dict):
-        logger.warning("Threat actor profile event %s not found; recreating", uuid)
-        return create_threat_actor_profile(data)
-    if not _is_record(event, "zsazsa-threat-actor-profile", config.TAG_THREAT_ACTOR_PROFILE):
+    """Save ``data`` over a profile. One that has gone, or that MISP could not
+    read, is not made again: that would be a second profile with the same id."""
+    event = _zsazsa_event(uuid, "zsazsa-threat-actor-profile", config.TAG_THREAT_ACTOR_PROFILE)
+    if event is None:
         raise ValueError(f"Event {uuid} is not a threat actor profile")
+    misp = _misp()
+    uuid = event.uuid
     old = _get_obj(event, "zsazsa-threat-actor-profile")
     old_actors = _json_list(_obj_attr(old, "threat-actors")) if old else []
     if old:
@@ -2998,7 +3003,7 @@ def organisation_name(uuid: str) -> str:
     """The name of the MISP organisation with this UUID, "" for anything else.
 
     MISP takes a name or a UUID in a query, but a UUID says nothing about whose
-    data a feed carries. Looked up once per UUID, misses included, so a query
+    data a feed has. Looked up once per UUID, misses included, so a query
     holding one does not ask again on every keystroke.
     """
     global _org_name_ts
@@ -3054,9 +3059,12 @@ def _attr_tag_names(attr, event):
 
 
 def _attributes_from(raw):
-    """The attribute list out of a PyMISP attribute search response."""
+    """The attribute list out of a PyMISP attribute search response. A server
+    that refuses the search, as with a revoked key, raises rather than reading
+    as one with nothing to find."""
     if not isinstance(raw, dict):
         return raw or []
+    _check(raw, "attribute search")
     attrs = raw.get("Attribute")
     if attrs is None and "response" in raw:
         attrs = (raw["response"] or {}).get("Attribute", [])
@@ -3164,7 +3172,7 @@ def _indicator_search_kwargs(filters):
     if org_terms:
         kwargs["org"] = org_terms
     # A flat list of tags is an OR, and MISP applies the limit to that, so two
-    # included tags could cut every attribute carrying both out of the answer.
+    # included tags could cut every attribute with both out of the answer.
     # The complex query asks for every included tag and none of the excluded.
     # zsazsa's own records are always excluded, here so that the limit and the
     # count leave them out too, and again in _parse_attribute_rows for a MISP
@@ -3403,7 +3411,7 @@ INDICATOR_FORMATS = {
     "json": "application/json",
 }
 
-# What each indicator carries in the JSON export: the columns of the CSV plus
+# What each indicator has in the JSON export: the columns of the CSV plus
 # the context a tool can act on, the event uuid and URL and the tags that hold
 # the TLP the indicator arrived under.
 _JSON_FIELDS = ("type", "value", "to_ids", "attribute_timestamp", "tags", "server_label",
@@ -3431,7 +3439,7 @@ def indicator_values_text(rows) -> str:
     The same value can come back on several attributes and events, and a plain
     value list has no context to tell them apart. The CSV keeps them all. It no
     longer comes back from several servers: search_indicators reports a value
-    once, by the first server carrying it.
+    once, by the first server that has it.
     """
     return "\n".join(dict.fromkeys(str(r.get("value", "")) for r in rows))
 
@@ -3439,7 +3447,7 @@ def indicator_values_text(rows) -> str:
 def indicator_typed_values_text(rows) -> str:
     """One `type<TAB>value` line per unique pair, in first-seen order.
 
-    Tab-separated rather than comma-separated: values carry commas (e-mail
+    Tab-separated rather than comma-separated: values contain commas (e-mail
     subjects do), tabs they do not, so a consumer can split on the first tab.
     """
     pairs = dict.fromkeys((str(r.get("type", "")), str(r.get("value", ""))) for r in rows)
@@ -3501,6 +3509,8 @@ def _server_failure(exc) -> str:
     requests, urllib3 and PyMISP without importing their exception trees.
     """
     name = type(exc).__name__
+    if isinstance(exc, RuntimeError):
+        return "refused the search"
     if "Timeout" in name:
         return f"did not answer within {HTTP_TIMEOUT}s"
     if "Connection" in name or "SSL" in name:
@@ -3562,8 +3572,8 @@ def search_indicators(filters, server_ids=None, limit=None):
     `server_ids` selects which configured servers to query (default: all
     enabled). Each server contributes at most the query's limit, and a value on
     more than one of them is reported once, by the first server in the list that
-    carries it: the same indicator twice with different context is not two
-    indicators. Rows carry the server they came from and a URL into it, and are
+    has it: the same indicator twice with different context is not two
+    indicators. Rows name the server they came from and a URL into it, and are
     sorted by attribute timestamp, newest first.
 
     `limit` replaces the query's own limit. The exports pass MAX_SEARCH_LIMIT to
@@ -3716,33 +3726,35 @@ def count_indicators(filters, server_ids=None, cap=100000):
     know whether the limit truncates the set). It counts attributes rather than
     unique values, as the table and the CSV do, except across servers: a value
     on two servers is one indicator to the feed and is counted once, by the
-    first server carrying it. The `text` export de-duplicates the rest.
+    first server that has it. The `text` export de-duplicates the rest.
 
     The tag filters are refined locally, exactly as the rows are, so the total
     matches what the table shows. That needs the attribute and event tags, so
     the heavier `include_context` is only asked for when a tag filter is set.
 
-    `capped` says whether any server's fetch hit `cap` before the refinement,
+    `capped` says whether any server's fetch hit its limit before the refinement,
     meaning the real total can be higher than the number returned.
     """
     kwargs = _indicator_search_kwargs(filters)
-    kwargs["limit"] = cap
-    if not (filters.get("tags_include") or filters.get("tags_exclude")):
+    if filters.get("tags_include") or filters.get("tags_exclude"):
+        # Each row then comes with its event, which MAX_SEARCH_LIMIT is sized for.
+        kwargs["limit"] = min(cap, MAX_SEARCH_LIMIT)
+    else:
+        kwargs["limit"] = cap
         kwargs.pop("include_context", None)
     clients = _indicator_feed_clients(server_ids)
     total, capped, failures, seen = 0, False, [], set()
     for sid, label, _url, client in clients:
         try:
-            raw = client.search(**kwargs)
+            attrs = _attributes_from(client.search(**kwargs))
         except Exception as exc:
             logger.exception("Indicator count failed on server %s", sid)
             failures.append(f"{label} {_server_failure(exc)}")
             continue
-        attrs = _attributes_from(raw)
-        if len(attrs) >= cap:
+        if len(attrs) >= kwargs["limit"]:
             capped = True
         kept = _tag_filtered(attrs, filters)
-        # The table reports a value once, by the first server carrying it, so a
+        # The table reports a value once, by the first server that has it, so a
         # total that counted it on every server would not be the same total.
         total += sum(1 for a in kept if a.get("value") not in seen)
         seen.update(a.get("value") for a in kept)
@@ -3801,7 +3813,7 @@ def _report_timestamp(ts):
 def report_date(report) -> str:
     """Date shown next to an event report title, empty when it has none.
 
-    A report carries only a timestamp, which MISP moves on every edit, so this
+    A report has only a timestamp, which MISP moves on every edit, so this
     is when it was last written rather than when it was first attached.
     """
     ts = _report_timestamp(getattr(report, "timestamp", None))
@@ -3910,19 +3922,20 @@ def girs_for_stakeholder(stakeholder_uuid):
     return [g for g in list_girs() if g.owner_uuid == stakeholder_uuid]
 
 
-def records_owned_by_stakeholders(pirs=None, girs=None):
+def records_owned_by_stakeholders(pirs=None, girs=None, strict=False):
     """{stakeholder UUID: ids of the PIRs, GIRs and RFIs it owns}.
 
     An owner is kept by UUID, so a stakeholder in here cannot be deleted
     without leaving those records pointing at nothing. A caller that has the
     PIRs and GIRs already passes them, so MISP is not searched for them twice.
+    With ``strict``, as a delete asks, a list MISP could not give raises.
     """
-    pirs = list_pirs() if pirs is None else pirs
-    girs = list_girs() if girs is None else girs
+    pirs = list_pirs(strict) if pirs is None else pirs
+    girs = list_girs(strict) if girs is None else girs
     owned = {}
     for owner_uuid, record_id in ([(p.owner_uuid, p.pir_id) for p in pirs]
                                   + [(g.owner_uuid, g.gir_id) for g in girs]
-                                  + [(r.owner_uuid, r.rfi_id) for r in list_rfis()]):
+                                  + [(r.owner_uuid, r.rfi_id) for r in list_rfis(strict)]):
         if owner_uuid:
             owned.setdefault(owner_uuid, []).append(record_id)
     return owned
@@ -4212,7 +4225,6 @@ def _all_source_clients():
     while constructing the client, so an unreachable server would otherwise
     take down the lookup for all the others.
     """
-    from pymisp import PyMISP as _PyMISP
     clients = []
     if scraper_enabled():
         try:
@@ -4226,8 +4238,7 @@ def _all_source_clients():
         api_key = s.get("api_key")
         if url and api_key:
             try:
-                clients.append((sid, _PyMISP(url, api_key, s.get("verify_tls", True)),
-                                s.get("label") or url))
+                clients.append((sid, _feed_client(s), s.get("label") or url))
             except Exception as exc:
                 logger.warning("skipping MISP server %r (%s): could not connect: %s",
                                sid, url, exc)
@@ -4582,10 +4593,7 @@ def create_collection_source(data: dict) -> str:
         f"Collection source: {name}",
         extra_tags=extra_tags,
     )
-    event = _add_event(misp, event, [TAG_COLLECTION_SOURCE], "create collection source")
-    _check(misp.add_object(event.uuid, _collection_source_obj(data), pythonify=True),
-           "add collection source object")
-    return event.uuid
+    return _add_record(misp, event, TAG_COLLECTION_SOURCE, _collection_source_obj(data), "collection source")
 
 
 def update_collection_source(uuid, data: dict):
@@ -4600,7 +4608,7 @@ def update_collection_source(uuid, data: dict):
     _sync_object_attributes(misp, ev, "zsazsa-collection-source",
                             _collection_source_obj(data, enabled=new_enabled), "collection source")
     new_info = f"Collection source: {(data.get('name') or '').strip()}"
-    misp.update_event({"Event": {"id": ev.id, "info": new_info}})
+    _check(misp.update_event({"Event": {"id": ev.id, "info": new_info}}), "rename the collection source")
     _apply_admiralty_tag(misp, uuid, data.get("source_reliability", ""))
 
 
@@ -4856,6 +4864,12 @@ def _add_scraper_link(misp, event_ref, url: str) -> None:
     _check(misp.add_attribute(event_ref, a), "add scraper link")
 
 
+def _pushed_urls(urls) -> list:
+    """Each article URL once: MISP refuses a second link with the same value,
+    and a newsletter can link an article twice."""
+    return list(dict.fromkeys(url.strip() for url in urls or [] if (url or "").strip()))
+
+
 def create_newsletter_event(source: str, raw_email: str, report_title: str = "",
                             tlp: str = "", reliability: str = "", parser: str = "",
                             article_urls: list | None = None,
@@ -4886,25 +4900,30 @@ def create_newsletter_event(source: str, raw_email: str, report_title: str = "",
         raise RuntimeError(f"MISP error: {created.get('errors') or created}")
     uuid = created.uuid
 
-    _tag_local(misp, uuid, 'zsazsa:source-type="newsletter"')
-    _tag_local(misp, uuid, f'zsazsa:source="{source_slug(source)}"')
-    if parser:
-        _tag_local(misp, uuid, f'{_NEWSLETTER_PARSER_TAG_PREFIX}"{parser}"')
-    if status == "pending-review":
-        _tag_local(misp, uuid, NEWSLETTER_PENDING_TAG)
-    if parsed_articles == 0:
-        _tag_local(misp, uuid, NEWSLETTER_EMPTY_TAG)
+    # Left half-written, the collector would make another on its next run, as
+    # it keeps the mail to try again.
+    try:
+        _tag_local(misp, uuid, 'zsazsa:source-type="newsletter"')
+        _tag_local(misp, uuid, f'zsazsa:source="{source_slug(source)}"')
+        if parser:
+            _tag_local(misp, uuid, f'{_NEWSLETTER_PARSER_TAG_PREFIX}"{parser}"')
+        if status == "pending-review":
+            _tag_local(misp, uuid, NEWSLETTER_PENDING_TAG)
+        if parsed_articles == 0:
+            _tag_local(misp, uuid, NEWSLETTER_EMPTY_TAG)
 
-    if raw_email.strip():
-        report = MISPEventReport()
-        report.name = f"{_NEWSLETTER_REPORT_PREFIX}{source}"
-        report.content = raw_email
-        report.distribution = 5
-        _check(misp.add_event_report(created.id, report), "add newsletter report")
+        if raw_email.strip():
+            report = MISPEventReport()
+            report.name = f"{_NEWSLETTER_REPORT_PREFIX}{source}"
+            report.content = raw_email
+            report.distribution = 5
+            _check(misp.add_event_report(created.id, report), "add newsletter report")
 
-    for url in article_urls or []:
-        if url.strip():
-            _add_scraper_link(misp, created.id, url.strip())
+        for url in _pushed_urls(article_urls):
+            _add_scraper_link(misp, created.id, url)
+    except Exception:
+        _delete_unfinished(misp, uuid, "newsletter")
+        raise
 
     return uuid
 
@@ -4940,7 +4959,7 @@ def get_newsletter_for_review(uuid: str) -> dict | None:
 
     `feed` is the source name (recovered from the report) used when pushing to
     the scraper; `parser` is the parser to re-parse with. Older newsletters
-    archived before sources were named carry no parser tag, so the feed name
+    archived before sources were named have no parser tag, so the feed name
     (which then equalled the parser) is used as the fallback.
     """
     misp = _misp()
@@ -4985,9 +5004,8 @@ def finalize_newsletter(uuid: str, article_urls: list | None = None) -> None:
         misp.untag(uuid, NEWSLETTER_PENDING_TAG)
     except Exception:
         logger.warning("could not clear pending tag on newsletter %s", uuid)
-    for url in article_urls or []:
-        if (url or "").strip():
-            _add_scraper_link(misp, uuid, url.strip())
+    for url in _pushed_urls(article_urls):
+        _add_scraper_link(misp, uuid, url)
 
 
 _DATA_COLLECTION_SOURCE_TAG_PREFIX = "scraper:data-collection-source:"
@@ -4998,7 +5016,7 @@ def data_collection_source_counts() -> list[dict]:
 
     Returns ``[{"source_feed": name, "tag": tag, "n": count}, ...]`` sorted by count, read
     from MISP's tag statistics in a single call so it reflects the actual events
-    carrying each ``scraper:data-collection-source`` tag rather than the
+    with each ``scraper:data-collection-source`` tag rather than the
     analyser's processing log. Returns ``[]`` if there is no scraper or the
     instance is unreachable.
     """
@@ -5178,7 +5196,9 @@ def _report_ns(event):
         return None
     files = {a.comment: a.uuid for a in getattr(event, "attributes", []) or []
              if a.type == "attachment" and not getattr(a, "deleted", False)}
-    tlp = next((t.name[4:] for t in getattr(event, "tags", []) or [] if t.name.startswith("tlp:")), "")
+    # An event can have more than one TLP tag; the stories go out under the strictest.
+    levels = [t.name for t in getattr(event, "tags", []) or [] if t.name.startswith("tlp:")]
+    tlp = strictest_tlp(levels) if levels else ""
     misp_url = (getattr(config, "MISP_WEBAPP_URL", "") or "").rstrip("/")
     return SimpleNamespace(
         uuid=event.uuid, id=event.id, tlp=tlp,
@@ -5667,7 +5687,7 @@ def source_event_urls(uuids, hints=None):
 def event_link_attributes(event) -> list:
     """Return the link-typed attribute values of an event from fetch_source_events().
 
-    A source event usually carries the article, advisory or vendor bulletin it
+    A source event usually has the article, advisory or vendor bulletin it
     was built from as a link attribute, which is a reference in its own right.
     """
     return [
@@ -5864,28 +5884,22 @@ def render_fia_markdown(fia, fia_id=None, include_source_links=False, preview_ur
     return "\n".join(parts)
 
 
-def _delete_product_reports(misp, event, prefix):
-    """Remove a product's rendered reports, named after its id ("FIA-", "VEA-",
-    "DER-"), from its event.
-
-    Hard-delete: a soft delete leaves the report attached with deleted=True,
-    where it would linger and accumulate on every re-render.
-    """
-    for r in getattr(event, "event_reports", []) or []:
-        if not getattr(r, "deleted", False) and (getattr(r, "name", "") or "").startswith(prefix):
-            try:
-                misp.delete_event_report(r.id, hard=True)
-            except Exception as exc:
-                logger.warning("delete event report %s failed: %s", r.id, exc)
+def _product_reports(event, prefix):
+    """A product's rendered reports on its event, named after its id ("FIA-",
+    "VEA-", "DER-")."""
+    return [r for r in getattr(event, "event_reports", []) or []
+            if not getattr(r, "deleted", False) and (getattr(r, "name", "") or "").startswith(prefix)]
 
 
-def _write_product_report(misp, event_uuid, product_id, content):
+def _write_product_report(misp, event_uuid, product_id, content, stored=()):
+    """Write a product's rendered report over the ``stored`` ones, editing the
+    one with its name in place, so a refused write leaves the old one there."""
     from pymisp import MISPEventReport
     er = MISPEventReport()
     er.name = product_id
     er.content = content
     er.distribution = 0
-    _check(misp.add_event_report(event_uuid, er), f"add {product_id} report")
+    _replace_reports(misp, event_uuid, stored, [er], "report")
 
 
 def list_fias(review_state=None, strict=False):
@@ -5955,10 +5969,8 @@ def create_fia(data, creator=""):
     if src_uuids:
         event.extends_uuid = src_uuids[0]
 
-    result = _add_event(misp, event, [config.TAG_FLASH_INTEL], "create FIA")
+    result = _add_event(misp, event, [config.TAG_FLASH_INTEL], "FIA")
     uuid = _event_uuid(result)
-    if not uuid:
-        raise RuntimeError("create FIA: missing UUID in MISP response")
 
     fia_id = _fia_id_from_event_id(result.id)
     data["fia_id"] = fia_id
@@ -6005,7 +6017,7 @@ def update_fia(uuid, data, approver=""):
     _sync_object_attributes(misp, event, "zsazsa-flash-intel", obj, "FIA")
 
     title = (data.get("title") or "").strip() or "Untitled"
-    misp.update_event({"Event": {"id": event.id, "info": f"[zsazsa:fia] {title}"}})
+    _check(misp.update_event({"Event": {"id": event.id, "info": f"[zsazsa:fia] {title}"}}), "rename the FIA")
 
     _sync_tlp_tag(misp, event, _obj_attr(obj, "tlp"))
     tagger.set_workflow_state(misp, event, _WORKFLOW_STATES[new_review_state])
@@ -6027,10 +6039,9 @@ def update_fia(uuid, data, approver=""):
             logger.warning("tag admiralty information-credibility on %s failed: %s", event.uuid, exc)
 
     # Re-render report
-    refreshed = misp.get_event(uuid, pythonify=True)
-    _delete_product_reports(misp, refreshed, "FIA-")
+    refreshed = _check(misp.get_event(uuid, pythonify=True), "read the changed FIA back")
     fia = _fia_ns(refreshed)
-    _write_product_report(misp, uuid, fia_id, render_fia_markdown(fia, fia_id))
+    _write_product_report(misp, uuid, fia_id, render_fia_markdown(fia, fia_id), _product_reports(refreshed, "FIA-"))
     _retag_product_sources("flash-intel", before, _sources_of(fia), flash_intel_source_uuids)
     return uuid, fia_id
 
@@ -6110,7 +6121,7 @@ def delete_fia(uuid, expected_state=None):
 # ── Flash intel attachments ──────────────────────────────────────────────────
 #
 # The file itself is a MISP attachment attribute, as on an RFI. What MISP does
-# not carry back on an event fetch is how large the file is or what type it is,
+# not give back on an event fetch is how large the file is or what type it is,
 # and the notifications have to name both without downloading every attachment
 # first, so they are recorded in the comment when the file is stored:
 #
@@ -6224,7 +6235,7 @@ def scope_stats() -> list[dict]:
     from, retired being true for a retired PIR or GIR. Values that differ only in
     case are one value, and a record counts once for it.
     """
-    # Entity types that carry scope, with the description shown in the drill-down
+    # Entity types that have scope, with the description shown in the drill-down
     # list. The kind is what the template maps to a detail page.
     sources = [
         ("pir", list_pirs, lambda e: f"{e.pir_id} {e.question}"),
@@ -6820,7 +6831,9 @@ def get_vea(uuid):
     return None if event is None else _vea_ns(event)
 
 
-def create_vea(data):
+def create_vea(data, creator=""):
+    """Create a vulnerability advisory; returns (uuid, vea_id). ``creator`` names
+    who made it when that is not the user of the request, as for the analyser."""
     misp = _misp()
     cve = (data.get("cve_id") or "").strip()
     title = (data.get("title") or cve or "Untitled").strip()
@@ -6839,16 +6852,14 @@ def create_vea(data):
     if src_uuids:
         event.extends_uuid = src_uuids[0]
 
-    result = _add_event(misp, event, [config.TAG_VEA], "create VEA")
+    result = _add_event(misp, event, [config.TAG_VEA], "VEA")
     uuid = _event_uuid(result)
-    if not uuid:
-        raise RuntimeError("create VEA: missing UUID in MISP response")
 
     vea_id = _vea_id_from_event_id(result.id)
     data["vea_id"] = vea_id
-    data["creator"] = misp_session.current_user_email()
+    data["creator"] = creator or misp_session.current_user_email()
     if data["review_state"] == VEA_REVIEW_APPROVED:
-        data["approved_by"] = misp_session.current_user_email()
+        data["approved_by"] = creator or misp_session.current_user_email()
     try:
         _check(misp.add_object(_event_ref(result), _vea_obj(data)), "add VEA object")
         vea = _vea_ns(_check(misp.get_event(uuid, pythonify=True), "read the new VEA"))
@@ -6890,14 +6901,13 @@ def update_vea(uuid, data):
     cve = (data.get("cve_id") or "").strip()
     title = (data.get("title") or cve or "Untitled").strip()
     info = f"[zsazsa:vea] {cve}: {title}" if cve else f"[zsazsa:vea] {title}"
-    misp.update_event({"Event": {"id": event.id, "info": info}})
+    _check(misp.update_event({"Event": {"id": event.id, "info": info}}), "rename the VEA")
     _sync_tlp_tag(misp, event, _obj_attr(obj, "tlp"))
     tagger.set_workflow_state(misp, event, _WORKFLOW_STATES[new_review_state])
 
-    refreshed = misp.get_event(uuid, pythonify=True)
-    _delete_product_reports(misp, refreshed, "VEA-")
+    refreshed = _check(misp.get_event(uuid, pythonify=True), "read the changed VEA back")
     vea = _vea_ns(refreshed)
-    _write_product_report(misp, uuid, vea_id, render_vea_markdown(vea, vea_id))
+    _write_product_report(misp, uuid, vea_id, render_vea_markdown(vea, vea_id), _product_reports(refreshed, "VEA-"))
     _retag_product_sources("vea", before, _sources_of(vea), vea_source_uuids)
     return uuid, vea_id
 
@@ -7193,7 +7203,7 @@ def render_der_markdown(der, der_id=None, preview_url: str = ""):
 
 
 def _der_source_uuids() -> set:
-    return {uuid for der in list_ders() for uuid in der.source_event_uuids}
+    return {uuid for der in list_ders(strict=True) for uuid in der.source_event_uuids}
 
 
 def list_ders(strict=False):
@@ -7225,10 +7235,8 @@ def create_der(data):
     if src_uuids:
         event.extends_uuid = src_uuids[0]
 
-    result = _add_event(misp, event, [config.TAG_DETECTION_ENG], "create detection engineering request")
+    result = _add_event(misp, event, [config.TAG_DETECTION_ENG], "detection engineering request")
     uuid = _event_uuid(result)
-    if not uuid:
-        raise RuntimeError("create DER: missing UUID in MISP response")
 
     der_id = _der_id_from_event_id(result.id)
     data["der_id"] = der_id
@@ -7308,14 +7316,13 @@ def _write_der(event, data):
     _sync_object_attributes(misp, event, "zsazsa-detection-eng-request", obj, "DER")
 
     title = (data.get("title") or "Untitled").strip()
-    misp.update_event({"Event": {"id": event.id, "info": f"[zsazsa:der] {title}"}})
+    _check(misp.update_event({"Event": {"id": event.id, "info": f"[zsazsa:der] {title}"}}), "rename the DER")
     _sync_tlp_tag(misp, event, _obj_attr(obj, "tlp"))
     tagger.set_workflow_state(misp, event, _WORKFLOW_STATES[new_review_state])
 
     refreshed = _check(misp.get_event(uuid, pythonify=True), "read the changed DER back")
-    _delete_product_reports(misp, refreshed, "DER-")
     der = _der_ns(refreshed)
-    _write_product_report(misp, uuid, der_id, render_der_markdown(der, der_id))
+    _write_product_report(misp, uuid, der_id, render_der_markdown(der, der_id), _product_reports(refreshed, "DER-"))
     _retag_product_sources("detection-eng-request", before, _sources_of(der), _der_source_uuids)
     return der
 
@@ -7430,14 +7437,14 @@ def _briefing_obj(data):
     _oa(obj, "approved-by", data.get("approved_by"))
     _oa(obj, "summary", data.get("summary"))
     # Only written when there is a summary for it to be about, and only when it
-    # is true, so a briefing whose summary still matches its stories carries no
+    # is true, so a briefing whose summary still matches its stories has no
     # attribute at all. Everything downstream can then trust the flag on its own.
     if data.get("summary") and data.get("summary_stale"):
         _oa(obj, "summary-stale", "true")
     return obj
 
 
-# Everything the briefing object carries, under the same name on the write dict
+# Everything the briefing object has, under the same name on the write dict
 # _briefing_obj() takes and on the namespace _briefing_ns() reads back. Changing
 # the object means changing all three, so publishing a briefing and the AI
 # drafting job rebuild their write dict from this rather than listing the fields
@@ -7631,7 +7638,7 @@ def briefing_combined_scope_summary(briefing):
     return summary
 
 
-# The scope categories a briefing story carries, in the order every surface
+# The scope categories a briefing story has, in the order every surface
 # renders them: this markdown, the HTML e-mail and the story_scope template macro.
 BRIEFING_STORY_SCOPE_FIELDS = [
     ("geographic_scope", "Geographic scope"),
@@ -7835,21 +7842,20 @@ def get_briefing(uuid):
     return None if event is None else _briefing_ns(event)
 
 
-def create_briefing(data):
+def create_briefing(data, creator=""):
+    """Create a daily briefing; returns its UUID. ``creator`` as for an advisory."""
     misp = _misp()
     bdate = data.get("date") or datetime.now(timezone.utc).strftime("%Y-%m-%d")
     info = f"[zsazsa:briefing] Daily threat briefing {bdate}"
     extra = [f'tlp:{data.get("tlp", "clear")}', 'workflow:state="draft"']
     event = _make_event(info, extra_tags=extra)
-    result = _add_event(misp, event, [config.TAG_BRIEFING], "create briefing")
+    result = _add_event(misp, event, [config.TAG_BRIEFING], "briefing")
     uuid = _event_uuid(result)
-    if not uuid:
-        raise RuntimeError("create briefing: missing UUID in MISP response")
 
     try:
         data["date"] = bdate
         data.setdefault("review_state", BRIEFING_REVIEW_DRAFT)
-        data["creator"] = misp_session.current_user_email()
+        data["creator"] = creator or misp_session.current_user_email()
         _check(misp.add_object(_event_ref(result), _briefing_obj(data)), "add briefing object")
 
         for i, story in enumerate(data.get("stories", []), 1):
@@ -7953,16 +7959,7 @@ def _publish_briefing(uuid):
     data["review_state"] = BRIEFING_REVIEW_PUBLISHED
     data["approved_by"] = misp_session.current_user_email()
     _sync_object_attributes(misp, event, "zsazsa-daily-briefing", _briefing_obj(data), "briefing")
-    for tag in list(getattr(event, "tags", []) or []):
-        if tag.name.startswith("workflow:state="):
-            try:
-                misp.untag(event.uuid, tag.name)
-            except Exception:
-                pass
-    try:
-        misp.tag(event.uuid, 'workflow:state="complete"', local=True)
-    except Exception as exc:
-        logger.warning("tag briefing %s complete failed: %s", uuid, exc)
+    tagger.set_workflow_state(misp, event, "complete")
     return publish_event(misp, uuid, f"briefing {uuid}")
 
 
@@ -8535,14 +8532,9 @@ def create_tlr(data):
     info = f"[zsazsa:tlr] {data['tlr_id']}: {data.get('title', '')}"
     extra = [f'tlp:{data.get("tlp", "amber")}', 'workflow:state="draft"']
     event = _make_event(info, extra_tags=extra)
-    result = _add_event(misp, event, [config.TAG_TLR], "create TLR")
-    uuid = _event_uuid(result)
-    if not uuid:
-        raise RuntimeError("create TLR: missing UUID in MISP response")
     data.setdefault("review_state", TLR_REVIEW_DRAFT)
     data["creator"] = misp_session.current_user_email()
-    _check(misp.add_object(_event_ref(result), _tlr_obj(data)), "add TLR object")
-    return uuid
+    return _add_record(misp, event, config.TAG_TLR, _tlr_obj(data), "TLR")
 
 
 def _tlr_event(uuid):
@@ -8567,7 +8559,7 @@ def update_tlr(uuid, data):
     obj = _tlr_obj(data)
     _sync_object_attributes(misp, event, "zsazsa-threat-landscape-report", obj, "TLR")
     info = f"[zsazsa:tlr] {data.get('tlr_id', '')}: {data.get('title', '')}"
-    misp.update_event({"Event": {"id": event.id, "info": info}})
+    _check(misp.update_event({"Event": {"id": event.id, "info": info}}), "rename the TLR")
     _sync_tlp_tag(misp, event, _obj_attr(obj, "tlp"))
     return uuid
 
@@ -8609,14 +8601,7 @@ def publish_tlr(uuid):
     misp = _misp()
     event = _tlr_event(uuid)
     _move_tlr(misp, event, TLR_REVIEW_PUBLISHED, "")
-    for tag in list(getattr(event, "tags", []) or []):
-        name = getattr(tag, "name", "") or ""
-        if name.startswith('workflow:state='):
-            try:
-                misp.untag(uuid, name)
-            except Exception:
-                pass
-    misp.tag(uuid, 'workflow:state="published"', local=True)
+    tagger.set_workflow_state(misp, event, "complete")
     return publish_event(misp, event, f"threat landscape report {uuid}")
 
 

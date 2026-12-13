@@ -130,7 +130,7 @@ class Stories(unittest.TestCase):
             mock.patch.object(pipeline.misp_store, "extract_source_url", return_value=""),
             mock.patch.object(pipeline.misp_store, "briefing_scope_summary", return_value=[]),
             mock.patch.object(pipeline.misp_store, "create_briefing",
-                              side_effect=lambda data: self.created.append(data) or "u" * 36),
+                              side_effect=lambda data, creator: self.created.append(data) or "u" * 36),
         ]
         with contextlib.ExitStack() as stack:
             for patch in patches:

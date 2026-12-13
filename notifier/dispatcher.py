@@ -333,6 +333,7 @@ def send_flash_intel(fia, content: str, stakeholders: list, attachments: list | 
                 fia_id,
                 content,
                 channel_ids=channel_ids,
+                tlp=getattr(fia, "tlp", ""),
             )
         ),
         "teams": lambda channel_ids: bool(

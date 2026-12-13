@@ -5,8 +5,8 @@
 ### Added
 
 - An article on Data collection can be extracted into a MISP event.
-- Filter for events or reports with minimal number of attributes/indicators in data collection.
-- An API, accessible with a MISP key. It is off until switched on under Settings > Connections, and then the footer links to it.
+- Add a filter for events or reports with minimal number of attributes/indicators in data collection.
+- An API, accessible with a MISP key. It is off until enabled under Settings > Connections.
 - An MCP server, `run_mcp.py`, to search zsazsa's products and collected stories (#98). It is read-only, requires the MISP authkey of a user in zsazsa's organisation, and is switched on and limited to a TLP under Settings, System, MCP server.
 
 ### Changed
@@ -18,6 +18,33 @@
 ### Fixed
 
 - An alert, advisory or detection engineering request submitted for review when it is written, or from its edit page, is ongoing in MISP instead of staying a draft.
+- A record or product MISP accepts only in part is deleted again.
+- A published threat landscape report is marked complete in MISP, like the other products.
+- Briefings and advisories the analyser drafts name the analyser as their creator.
+- The Products and Statistics pages say when MISP could not be searched, instead of showing no products.
+- An indicator feed answers 503 when MISP cannot be read and there is no cached copy.
+- A pending newsletter that was reviewed stays in the queue when none of its articles reached the scraper.
+- A scope tag set on an event from another MISP server publishes that event again.
+- Two MISP servers or two mailboxes under Settings can no longer be saved under the same id.
+- An imported report with two TLP tags is read at the stricter one.
+- The delivery badge on a product's page shows Delivered or Failed instead of Unknown.
+- Extract again no longer makes a second draft when MISP does not answer in time.
+- Events queued for the threat landscape from another MISP server go through that server's tag filters.
+- The cached events of a MISP server that was removed or switched off are dropped from the collection cache.
+- One event the analyser cannot read from another MISP server no longer stops the rest of that server from being analysed.
+- A relevance ground in curly quotation marks is recognised as a quote.
+- The source event lookup in the alert and advisory wizards works when zsazsa is served under a path prefix.
+- Resend on a daily briefing is disabled for users without publish rights, as on the other products.
+
+### Security
+
+- A product PDF only loads images that are part of zsazsa.
+- A request more than 1 MB larger than the report import limit is refused before it is read.
+- Markdown from articles, models and users no longer shows images, which every reader's browser or mail client would fetch.
+- The article text given to the model for summaries, advisory drafts, threat landscape trends and product reviews is marked as untrusted material.
+- Every part of a long Mattermost message is headed with the product's TLP, not only the first.
+- The MCP server no longer returns error text that names the servers behind zsazsa.
+- An IPv6 address that leads to an internal IPv4 address (NAT64) is refused as a URL to fetch.
 
 ### Upgrading
 

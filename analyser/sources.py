@@ -41,6 +41,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
+import requests
 from pymisp import PyMISP
 
 import config
@@ -196,6 +197,27 @@ def _full_event(source: Source, event):
     return misp_store._check(source.client.get_event(event.uuid, pythonify=True), f"read event {event.uuid}")
 
 
+def _full_events(source: Source, events: list) -> list:
+    """The events read whole, without the ones MISP would not hand over. Those
+    stay out of what the run saw, so the next run, which searches the server's
+    whole window again, reads them again, and one huge or broken event does
+    not keep the rest of the server from being analysed. When none could be
+    read, or one could not reach the server at all, the server is taken to be
+    down: asked for the rest, each would wait out the timeout."""
+    full, failure = [], None
+    for event in events:
+        try:
+            full.append(_full_event(source, event))
+        except requests.ConnectionError:
+            raise
+        except Exception as exc:
+            logger.warning("Analyser could not read event %s on %s: %s", event.uuid, source.label, exc)
+            failure = exc
+    if failure is not None and not full:
+        raise failure
+    return full
+
+
 def _timestamp(event) -> int:
     """When an event last changed, in Unix time."""
     return int(event.timestamp.timestamp())
@@ -294,7 +316,7 @@ class Reading:
             # model call, and the rest are read by the next runs.
             events = sorted(events, key=lambda e: (e.uuid in asked, _timestamp(e)),
                             reverse=True)[:source.settings["limit"]]
-            events = [_full_event(source, e) for e in events]
+            events = _full_events(source, events)
         # Every event looked at is handled, also one without a report: on
         # another server most are, and each would be fetched whole every run.
         self._read[source.id] = {"source": source, "mark": mark, "started": started, "asked": asked,

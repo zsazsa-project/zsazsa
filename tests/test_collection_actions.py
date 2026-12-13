@@ -10,7 +10,7 @@ product never takes one of zsazsa's own records as its source. A relevance
 score that pushes an event into the analysis opens it again when the analyser
 had rejected it, in zsazsa for a partner server's event. A score replaces the
 earlier value of the same score, a partner server's event is published again
-after it, as MISP unpublishes it, and what fails after the score is set is a
+after it or a scope tag, as MISP unpublishes it, and what fails after the score is set is a
 warning on a reply that says the score is set. Review by hand flags an event for
 follow-up before it opens it again, so that the analyser leaves it open.
 
@@ -191,6 +191,26 @@ class AnEventTheCollectionLists(_Page):
                                      json={"source": PARTNER["id"], "predicate": "relevance", "value": "high"})
         self.assertEqual(published.call_args.args[:2], (self.misp, UUID))
         self.assertIn("could not be published again", reply.get_json()["warning"])
+
+    def test_a_partner_event_is_published_again_after_its_scope_changes(self):
+        """The same as after a score: a scope tag added or taken off left the
+        event unpublished, out of this page and the analysis."""
+        self.misp.tag.return_value = {}
+        self.misp.untag.return_value = {}
+        for action in ("add", "remove"):
+            with self.subTest(action), \
+                 mock.patch.object(data_collection, "_misp_for_source", return_value=(self.misp, "")), \
+                 mock.patch.object(data_collection.misp_store, "publish_event", return_value=True) as published:
+                reply = self.client.post(f"/collection/{UUID}/scope-tag", json={
+                    "source": PARTNER["id"], "tag": 'misp-galaxy:country="belgium"', "action": action})
+            self.assertEqual(reply.status_code, 200)
+            self.assertEqual(published.call_args.args[:2], (self.misp, UUID))
+
+    def test_a_scope_tag_on_our_own_misp_publishes_nothing(self):
+        self.misp.tag.return_value = {}
+        with mock.patch.object(data_collection.misp_store, "publish_event") as published:
+            self.post("scope-tag", tag='misp-galaxy:country="belgium"')
+        published.assert_not_called()
 
     def test_a_score_that_pushes_nothing_leaves_it_rejected(self):
         self.misp.tag.return_value = {}

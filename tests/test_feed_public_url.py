@@ -20,7 +20,7 @@ from pymisp import MISPEvent
 from webapp import misp_store
 from webapp.routes import indicator_feed
 
-UUID = "u" * 36
+UUID = "5f0c7a3e-1b2c-4d5e-8f90-a1b2c3d4e5f6"
 TOKEN = "t" * 22
 
 

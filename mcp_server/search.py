@@ -130,6 +130,11 @@ def _as_list(value) -> list[str]:
 
 # ── Shared pieces ────────────────────────────────────────────────────────────
 
+# What a client is told of a failure. The exception names hosts, ports and
+# paths of the servers behind zsazsa, so it goes to the log instead.
+_FAILED = "could not be read; the error is in zsazsa's log"
+
+
 def _coverage(date_from: str = "", date_to: str = "") -> dict:
     return {
         "tlp_ceiling": access.ceiling().upper(),
@@ -235,8 +240,15 @@ def _product_path(product_type: str, uuid: str) -> str:
 def _story_sources(wanted, cov: dict) -> list[dict]:
     """The collection sources, as the data collection page has them, or the
     ones asked for by id or label, without the other MISP servers whose
-    "Analyse its events" is off: those are named in the coverage."""
-    sources = collection_cache._build_sources()
+    "Analyse its events" is off: those are named in the coverage. The manual
+    sources are named as failed when MISP cannot list them, where otherwise
+    they would be left out without a word."""
+    sources = collection_cache._build_sources(with_manual=False)
+    try:
+        sources += collection_cache._manual_sources(strict=True)
+    except Exception as exc:
+        logger.warning("MCP: the manual sources could not be listed: %s", exc)
+        cov["sources_failed"].append({"source": "manual sources", "error": _FAILED})
     wanted = {w.lower() for w in _as_list(wanted)}
     chosen = sources
     if wanted:
@@ -533,7 +545,7 @@ def _cve_matches(client, group: list, cve: str, dates: dict, cov: dict) -> dict:
 
 def _products_failed(cov: dict, exc: Exception) -> None:
     logger.warning("MCP: reading the products failed: %s", exc)
-    cov["sources_failed"].append({"source": _PRODUCTS, "error": str(exc)})
+    cov["sources_failed"].append({"source": _PRODUCTS, "error": _FAILED})
 
 
 def _product_events(dates: dict, cov: dict) -> list:
@@ -846,7 +858,7 @@ def search_stories(query: str = "", threat_actor: str = "", malware: str = "", c
 
 def _source_failed(cov: dict, group: list, exc: Exception) -> None:
     logger.warning("MCP: searching %s failed: %s", _group_label(group), exc)
-    cov["sources_failed"].extend({"source": src["id"], "error": str(exc)} for src in group)
+    cov["sources_failed"].extend({"source": src["id"], "error": _FAILED} for src in group)
 
 
 def _with_decisions(group: list, matches: dict) -> list:
@@ -870,7 +882,7 @@ def _story_products(cov: dict) -> dict:
         return _products_by_story(_product_events({}, cov))
     except Exception as exc:
         logger.warning("MCP: could not read the products to link stories to: %s", exc)
-        _note(cov, f"The products could not be read, so stories are not linked to them: {exc}")
+        _note(cov, "The products could not be read, so stories are not linked to them.")
         return {}
 
 
@@ -1111,7 +1123,7 @@ def _add_summaries(stories: list, sources: list, clients: dict, cov: dict) -> No
             events = _search(client, cov, src["id"], uuid=[s["uuid"] for s in wanted], metadata=False)
         except Exception as exc:
             logger.warning("MCP: could not read the summaries on %s: %s", src["id"], exc)
-            _note(cov, f"The summaries of {src['id']} could not be read: {exc}")
+            _note(cov, f"The summaries of {src['id']} could not be read.")
             continue
         texts = {}
         for event in events:

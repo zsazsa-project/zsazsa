@@ -104,7 +104,7 @@ _FAILURE_SUFFIX = "error"
 # The analyser has no signed-in analyst to file its work under.
 _SCHEDULED_BY = "analyser"
 
-# A MISP error can carry a whole response body; the note and the log entry only
+# A MISP error can hold a whole response body; the note and the log entry only
 # need enough of it to tell one failure from another.
 _MAX_REASON = 300
 
@@ -294,7 +294,8 @@ def _drop_orphans(feeds) -> None:
     known = {feed.uuid for feed in feeds}
     dropped = set()
     for path in _files("*"):
-        if path.stem in known:
+        # A .tmp file is a write in progress (write_atomically), not a feed.
+        if path.stem in known or path.suffix == ".tmp":
             continue
         try:
             path.unlink()

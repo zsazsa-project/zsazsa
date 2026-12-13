@@ -1141,30 +1141,21 @@ def newsletter_review_pending(uuid):
             flash("No articles were selected.", "warning")
             return redirect(url_for("data_collection.newsletter_review_pending", uuid=uuid))
         counts = newsletter_ingest.publish_articles(feed, articles)
-        try:
-            misp_store.finalize_newsletter(uuid, newsletter_ingest.public_urls(articles))
-        except Exception:
-            logger.exception("could not finalize newsletter %s", uuid)
+        # As the collector does, a newsletter none of whose articles reached a
+        # listening scraper stays in the queue to be sent again.
+        reached = counts["published"] > counts["no_subscriber"]
+        if reached:
+            try:
+                misp_store.finalize_newsletter(uuid, newsletter_ingest.public_urls(articles))
+            except Exception:
+                logger.exception("could not finalize newsletter %s", uuid)
         audit.record(
             "push", "newsletter-import", entity_id=uuid, entity_label=feed,
             details=f"reviewed selected={len(articles)} published={counts['published']} "
                     f"failed={counts['failed']} no_subscriber={counts['no_subscriber']} "
                     f"refused={counts['refused']}",
         )
-        if counts["published"] == 0 and counts["refused"] and not counts["failed"]:
-            flash(_refused_message(counts["refused"]), "warning")
-        elif counts["published"] == 0:
-            msg = "Could not reach the scraper queue. Check the Redis settings."
-            if counts["refused"]:
-                msg += " " + _refused_message(counts["refused"])
-            flash(msg, "warning")
-        else:
-            msg = f"Sent {counts['published']} article(s) to the scraper queue."
-            if counts["failed"]:
-                msg += f" {counts['failed']} could not be sent."
-            if counts["refused"]:
-                msg += " " + _refused_message(counts["refused"])
-            flash(msg, "success")
+        _flash_push(counts, "" if reached else " The newsletter stays in the queue.")
         return redirect(url_for("data_collection.newsletter_pending"))
 
     try:
@@ -1212,7 +1203,7 @@ def _selected_articles(source: str) -> list[dict]:
 
 def _newsletter_push(source: str):
     """Publish the selected articles to the misp-scraper Redis channel."""
-    # The review page carries the newsletter it was parsed with in a hidden
+    # The review page has the newsletter it was parsed with in a hidden
     # field, so check it again here rather than archive whatever was posted.
     if source not in newsletter_parsers.available_sources():
         flash("Please choose a newsletter to parse.", "warning")
@@ -1239,18 +1230,22 @@ def _newsletter_push(source: str):
         logger.exception("could not archive newsletter source event for %s", source)
 
     counts = newsletter_ingest.publish_articles(source, articles)
-    published, failed, no_subscriber = counts["published"], counts["failed"], counts["no_subscriber"]
-    refused = counts["refused"]
-
     audit.record(
         "push", "newsletter-import", entity_label=source,
-        details=f"selected={len(articles)} published={published} failed={failed} "
-                f"no_subscriber={no_subscriber} refused={refused} archived={'yes' if stored else 'no'}",
+        details=f"selected={len(articles)} published={counts['published']} failed={counts['failed']} "
+                f"no_subscriber={counts['no_subscriber']} refused={counts['refused']} "
+                f"archived={'yes' if stored else 'no'}",
     )
+    _flash_push(counts, " The newsletter itself was archived in MISP." if stored else "")
+    return redirect(url_for("data_collection.index"))
 
-    archived = " The newsletter itself was archived in MISP." if stored else ""
+
+def _flash_push(counts, after=""):
+    """Say what became of the articles sent to the scraper, ``after`` added."""
+    published, failed, no_subscriber, refused = (
+        counts["published"], counts["failed"], counts["no_subscriber"], counts["refused"])
     if published == 0 and refused and not failed:
-        flash(_refused_message(refused) + archived, "warning")
+        flash(_refused_message(refused) + after, "warning")
     elif published == 0:
         msg = (
             "Could not reach the scraper queue. Check the Redis settings under "
@@ -1258,7 +1253,7 @@ def _newsletter_push(source: str):
         )
         if refused:
             msg += " " + _refused_message(refused)
-        flash(msg + archived, "warning")
+        flash(msg + after, "warning")
     elif no_subscriber == published:
         # Naming where we published is the difference between "the service is
         # down" and "the service is up, on another Redis", which look identical
@@ -1267,7 +1262,7 @@ def _newsletter_push(source: str):
             f"Sent {published} article(s) to {scraper_queue.target()}, but no subscriber is "
             "listening, so the messages were dropped. Either the misp-scraper 'subscribe' "
             "service is not running, or it is subscribed to a different Redis or channel "
-            "than the one above." + archived,
+            "than the one above." + after,
             "warning",
         )
     else:
@@ -1278,8 +1273,7 @@ def _newsletter_push(source: str):
             msg += f" {no_subscriber} had no subscriber listening."
         if refused:
             msg += " " + _refused_message(refused)
-        flash(msg + archived, "success")
-    return redirect(url_for("data_collection.index"))
+        flash(msg + after, "success")
 
 
 @bp.route("/manual/<string:uuid>")
@@ -1599,6 +1593,10 @@ def scope_tag(uuid):
         logger.warning("scope_tag failed for %s: %s", uuid, exc)
         return jsonify({"ok": False, "error": "Could not apply tag"}), 502
 
+    # As after a score: MISP unpublishes an event whose global tags change, and
+    # another server's events are read published only, here and by the analyser.
+    if _is_remote_source(source_id):
+        misp_store.publish_event(misp, uuid, f"{uuid} again after its scope")
     _refresh_cached_event(uuid, source_id, misp, context="scope_tag")
 
     audit.record("tag", "collection-scope", entity_id=uuid, details=f"{action}: {tag_name}")
@@ -1620,7 +1618,7 @@ def _force_workflow_tag(row: dict, tag_name: str) -> None:
 
 
 def _force_dismissed_tag(row: dict, tag_name: str) -> None:
-    """Make sure the cached row carries the dismiss tag we just applied.
+    """Make sure the cached row has the dismiss tag we just applied.
 
     Same reason as _force_workflow_tag: MISP may still return the old tag list
     when the row is refetched right after the write.
@@ -1634,7 +1632,7 @@ def _apply_dismiss_tag(misp, event, source_id: str) -> tuple[bool, str]:
     """Tag a single event as dismissed.
 
     Returns (changed, error). A False without an error means the event already
-    carried the tag.
+    had the tag.
     """
     uuid = event.uuid
     tag_name = collection_cache.dismissed_tag()

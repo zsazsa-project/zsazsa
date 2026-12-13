@@ -4,7 +4,8 @@ Only a flash intel alert moved its event's tlp: tag when its TLP was edited.
 The other products kept the tag they were created with, so a briefing raised
 from CLEAR to GREEN still left MISP as tlp:clear, and threat actor profiles and
 indicator feeds were created without a TLP tag at all. MISP shares an event by
-its tags. MISP is a specced stand-in, and what an edit does besides the tag is
+its tags. A new TLP MISP refuses fails the save and leaves the old tag on.
+MISP is a specced stand-in, and what an edit does besides the tag is
 stubbed.
 
     python -m unittest tests.test_product_tlp_tag
@@ -52,11 +53,11 @@ class Editing(unittest.TestCase):
     # besides that would reach MISP.
     PRODUCTS = {
         "alert": (misp_store.update_fia, misp_store._fia_obj, config.TAG_FLASH_INTEL,
-                  ("_delete_product_reports", "_write_product_report")),
+                  ("_write_product_report",)),
         "advisory": (misp_store.update_vea, misp_store._vea_obj, config.TAG_VEA,
-                     ("_delete_product_reports", "_write_product_report")),
+                     ("_write_product_report",)),
         "detection request": (misp_store.update_der, misp_store._der_obj, config.TAG_DETECTION_ENG,
-                              ("_delete_product_reports", "_write_product_report")),
+                              ("_write_product_report",)),
         "briefing": (misp_store.update_briefing, misp_store._briefing_obj, config.TAG_BRIEFING,
                      ("_replace_reports",)),
         "landscape report": (misp_store.update_tlr, misp_store._tlr_obj, config.TAG_TLR, ()),
@@ -77,6 +78,17 @@ class Editing(unittest.TestCase):
                 misp = self.edit(update, _event(builder, tag), self.form("green"), stubbed)
                 self.assertEqual(self.tlp_calls(misp.untag), ["tlp:clear"])
                 self.assertEqual(self.tlp_calls(misp.tag), ["tlp:green"])
+
+    def test_a_refused_new_tlp_keeps_the_old_one_and_fails_the_save(self):
+        """The old tag came off first, so a refused new one left the event with
+        no TLP, and MISP shared it as such. The save also reported success,
+        with the product at one TLP and its event at another."""
+        misp = mock.create_autospec(PyMISP, instance=True)
+        misp.tag.return_value = {"errors": (403, {"message": "Tag not allowed"})}
+        with self.assertRaisesRegex(RuntimeError, "tlp:red"):
+            misp_store._sync_tlp_tag(misp, _event(misp_store._fia_obj, config.TAG_FLASH_INTEL), "red")
+        misp.tag.assert_called_once_with(UUID, "tlp:red")
+        misp.untag.assert_not_called()
 
     def test_an_unchanged_tlp_leaves_the_tag_alone(self):
         update, builder, tag, stubbed = self.PRODUCTS["briefing"]

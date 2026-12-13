@@ -785,7 +785,7 @@ function zsazsaSelectOption(el, value) {
       if (emptyBox) emptyBox.textContent = '';
       return;
     }
-    var url = '/products/vea/source-event-meta?event=' + encodeURIComponent(eventRef);
+    var url = SCRIPT_ROOT + '/products/vea/source-event-meta?event=' + encodeURIComponent(eventRef);
     if (serverId) {
       url += '&server=' + encodeURIComponent(serverId);
     }

@@ -74,6 +74,8 @@ class OrganisationLookup(unittest.TestCase):
                 json={"uuid": "o" * 36, "misp_url": url, "misp_key": "k"},
             )
         self.assertEqual(response.get_json(), {"name": "Example Organisation", "error": None})
+        # A server that stopped answering held the settings page for good.
+        self.assertEqual(pymisp.call_args_list[0].kwargs["timeout"], misp_store.HTTP_TIMEOUT)
         return pymisp.call_args_list[0].args[2]
 
     def test_an_unknown_url_is_contacted_with_verification_on(self):

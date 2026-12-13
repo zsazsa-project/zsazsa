@@ -182,7 +182,7 @@ def _caching(feed):
 
 
 def _with_schedule(feeds):
-    """The saved feeds, each carrying when its cache is next due and what went
+    """The saved feeds, each with when its cache is next due and what went
     wrong the last time it was refreshed."""
     for feed in feeds:
         feed.next_refresh = feed_cache.next_refresh(feed)
@@ -516,7 +516,9 @@ def _feed_export(feed, fmt, args):
     pull in any format is a file read. `truncate=off` always runs the query,
     since the cache holds the feed as it is normally served. A query that failed
     is never written, and while it keeps failing the feed hands out the copy it
-    already had rather than nothing at all.
+    already had. Without one it is None: a consumer cannot tell an empty feed
+    from an outage, and would act on it as though everything had been
+    retracted.
     """
     limit = _export_limit(args)
     if limit is None:
@@ -526,12 +528,9 @@ def _feed_export(feed, fmt, args):
     rows, error = _search(_merge_filters(feed.query), limit)
     if error:
         if not feed_cache.interval(feed):
-            return misp_store.indicator_export([], fmt, feed)
+            return None
         feed_cache.note_failure(feed, error)
-        # Stale beats empty: a consumer cannot tell an empty feed from an
-        # outage, and would act on it as though everything had been retracted.
-        stale = feed_cache.last_copy(feed, fmt)
-        return stale if stale is not None else misp_store.indicator_export([], fmt, feed)
+        return feed_cache.last_copy(feed, fmt)
     if limit is None and feed_cache.interval(feed):
         bodies = feed_cache.render_all(rows, feed)
         feed_cache.write(feed, bodies)
@@ -545,11 +544,17 @@ def _download(body, fmt, stem):
                     headers={"Content-Disposition": f'attachment; filename="{stem}.{fmt}"'})
 
 
+def _unavailable():
+    return Response("The feed cannot be read from MISP at the moment.", status=503, mimetype="text/plain")
+
+
 @bp.route("/download.<string:fmt>")
 def download(fmt):
     if fmt not in misp_store.INDICATOR_FORMATS:
         return "Unknown download format", 404
-    rows, _ = _search(_filters_from(request.args), _export_limit(request.args))
+    rows, error = _search(_filters_from(request.args), _export_limit(request.args))
+    if error:
+        return _unavailable()
     return _download(misp_store.indicator_export(rows, fmt), fmt, "indicator-feed")
 
 
@@ -560,8 +565,10 @@ def download_feed(id, fmt):
     feed = misp_store.get_indicator_feed(id)
     if feed is None:
         return "Indicator feed not found", 404
-    stem = _filename_stem(feed.name or feed.feed_id)
-    return _download(_feed_export(feed, fmt, request.args), fmt, stem)
+    body = _feed_export(feed, fmt, request.args)
+    if body is None:
+        return _unavailable()
+    return _download(body, fmt, _filename_stem(feed.name or feed.feed_id))
 
 
 def _script(body, stem):
@@ -642,8 +649,10 @@ def public_feed(token):
     if feed is None:
         return Response("Feed not found", status=404, mimetype="text/plain")
     fmt = _format_or_values(request.args.get("format"))
-    return Response(_feed_export(feed, fmt, request.args),
-                    mimetype=misp_store.INDICATOR_FORMATS[fmt])
+    body = _feed_export(feed, fmt, request.args)
+    if body is None:
+        return _unavailable()
+    return Response(body, mimetype=misp_store.INDICATOR_FORMATS[fmt])
 
 
 @bp.route("/count")

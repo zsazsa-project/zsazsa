@@ -25,6 +25,13 @@ class SafePublicUrl(unittest.TestCase):
         ]:
             self.assertFalse(is_safe_public_url(url), url)
 
+    def test_rejects_an_internal_address_inside_an_ipv6_one(self):
+        """Python calls these global, but NAT64 and the old IPv4-compatible
+        form lead to the IPv4 address in their last 32 bits."""
+        for url in ["http://[64:ff9b::a00:1]/", "http://[64:ff9b::7f00:1]/", "http://[::a9fe:a9fe]/"]:
+            self.assertFalse(is_safe_public_url(url), url)
+        self.assertTrue(is_safe_public_url("http://[64:ff9b::808:808]/"))
+
     def test_rejects_non_http_schemes(self):
         for url in ["file:///etc/passwd", "gopher://x/", "ftp://example.com/", "data:text/plain,hi"]:
             self.assertFalse(is_safe_public_url(url), url)

@@ -53,6 +53,13 @@ class SessionExpiry(unittest.TestCase):
     def test_a_session_past_misps_timeout_is_refused(self):
         self.assertIsNone(self.user(_php_session(expires_in=-60)))
 
+    def test_a_user_disabled_as_the_text_zero_is_let_in(self):
+        """The text "0" is true in Python, so such a user was locked out."""
+        blob = _php_session().replace(b"i:7;}}", b"i:7;" + _php_string("disabled") + _php_string("0") + b"}}")
+        self.assertEqual(self.user(blob.replace(b"a:2:{", b"a:3:{"))["email"], "analyst@misp.test")
+        disabled = blob.replace(_php_string("0"), _php_string("1"))
+        self.assertIsNone(self.user(disabled.replace(b"a:2:{", b"a:3:{")))
+
     def test_a_session_without_an_expiry_is_read_as_before(self):
         auth = _php_session().split(b"Auth|", 1)[1]
         self.assertEqual(self.user(b"Auth|" + auth)["email"], "analyst@misp.test")

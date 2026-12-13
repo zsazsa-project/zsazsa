@@ -163,6 +163,22 @@ class AuditTrail(JobTestCase):
         self.assertIn("4711", details)
         self.assertIn("could not reach mattermost", details)
 
+    def badge(self, outcome):
+        job = self.start(lambda log: (log("publish: 3 eligible recipient(s)."), outcome)[1])
+        _wait_for_finish(job["id"])
+        row = {"details": self.audit.call_args.kwargs["details"], "timestamp": "2026-12-12T00:00:00"}
+        with mock.patch.object(notify_jobs.audit, "latest_event", return_value=row):
+            status = notify_jobs.audit.latest_notify_status("fia", "x")
+        self.assertNotIn("result=", status["details"])
+        return status["label"]
+
+    def test_the_product_page_reads_the_outcome_back(self):
+        """Nothing wrote the result= the badge looks for, so every delivery,
+        failed ones included, showed as Unknown and the resend button stayed
+        hidden."""
+        self.assertEqual(self.badge((True, "sent via email")), "Delivered")
+        self.assertEqual(self.badge((False, "could not reach email (see the application log)")), "Failed")
+
 
 class PreviewDelivery(JobTestCase):
     def test_the_outcome_wording_comes_from_the_shared_helper(self):

@@ -8,7 +8,8 @@ Settings > Products is not shown as a subscription, as the edit form does not
 offer it. The page puts the scope of the stakeholder's PIRs and GIRs beside the
 focus points, and lists its products without zsazsa's prefix, only those
 changed since the stakeholder was created. The form asks the
-clearance as choices and keeps the subscription modes it does not show. Where MISP is called it is an autospec
+clearance as choices and keeps the subscription modes it does not show. An
+organisation stays when MISP cannot list the stakeholders. Where MISP is called it is an autospec
 of PyMISP, and the databases are temporary.
 
     python -m unittest tests.test_stakeholders
@@ -239,6 +240,15 @@ class Organisations(TempDatabase):
         with mock.patch.object(misp_store, "list_stakeholders",
                                return_value=[_stakeholder(organization=ORG_UUID)]), \
              self.assertRaisesRegex(ValueError, "Ada"):
+            org_store.delete_organisation(ORG_UUID)
+        self.assertIsNotNone(org_store.get_organisation(ORG_UUID))
+
+    def test_an_organisation_stays_when_misp_cannot_list_the_stakeholders(self):
+        """An unanswered search read as no stakeholder at all."""
+        org_store.add_organisation(ORG_UUID)
+        misp = mock.create_autospec(PyMISP, instance=True)
+        misp.search.return_value = {"errors": (500, {"message": "Internal error"})}
+        with mock.patch.object(misp_store, "_misp", return_value=misp), self.assertRaises(RuntimeError):
             org_store.delete_organisation(ORG_UUID)
         self.assertIsNotNone(org_store.get_organisation(ORG_UUID))
 

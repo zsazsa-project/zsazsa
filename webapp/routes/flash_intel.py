@@ -164,7 +164,7 @@ def review():
     tests = misp_store.product_filters(review_state=state_filter, tlp=tlp_filter, audience=audience_filter)
     fias = sort_products(matching(all_fias, tests), sort, direction)
     # The queue can hold dozens of alerts, so the preview rows use the reference
-    # URLs the FIA already carries rather than resolving each one against MISP.
+    # URLs the FIA already has rather than resolving each one against MISP.
     reference_items_by_uuid = {
         f.uuid: flattened_references(
             list(getattr(f, "external_references", []) or []),
@@ -605,8 +605,7 @@ def pdf(id):
         what_happened_html=md_to_html("\n".join(fia.what_happened or [])),
     )
     try:
-        import weasyprint
-        pdf_bytes = weasyprint.HTML(string=html).write_pdf()
+        pdf_bytes = branding.render_pdf(html)
     except Exception as exc:
         logger.warning("pdf: weasyprint failed for %s: %s", id, exc)
         return "The PDF could not be made.", 500

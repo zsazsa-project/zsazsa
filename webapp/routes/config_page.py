@@ -16,6 +16,7 @@ from markupsafe import escape
 from analyser import relevance, settings as analyser_settings
 from core import ai_connector, asset_inventory, flowintel_client
 from core.atomic_write import write_atomically
+from core.db import row_connection
 from webapp import audit, misp_session, misp_store, newsletter_parsers, report_stories
 from webapp.collection_cache import _split_tags, filter_events_by_org, partner_tag_filter
 from webapp.models import FOCUS_POINT_SETTINGS, TLP_LEVELS
@@ -117,7 +118,7 @@ MIGRATIONS = [
         "name": "Restore lost RFI ids",
         "script": "scripts/restore_rfi_ids.py",
         "description": (
-            "Before 1.0.0, saving feedback on an RFI sent an update carrying no id, "
+            "Before 1.0.0, saving feedback on an RFI sent an update with no id, "
             "which took the id off the RFI and out of the event title. MISP still "
             "holds it as a soft-deleted attribute, and this reads it back and puts "
             "it in place. Run it only if some of your RFIs show no RFI-xxx id."
@@ -134,14 +135,11 @@ def _llm_usage_stats(provider: str) -> dict:
     empty = {"total_calls": 0, "total_tokens": 0,
              "today_calls": 0, "today_tokens": 0,
              "week_calls": 0, "week_tokens": 0, "by_feature": []}
-    import sqlite3 as _sq
-    from contextlib import closing
-    db_path = getattr(_config, "DB_FILE", "data/analyser.db")
-    if not os.path.exists(db_path):
+    # Opened only when it is there: SQLite would create it.
+    if not os.path.exists(_config.DB_FILE):
         return empty
     try:
-        with closing(_sq.connect(db_path)) as conn:
-            conn.row_factory = _sq.Row
+        with row_connection() as conn:
             r = conn.execute(
                 "SELECT COUNT(*) AS calls, COALESCE(SUM(total_tokens),0) AS tokens"
                 " FROM llm_usage WHERE provider = ?",
@@ -172,7 +170,7 @@ def _llm_usage_stats(provider: str) -> dict:
             "by_feature": [dict(f) for f in features],
         }
     except Exception:
-        logger.warning("could not read LLM usage stats from %s", db_path, exc_info=True)
+        logger.warning("could not read LLM usage stats from %s", _config.DB_FILE, exc_info=True)
         return empty
 
 
@@ -348,7 +346,7 @@ def _form_tag(name: str) -> str:
     """A tag field, falling back to what is configured rather than to nothing.
 
     Every one of these marks a product or an entity type in MISP, so an empty
-    one detaches everything carrying it. A form posted without the field, an
+    one detaches everything with it. A form posted without the field, an
     older page left open across an upgrade, looks exactly like one where it was
     cleared, and neither should wipe the tag.
     """
@@ -933,9 +931,9 @@ def index():
             "LLM_DEFAULT_PROVIDER": getattr(_config, "LLM_DEFAULT_PROVIDER", "openai"),
             **ai_connector.settings(),
             "NOTIFICATION_CHANNELS": _read_notification_channels(),
-            # The scraper queue is configured under Collection sources. Carried
-            # through here because the file is rewritten whole: left out, each
-            # save of this page would reset them to the defaults below.
+            # The scraper queue is configured under Collection sources, but
+            # this page rewrites the whole file: left out here, each save of it
+            # would reset them to the defaults below.
             "SCRAPER_REDIS_HOST": getattr(_config, "SCRAPER_REDIS_HOST", "127.0.0.1"),
             "SCRAPER_REDIS_PORT": getattr(_config, "SCRAPER_REDIS_PORT", 6379),
             "SCRAPER_REDIS_PASSWORD": getattr(_config, "SCRAPER_REDIS_PASSWORD", ""),
@@ -1232,9 +1230,15 @@ def save_server_config():
     url = (data.get("url") or "").strip()
     if not label and not url:
         return jsonify({"ok": False, "error": "Label or URL required"}), 400
+    current = _read()
+    servers = list(current.get("MISP_SERVERS") or [])
+    # The id keys the server's cached events and what the analyser decided on
+    # them, so two servers must not share one, nor one with the scraper.
+    taken = {s.get("id") for s in servers if s.get("id") != original_id} | {"scraper"}
     sid = (data.get("id") or "").strip()
-    if not sid:
-        sid = "".join(c.lower() if c.isalnum() else "-" for c in label).strip("-") or "server"
+    if sid in taken:
+        return jsonify({"ok": False, "error": f"Another source already has the id {sid}"}), 400
+    sid = sid or _slug_id(label, "server", taken)
     try:
         since = max(1, min(3650, int(data.get("since_days") or 7)))
     except (ValueError, TypeError):
@@ -1256,8 +1260,6 @@ def save_server_config():
     if not all(misp_store._UUID_RE.fullmatch(u) for u in _split_tags(org_filter)):
         return jsonify({"ok": False, "error": "The organisation filter takes organisation UUIDs only"}), 400
 
-    current = _read()
-    servers = list(current.get("MISP_SERVERS") or [])
     old = next((s for s in servers if original_id and s.get("id") == original_id), {})
     api_key = _kept_secret((data.get("api_key") or "").strip(), old.get("api_key"), url, old.get("url"))
     if api_key is None:
@@ -1406,10 +1408,14 @@ def save_imap_mailbox():
     except ValueError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
 
-    sid = (data.get("id") or "").strip() or _slug_id(name, "mailbox")
     original_id = (data.get("original_id") or "").strip()
     current = _read()
     mailboxes = list(current.get("IMAP_SOURCES") or [])
+    taken = {m.get("id") for m in mailboxes if m.get("id") != original_id}
+    sid = (data.get("id") or "").strip()
+    if sid in taken:
+        return jsonify({"ok": False, "error": f"Another mailbox already has the id {sid}"}), 400
+    sid = sid or _slug_id(name, "mailbox", taken)
     old = next((m for m in mailboxes if original_id and m.get("id") == original_id), {})
     username = (data.get("username") or "").strip()
     password = _kept_secret(data.get("password") or "", old.get("password"),
@@ -1622,7 +1628,7 @@ def lookup_org():
 
     for url, key, verify in servers:
         try:
-            m = PyMISP(url, key, verify)
+            m = PyMISP(url, key, verify, timeout=misp_store.HTTP_TIMEOUT)
             result = m.get_organisation(uuid, pythonify=True)
             if result and not isinstance(result, dict):
                 return jsonify({"name": result.name, "error": None})
@@ -2085,16 +2091,23 @@ def save_prompts():
         return jsonify({"ok": False, "error": "Invalid payload"}), 400
     _PROMPTS_DIR.mkdir(exist_ok=True)
     prompts_dir = _PROMPTS_DIR.resolve()
+    # Every name is checked before anything is written, so a bad one further
+    # down does not leave the earlier ones saved and the page saying it failed.
+    writes = []
+    for entry in prompts:
+        if not isinstance(entry, dict):
+            return jsonify({"ok": False, "error": "Invalid payload"}), 400
+        filename = str(entry.get("filename") or "").strip()
+        if not filename or not filename.endswith(".md"):
+            return jsonify({"ok": False, "error": f"Invalid filename: '{filename}'"}), 400
+        target = (prompts_dir / filename).resolve()
+        if target.parent != prompts_dir:
+            return jsonify({"ok": False, "error": f"Unsafe filename: '{filename}'"}), 400
+        writes.append((target, str(entry.get("content") or "")))
     try:
-        for entry in prompts:
-            filename = (entry.get("filename") or "").strip()
-            content = entry.get("content") or ""
-            if not filename or not filename.endswith(".md"):
-                return jsonify({"ok": False, "error": f"Invalid filename: {filename!r}"}), 400
-            target = (prompts_dir / filename).resolve()
-            if target.parent != prompts_dir:
-                return jsonify({"ok": False, "error": f"Unsafe filename: {filename!r}"}), 400
-            target.write_text(content, encoding="utf-8")
+        # The analyser reads these from its own process.
+        for target, content in writes:
+            write_atomically(target, content)
     except Exception:
         logger.exception("save_prompts failed")
         audit.record("update", "prompt_templates", details="failed")

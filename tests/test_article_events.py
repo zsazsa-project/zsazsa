@@ -97,8 +97,16 @@ class Guard(unittest.TestCase):
         self.assertEqual(self.misp.search.call_args.kwargs["tags"], [ae.TAG_RECORD, ae.TAG_PUSHED])
         self.misp.search.return_value = [other]
         self.assertIsNone(ae.find_draft(SOURCE))
+
+    def test_misp_not_answering_is_not_taken_for_no_draft(self):
+        """A search that timed out read as no draft yet, so Extract again made
+        a second draft and left the reviewed one behind."""
         self.misp.search.return_value = {"errors": (500, "down")}
-        self.assertIsNone(ae.find_draft(SOURCE))
+        with self.assertRaises(ae.ExtractionError):
+            ae.find_draft(SOURCE)
+        self.misp.search.side_effect = TimeoutError("read timed out")
+        with self.assertLogs(ae.logger, "WARNING"), self.assertRaises(ae.ExtractionError):
+            ae.find_draft(SOURCE)
 
     def test_a_pushed_draft_reads_as_pushed_for_a_key_with_sync_permission(self):
         """MISP leaves local tags out of what it finds for a key with sync

@@ -278,7 +278,7 @@
         <input type="hidden" name="story_{{ idx }}_source_id" value="{{ story.source_id or '' }}">
         {# How the text got here: "ai" when a model wrote it and nobody has
            touched it since, "ai-edited" once an analyst has, empty when it was
-           written by hand. Carried through a save so the rail can still tell
+           written by hand. Posted back on a save so the rail can still tell
            them apart when the briefing is reopened. #}
         <input type="hidden" name="story_{{ idx }}_drafted_by" class="story-drafted-by" value="{{ story.drafted_by or '' }}">
         {# The earlier story the analyser found this one tells again. #}
@@ -666,7 +666,7 @@ var threatActorTypes = {{ threat_actor_types | tojson }};
 /* Briefing-level scope values, lowercased, that no story accounts for: the
    analyst picked those for the briefing itself, so removing a story never
    touches them. Everything else in the pickers below was pre-selected from the
-   stories and has to go when the last story carrying it goes. */
+   stories and has to go when the last story with it goes. */
 var briefingManualScope = {{ briefing_manual_scope | tojson }};
 
 /* Story scope field -> the briefing-level field it was reused into. */
@@ -894,9 +894,9 @@ function showPaneAfterRemoval(position) {
 
 /* Where a story's text came from, shown in the rail as a coloured dot. The
    hidden field is set when a model writes the text (the draft button, or the
-   AI summary the source event already carries) and downgraded to 'ai-edited'
+   AI summary the source event already has) and downgraded to 'ai-edited'
    as soon as an analyst types into it, which is what reviewers want to tell
-   apart. Stories written by hand carry nothing and need no chip. */
+   apart. Stories written by hand have none and need no chip. */
 function storyState(card) {
   if (!card.querySelector('.story-content').value.trim()) return 'empty';
   var drafted = card.querySelector('.story-drafted-by').value;
@@ -949,7 +949,7 @@ function refreshRail() {
     item.setAttribute('aria-selected', selected ? 'true' : 'false');
     item.tabIndex = selected ? 0 : -1;
     // Renumbering renames the panes, so the pane is labelled from here rather
-    // than carrying an id it would have to keep in step on its own.
+    // than holding an id it would have to keep in step on its own.
     card.setAttribute('aria-labelledby', item.id);
 
     var dot = document.createElement('span');
@@ -1089,7 +1089,7 @@ document.addEventListener('invalid', function(e) {
   }
 }, true);
 
-/* The scope values one story carries, read from the hidden fields it was
+/* The scope values one story has, read from the hidden fields it was
    rendered with (threat actor types are checkboxes instead). */
 function _storyScopeValues(card, field) {
   if (field === 'threat_actor_types') {
@@ -1102,7 +1102,7 @@ function _storyScopeValues(card, field) {
   return _parseScopeList(input.value);
 }
 
-/* Scope lists are carried as JSON so a value with a comma in it stays one
+/* Scope lists are sent as JSON so a value with a comma in it stays one
    value. A page rendered before that change still holds the comma-joined
    form, which is read the old way rather than dropped. */
 function _parseScopeList(raw) {
@@ -1153,7 +1153,7 @@ function _deselectBriefingScope(field, value) {
 }
 
 /* Take a removed story's scope items out of the briefing-level selection,
-   leaving values another story still carries and values the analyst added to
+   leaving values another story still has and values the analyst added to
    the briefing on their own. Takes the detached card, and has to run after it
    left the DOM so the count sees the stories that remain. */
 function dropStoryScope(card) {

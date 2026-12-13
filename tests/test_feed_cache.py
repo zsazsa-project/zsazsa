@@ -2,7 +2,8 @@
 
 A feed with an interval is run once and written in every format it is served
 in, so a consumer polling its URL reads a file instead of sending zsazsa back
-to MISP. What matters is when the query runs and when it does not.
+to MISP. What matters is when the query runs and when it does not, and that
+an outage is never served as an empty feed.
 
     python -m unittest tests.test_feed_cache
 """
@@ -236,7 +237,7 @@ class ServingAFeed(unittest.TestCase):
         """An outage would otherwise be served as an empty feed for a week."""
         feed = _feed("weekly")
         self.search.side_effect = RuntimeError("MISP down")
-        self.assertEqual(self._serve(feed).data, b"")
+        self.assertEqual(self._serve(feed).status_code, 503)
         self.assertIsNone(feed_cache.read(feed, "txt"))
 
     def test_a_feed_that_matches_nothing_is_still_cached(self):
@@ -290,6 +291,16 @@ class ScheduledRefresh(unittest.TestCase):
         self._refresh([feed])
         self.assertEqual(self._refresh([feed]), 0)
         self.assertEqual(self.search.call_count, 1)
+
+    def test_a_write_in_progress_is_not_taken_for_an_orphan(self):
+        """The refresh deleted the temporary file another process was writing,
+        and that write then failed and cleared the feed's cache."""
+        feed = _feed()
+        self._refresh([feed])
+        in_progress = feed_cache._CACHE_DIR / "tmpk2x9a1.tmp"
+        in_progress.write_text("half a feed")
+        self._refresh([feed])
+        self.assertTrue(in_progress.exists())
 
     def test_it_re_runs_a_feed_whose_interval_has_passed(self):
         feed = _feed("hourly")
@@ -559,10 +570,18 @@ class ServingDuringAnOutage(unittest.TestCase):
             for fmt in misp_store.INDICATOR_FORMATS:
                 self.assertEqual(self._pull(feed, fmt), good[fmt], fmt)
 
-    def test_a_feed_that_was_never_cached_has_nothing_to_fall_back_on(self):
+    def test_a_feed_that_was_never_cached_is_unavailable_rather_than_empty(self):
+        """An empty answer reads as every indicator retracted, and a consumer
+        that blocks what the feed lists would unblock all of them."""
         feed = _feed()
-        with mock.patch.object(misp_store, "search_indicators", side_effect=RuntimeError("down")):
-            self.assertEqual(self._pull(feed), b"")
+        with mock.patch.object(misp_store, "search_indicators", side_effect=RuntimeError("down")), \
+             mock.patch.object(misp_store, "get_indicator_feed", return_value=feed), \
+             mock.patch.object(misp_store, "get_indicator_feed_by_token", return_value=feed):
+            for path in (f"/products/indicator-feed/{feed.uuid}/download.txt",
+                         f"/products/indicator-feed/public/{'t' * 22}"):
+                with self.subTest(path):
+                    self.assertEqual(self.client.get(path).status_code, 503)
+        self.assertIn("down", feed_cache.failure(feed)["reason"])
 
     def test_an_uncached_feed_is_not_given_someone_elses_copy(self):
         """last_copy only answers for a feed that asked to be cached."""

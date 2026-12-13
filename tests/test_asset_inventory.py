@@ -132,7 +132,7 @@ class AdvisoryRun(Inventory):
             mock.patch.object(analyser_pipeline, "lookup_cve", side_effect=lambda cve: self.RECORDS.get(cve, {})),
             mock.patch.object(analyser_pipeline.llm, "draft_vea_sections", return_value={}),
             mock.patch.object(analyser_pipeline.misp_store, "create_vea",
-                              side_effect=lambda data: self.created.append(data) or ("u" * 36, "VEA-00001")),
+                              side_effect=lambda data, creator: self.created.append(data) or ("u" * 36, "VEA-00001")),
             mock.patch.object(analyser_pipeline.misp_store, "list_veas", return_value=[]),
             mock.patch.object(analyser_pipeline.misp_store, "vea_source_uuids", return_value=set()),
             mock.patch.object(analyser_pipeline.misp_store, "subscriber_audience", return_value="Vulnerability management"),

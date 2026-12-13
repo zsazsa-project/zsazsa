@@ -137,6 +137,13 @@ class Check(unittest.TestCase):
     def left(self, result, value):
         return next(i for i in result["left_out"] if i["value"] == value)
 
+    def test_a_number_written_with_another_digit_is_no_reference_rather_than_a_crash(self):
+        """"²" passed isdigit() and int() refused it, so the extraction stopped
+        on a model answer instead of leaving the item out."""
+        r = self.check(infrastructure=[{"candidate": "²", "role": "lure", "assertion": "observed",
+                                        "activity": "a2", "block": "1"}])
+        self.assertNotIn("orders-amazon.com.advancedfences.com", [i["value"] for i in r["items"]])
+
     def test_an_indicator_the_patterns_found_becomes_an_attribute_with_to_ids_off(self):
         r = self.check(infrastructure=[{"candidate": self.n["orders-amazon.com.advancedfences.com"], "role": "lure",
                                         "assertion": "observed", "activity": "a2", "block": 1}])

@@ -7,16 +7,40 @@ identity, so the values are resolved here once instead of per route.
 import base64
 import mimetypes
 from pathlib import Path
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 import config
 
 _UPLOADS_DIR = Path(__file__).parent.parent / "data" / "uploads"
-_PDF_CSS = Path(__file__).parent / "static" / "css" / "product_pdf.css"
+_STATIC_DIR = Path(__file__).parent / "static"
+_PDF_CSS = _STATIC_DIR / "css" / "product_pdf.css"
 
 
 def pdf_css_url() -> str:
     """file:// URL of the shared product PDF stylesheet, for WeasyPrint."""
     return _PDF_CSS.resolve().as_uri()
+
+
+def _static_file(url: str) -> bool:
+    parts = urlparse(url)
+    return parts.scheme == "file" and Path(url2pathname(parts.path)).resolve().is_relative_to(_STATIC_DIR.resolve())
+
+
+def render_pdf(html: str) -> bytes:
+    """A product's PDF. WeasyPrint gets data: URIs and the files of the static
+    folder and nothing else: Markdown from an article or a model can hold an
+    image at any address, which it would otherwise request from this server."""
+    from weasyprint import HTML
+    from weasyprint.urls import URLFetcher
+
+    class StaticFetcher(URLFetcher):
+        def fetch(self, url, headers=None):
+            if not (url.startswith("data:") or _static_file(url)):
+                raise ValueError(f"not fetched for a PDF: {url[:100]}")
+            return super().fetch(url, headers)
+
+    return HTML(string=html, url_fetcher=StaticFetcher()).write_pdf()
 
 
 def _logo_path():
