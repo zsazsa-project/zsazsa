@@ -8,7 +8,7 @@ import logging
 from collections import Counter
 from types import SimpleNamespace
 
-from flask import Blueprint, render_template, request
+from flask import Blueprint, flash, render_template, request
 
 import config
 from webapp import misp_store
@@ -38,7 +38,7 @@ def _tag_columns(tags):
     return tlp, state, rest
 
 
-# An indicator feed keeps a query, not a write-up, so it never carries an event
+# An indicator feed keeps a query, not a write-up, so it never has an event
 # report: counting them for one says nothing and costs a fetch per row.
 _PRODUCTS_WITHOUT_REPORTS = {"Indicator feed"}
 
@@ -66,9 +66,13 @@ def _list_product_events(type_filter: str | None, linked_pir=None):
         events = misp.search(tags=tags, limit=_LIMIT, metadata=False, pythonify=True,
                              order=misp_store.NEWEST_FIRST)
     except Exception as exc:
-        logger.warning("Analyser MISP search for products failed: %s", exc)
+        events = {"errors": str(exc)}
+    if isinstance(events, dict):
+        # An empty list would read as no products at all.
+        logger.warning("MISP search for products failed: %s", events.get("errors") or events)
+        flash("MISP could not be searched for products, so none are listed.", "warning")
         return []
-    if not events or isinstance(events, dict):
+    if not events:
         return []
 
     rows = []

@@ -33,7 +33,7 @@ _MAX_ARCHIVED_CHARS = 200_000
 def _archive_unreadable(source: dict, msg) -> None:
     """Archive a matched message whose body could not be read.
 
-    A forward that carries the newsletter as an attachment leaves nothing to
+    A forward with the newsletter as an attachment leaves nothing to
     parse. The message source is archived instead, so the mail can still be read
     in MISP rather than being marked processed and dropped.
     """
@@ -60,7 +60,7 @@ def _ingest_message(source: dict, body: str) -> None:
     tlp = parsed.get("tlp") or ""
     reliability = source.get("reliability", "")
     articles = newsletter_ingest.articles_from_parsed(parsed)
-    # The review page lists everything the parser read; only the ones carrying a
+    # The review page lists everything the parser read; only the ones with a
     # link can be pushed, so the two counts are not always the same.
     found = len(parsed["articles"])
 
@@ -83,21 +83,25 @@ def _ingest_message(source: dict, body: str) -> None:
     # Redis pub/sub is fire-and-forget: if no subscriber received the push, fall
     # back to the review queue so nothing is silently lost.
     if counts["published"] == 0 and counts["refused"] and not counts["failed"]:
-        misp_store.mark_newsletter_pending(uuid)
-        logger.warning("%s: no public links among %d, left newsletter %s for review",
-                       feed, counts["refused"], uuid)
+        why = f"no public links among {counts['refused']}"
     elif counts["published"] == 0:
-        misp_store.mark_newsletter_pending(uuid)
-        logger.warning("%s: no links sent (%d failed, %d refused), left newsletter %s for review",
-                       feed, counts["failed"], counts["refused"], uuid)
+        why = f"no links sent ({counts['failed']} failed, {counts['refused']} refused)"
     elif counts["no_subscriber"] == counts["published"]:
-        misp_store.mark_newsletter_pending(uuid)
-        logger.warning("%s: scraper not listening, left newsletter %s for review",
-                       feed, uuid)
+        why = "scraper not listening"
     else:
         logger.info("%s: sent %d/%d article(s) to scraper (%d failed, %d refused)",
                     feed, counts["published"], len(articles),
                     counts["failed"], counts["refused"])
+        return
+    try:
+        misp_store.mark_newsletter_pending(uuid)
+    except Exception as exc:
+        # Not raised: the newsletter is archived, and the mail offered again on
+        # the next run would archive it a second time.
+        logger.error("%s: %s, and newsletter %s could not be left for review, tag it %s in MISP: %s",
+                     feed, why, uuid, misp_store.NEWSLETTER_PENDING_TAG, exc)
+        return
+    logger.warning("%s: %s, left newsletter %s for review", feed, why, uuid)
 
 
 def _match_source(msg, sources: list) -> dict | None:

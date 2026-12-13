@@ -1,6 +1,6 @@
 """Branded HTML rendering for CTI products sent by e-mail.
 
-The PDF is the reference layout: a coloured header carrying the logo and the TLP,
+The PDF is the reference layout: a coloured header with the logo and the TLP,
 a title block, a meta grid, then boxed sections. This module reproduces that
 layout in the subset of HTML that mail clients agree on (tables and inline
 styles), so a product reads the same whether it arrives as a PDF or in a mailbox.
@@ -151,7 +151,7 @@ def _title_block(brand: dict, doc_label: str, title: str) -> str:
 def _meta_block(brand: dict, meta: list, tlp: str) -> str:
     """The date/author/… grid under the title, in rows of at most four cells.
 
-    The classification is always the last cell, so every product carries its TLP
+    The classification is always the last cell, so every product has its TLP
     on its face whether or not the caller's metadata mentioned one.
     """
     items = [(label, _esc(value)) for label, value in meta if value]

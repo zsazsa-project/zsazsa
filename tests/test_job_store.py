@@ -4,7 +4,8 @@ The store keeps jobs in Redis and falls back to memory when it is unreachable.
 The two copies have to stay in step, or a job written during an outage outlives
 the Redis one and reappears on the next blip. A stalled entry that no worker in
 this process is on can be removed, from Abandoned and from All in the panel. A
-job that completed with errors is flagged for the panel.
+job that completed with errors is flagged for the panel, and one a restart left
+running does not block the next job on its record.
 
     python -m unittest tests.test_job_store
 """
@@ -149,6 +150,15 @@ class ForgetFinished(unittest.TestCase):
 
         self.assertEqual(job_store.forget_abandoned(), 0)
         self.assertIn("running", self._statuses())
+
+    def test_a_job_a_restart_left_running_does_not_block_the_next(self):
+        """Publish and Resend got the dead job back and sent nothing, and a
+        briefing could not be saved while its draft was still 'running'."""
+        running = next(job for job in job_store.list_jobs() if job["status"] == "running")
+        job_store.update_job(running["id"], entity="evt-1", action="notify")
+        self.assertEqual(job_store.in_flight_for("evt-1", "notify")["id"], running["id"])
+        self._quiet_for("running", 40 * 60)
+        self.assertIsNone(job_store.in_flight_for("evt-1", "notify"))
 
     def test_all_in_the_panel_takes_the_abandoned_entries_too(self):
         self._quiet_for("running", 40 * 60)

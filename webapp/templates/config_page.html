@@ -1075,7 +1075,8 @@
                   must allow a request a third larger: PHP's <code>post_max_size</code> and <code>memory_limit</code>,
                   and the body size of MISP's web server (<code>client_max_body_size</code> in nginx), which an upload
                   to zsazsa under MISP's address passes through too. A vendor's yearly report is usually 3 to
-                  16 MB.</div>
+                  16 MB. Every other upload, such as an attachment to an alert or an RFI, may be up to 1 MB
+                  larger than this and no more.</div>
               </div>
 
               <hr>

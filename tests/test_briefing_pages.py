@@ -32,7 +32,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import test_briefing_rejection  # noqa: E402
 from test_briefing_rejection import UUID, _event  # noqa: E402
 
-from webapp import audit, misp_store  # noqa: E402
+from webapp import audit, misp_session, misp_store  # noqa: E402
 from webapp.models import TLP_LEVELS  # noqa: E402
 from webapp.routes import data_collection  # noqa: E402
 
@@ -90,6 +90,16 @@ class BriefingPages(unittest.TestCase):
         self.assertEqual((link.name, link["href"]), ("a", "/zsazsa/briefing/briefing-1"))
         self.assertEqual((link["title"], link["aria-label"]), ("2026-10-27", "Daily briefing 2026-10-27"))
         self.assertEqual(link.find_parent("td").get_text(" ", strip=True), "Oct 27")
+
+    def test_resend_is_disabled_without_publish_rights(self):
+        """The route refuses a resend without them, and the page offered it."""
+        briefing = _briefing("published")
+        with mock.patch.object(misp_session, "current_user_can_publish", return_value=False):
+            page = self.page(f"/briefing/{UUID}", get_briefing=mock.Mock(return_value=briefing))
+        resend = page.select_one(".hero-actions .btn-hero")
+        self.assertEqual(resend.get_text(strip=True), "Resend")
+        self.assertTrue(resend.has_attr("disabled"))
+        self.assertIsNone(page.select_one('form[action$="/resend"]'))
 
     def test_a_published_briefing_page(self):
         briefing = _briefing("published", approved_by="admin@example.org", author="analyser")

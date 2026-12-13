@@ -424,7 +424,7 @@ https://zsazsa.example.org/products/indicator-feed/public/<token>?format=csv&tru
 
 A feed that is pulled often can be cached: switch **Caching** on and pick hourly, daily or weekly. The result is written in all four formats under `data/feed_cache` and served from there until the interval passes, on the clock of the moment you saved the feed, so feeds do not all come due at once. The analyser run refreshes the feeds that are due, and the first request refreshes one that went stale between runs.
 
-When a refresh cannot reach MISP, the feed serves the copy it has rather than an empty answer, and the feed page says the refresh failed. The results table on a cached feed is marked **live**, as it always queries MISP. Saving a feed drops its cache, and `truncate=off` always runs the query.
+When a refresh cannot reach MISP, the feed serves the copy it has rather than an empty answer, and the feed page says the refresh failed. A feed with no copy, one that is not cached included, answers 503, so a consumer does not take the outage for a feed with nothing in it. The results table on a cached feed is marked **live**, as it always queries MISP. Saving a feed drops its cache, and `truncate=off` always runs the query.
 
 ## Newsletter import in detail
 
@@ -652,7 +652,7 @@ The Analyser tab has the settings in the order the analyser works (see [The anal
 | `LOG_LEVEL` | Logging verbosity |
 | `HOSTNAME` | Hostname used to build links. It does not change the listener |
 | `PORT` | Port the application listens on |
-| `REPORT_IMPORT_MAX_MB` | The largest PDF Data collection imports as a threat report, in MB (30, at most 200). MISP is sent it base64-encoded, so its request limits must allow a third more, and under MISP's address the upload passes through MISP's web server too |
+| `REPORT_IMPORT_MAX_MB` | The largest PDF Data collection imports as a threat report, in MB (30, at most 200). MISP is sent it base64-encoded, so its request limits must allow a third more, and under MISP's address the upload passes through MISP's web server too. Every other upload, such as an attachment to an alert or an RFI, is refused when it is more than 1 MB larger |
 | `SSL_ENABLED` | Whether the built-in server uses TLS |
 | `SSL_CERT` | Path to the TLS certificate file |
 | `SSL_KEY` | Path to the TLS private key file |

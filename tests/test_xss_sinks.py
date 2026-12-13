@@ -172,6 +172,24 @@ class RenderedPages(unittest.TestCase):
                 page = BeautifulSoup(self.client.get(url).data, "html.parser")
                 self.assertEqual(page.select("a[href^='javascript:']"), [])
 
+    def test_a_manual_entry_links_only_to_a_web_address(self):
+        """A reference is free text on the form and any MISP user can add a
+        url attribute, and the page linked whatever it was."""
+        hostile = "javascript://x%0Aalert(document.domain)"
+        entry = {"uuid": EVENT_UUID, "id": "1", "info": "Entry", "date": "2026-12-01", "tags": [],
+                 "source_provider": "", "reports": [],
+                 "attributes": [{"uuid": "a1", "type": "link", "category": "External analysis",
+                                 "value": hostile, "comment": ""},
+                                {"uuid": "a2", "type": "url", "category": "External analysis",
+                                 "value": "https://vendor.example/advisory", "comment": ""}]}
+        from webapp import collection_cache, misp_store
+        with mock.patch.object(misp_store, "get_manual_collection_event", return_value=entry), \
+             mock.patch.object(collection_cache, "get_events_by_uuids", return_value=[]):
+            page = BeautifulSoup(self.client.get(f"/collection/manual/{EVENT_UUID}").data, "html.parser")
+        self.assertIn(hostile, page.get_text())
+        self.assertEqual([a["href"] for a in page.select("a[target=_blank]") if "example" in a["href"]
+                          or a["href"].startswith("javascript")], ["https://vendor.example/advisory"])
+
     def test_names_stay_inside_their_confirmation(self):
         for url, message in (
             ("/config/sources/", f"Delete source {SOURCE_NAME}?"),
@@ -191,6 +209,12 @@ class RenderedPages(unittest.TestCase):
                          if f["data-submit-confirm"] == message]
                 self.assertEqual(len(forms), 1)
                 self.assertEqual([k for k in forms[0].attrs if k.startswith("on")], [])
+
+    def test_the_wizards_ask_for_event_details_under_the_prefix(self):
+        """Behind a path prefix the lookup went to the host's root and every
+        source event showed as not found."""
+        for path in ("webapp/templates/flash_intel/wizard.html", "webapp/templates/vea/wizard.html"):
+            self.assertNotRegex(Path(path).read_text(), r"""(?<!SCRIPT_ROOT \+ )['"]/products/[\w-]+/source-event-meta""")
 
     def test_the_wizards_set_event_details_as_text(self):
         """The event title, creator organisation and date come straight from MISP."""
@@ -238,6 +262,28 @@ class AlsoSeen(unittest.TestCase):
         self.assertEqual([a["href"] for a in card.select("a")], [])
         self.assertEqual([i["value"] for i in card.select('input[name="selected_events"]')],
                          [f"{EVENT_UUID}|scraper"])
+
+
+class RemoteImages(unittest.TestCase):
+    """An image in an article or a model's text was fetched by every analyst
+    who opened the page and every stakeholder who opened the mail, which told
+    whoever wrote it who read it and when."""
+
+    TEXT = "Seen ![x](http://10.0.0.1/a.png) in the wild."
+
+    def test_the_page_renders_no_image(self):
+        from webapp import utils
+        for rendered in (utils.md_to_html(self.TEXT), utils.md_to_html_inline(self.TEXT)):
+            self.assertNotIn("<img", rendered)
+            self.assertIn("in the wild", rendered)
+
+    def test_nor_does_the_mail(self):
+        from notifier import product_email
+        self.assertNotIn('<img src="http://10.0.0.1', product_email.markdown_html(self.TEXT, "Briefing"))
+
+    def test_the_browser_renderer_drops_them_too(self):
+        script = (Path(__file__).resolve().parent.parent / "webapp/templates/_markdown_js.html").read_text()
+        self.assertEqual(script.count("DOMPurify.sanitize("), script.count("FORBID_TAGS: ['img']"))
 
 
 class BriefingDate(unittest.TestCase):

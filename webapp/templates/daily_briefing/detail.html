@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_product_actions.html" import read_again_note, tlr_queue_button %}
+{% from "_product_actions.html" import hero_resend, read_again_note, tlr_queue_button %}
 {% from "_macros.html" import ai_job_badge, date_leaf, story_scope %}
 
 {% block title %}Briefing {{ briefing.date }} | zsazsa CTI{% endblock %}
@@ -66,11 +66,7 @@
     </div>
     <div class="hero-actions">
       {% if published %}
-      <form method="post" action="{{ url_for('daily_briefing.resend', id=briefing.uuid) }}" class="d-inline">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <input type="hidden" name="next" value="detail">
-        <button class="btn btn-sm btn-hero" title="Resend to stakeholders"><i class="fas fa-paper-plane me-1"></i> Resend</button>
-      </form>
+      {{ hero_resend(url_for('daily_briefing.resend', id=briefing.uuid), can_publish) }}
       {% else %}
       <a href="{{ url_for('daily_briefing.edit', id=briefing.uuid) }}" class="btn btn-sm btn-hero"><i class="fas fa-pen me-1"></i> Edit</a>
       {% endif %}
@@ -285,7 +281,7 @@
           <p class="small text-muted mb-2">Publishing will notify subscribed stakeholders.</p>
           {% if briefing.summary_stale %}
           {# The summary goes out at the top of the mail and the PDF, and neither
-             carries the out-of-date marker the review pages show. #}
+             has the out-of-date marker the review pages show. #}
           <p class="small text-warning mb-2">
             <i class="fas fa-triangle-exclamation me-1"></i>The summary is out of date.
           </p>

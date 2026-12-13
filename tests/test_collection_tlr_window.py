@@ -76,7 +76,19 @@ class QueuedBeyondTheWindow(unittest.TestCase):
         self.refresh(PARTNER, [RECENT], [JUNE, excluded])
         self.assertEqual(self.cached("partner"), [RECENT.uuid, JUNE.uuid])
         self.assertEqual(collection_cache.get_events_by_uuids([excluded.uuid]), [])
-        self.assertEqual(self.misp.search.call_args.kwargs["tags"], [collection_cache.TLR_QUEUE_TAG])
+        self.misp.build_complex_query.assert_called_with(
+            or_parameters=None, and_parameters=[collection_cache.TLR_QUEUE_TAG], not_parameters=None)
+        self.assertEqual(self.misp.search.call_args.kwargs["tags"], self.misp.build_complex_query.return_value)
+
+    def test_a_server_s_queued_events_go_through_its_tag_filters_too(self):
+        """The queue tag replaced the source's tags, so an event its none-of
+        tags leave out was cached as long as it was queued."""
+        self.refresh(dict(PARTNER, tags=["tlp:clear"], tags_and=["sector:energy"], tags_not=["tlp:red"]),
+                     [RECENT], [JUNE])
+        self.misp.build_complex_query.assert_called_with(
+            or_parameters=["tlp:clear"], and_parameters=["sector:energy", collection_cache.TLR_QUEUE_TAG],
+            not_parameters=["tlp:red"])
+        self.assertEqual(self.misp.search.call_args.kwargs["tags"], self.misp.build_complex_query.return_value)
 
     def test_a_failed_search_for_the_queue_keeps_the_cache_as_it_was(self):
         self.refresh(SCRAPER, [RECENT], [JUNE])

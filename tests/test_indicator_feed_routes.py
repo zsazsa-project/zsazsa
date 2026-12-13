@@ -316,8 +316,8 @@ class PublicFeed(unittest.TestCase):
         with mock.patch.object(misp_store, "get_indicator_feed_by_token", return_value=_feed()), \
              mock.patch.object(misp_store, "search_indicators", side_effect=RuntimeError("MISP down")):
             r = self.client.get("/products/indicator-feed/public/" + "t" * 22)
-        self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.data, b"")
+        self.assertEqual(r.status_code, 503)
+        self.assertNotIn(b"MISP down", r.data)
 
 
 class ProductsListing(unittest.TestCase):

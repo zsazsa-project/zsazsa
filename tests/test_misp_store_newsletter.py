@@ -1,5 +1,8 @@
 """Test create_newsletter_event archives the raw e-mail, tags, and URLs.
 
+An article linked twice is one link, and a newsletter MISP will not take
+whole is deleted again rather than left half written.
+
 Stubs _misp and _tag_local so it runs offline.
 
     python -m unittest tests.test_misp_store_newsletter
@@ -16,6 +19,8 @@ class FakeMisp:
     def __init__(self):
         self.reports = []
         self.attributes = []
+        self.deleted = []
+        self.report_answer = None
 
     def add_event(self, event, pythonify=True):
         self.event = event
@@ -23,6 +28,10 @@ class FakeMisp:
 
     def add_event_report(self, event_id, report):
         self.reports.append((event_id, report))
+        return self.report_answer
+
+    def delete_event(self, uuid):
+        self.deleted.append(uuid)
 
     def add_attribute(self, event_id, attr):
         self.attributes.append((event_id, attr))
@@ -59,6 +68,18 @@ class CreateNewsletterEvent(unittest.TestCase):
         urls = [attr.value for _eid, attr in self.fake.attributes]
         self.assertEqual(urls, ["https://a.example", "https://b.example"])
         self.assertTrue(all(attr.type == "link" for _eid, attr in self.fake.attributes))
+
+    def test_an_article_linked_twice_is_one_link(self):
+        """MISP refuses the second link, and the half-written event that left
+        behind was made again on every run of the collector."""
+        misp_store.create_newsletter_event("ETDA", "body", article_urls=["https://a.example", " https://a.example "])
+        self.assertEqual([attr.value for _eid, attr in self.fake.attributes], ["https://a.example"])
+
+    def test_a_newsletter_that_cannot_be_written_whole_is_deleted(self):
+        self.fake.report_answer = {"errors": (403, {"message": "Could not add report."})}
+        with self.assertRaises(RuntimeError):
+            misp_store.create_newsletter_event("ETDA", "body", article_urls=["https://a.example"])
+        self.assertEqual(self.fake.deleted, ["new-uuid"])
 
     def test_parser_recorded_as_tag(self):
         misp_store.create_newsletter_event(

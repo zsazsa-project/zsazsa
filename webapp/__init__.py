@@ -12,7 +12,7 @@ from requests.exceptions import RequestException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 import config
-from core import indicators, pymisp_compat, rulezet_lookup
+from core import indicators, pymisp_compat, report_document, rulezet_lookup
 from webapp import audit, misp_session, org_store, sso_users, collection_cache, indicator_meta_store
 from webapp.models import subscribed_products
 from webapp.utils import (bold_lead_labels, fill_product_tag_defaults, human_size, list_item_count, markdown_list,
@@ -70,6 +70,13 @@ def create_app():
         if "_csrf_token" not in session:
             session["_csrf_token"] = secrets.token_hex(32)
         return session["_csrf_token"]
+
+    # The CSRF check below reads the form, uploads included, before anyone is
+    # logged in, so a body has its limit before that. The largest upload is a
+    # threat report's PDF; the megabyte over it is for the rest of its form.
+    @app.before_request
+    def _limit_request_size():
+        request.max_content_length = (report_document.max_mb() + 1) * 1024 * 1024
 
     # The API (webapp/routes/api_v1.py) is not used from a browser: a caller
     # sends its MISP API key instead of a session, and the blueprint checks the
@@ -322,8 +329,8 @@ def create_app():
         ), 503
 
     # Trust X-Forwarded-For/Proto/Host/Prefix from one upstream proxy (Apache).
-    # When run directly without a proxy, none of these headers arrive and
-    # request.script_root remains '', so direct access is unaffected.
+    # Run without that proxy, a client can send these headers itself and they
+    # are believed, so the app should only listen where the proxy reaches it.
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
 
     return app

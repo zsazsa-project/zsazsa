@@ -174,6 +174,11 @@ class Grounds(JudgeTest):
         verdict = self.judge(_answer(alert=[("Belgium", "A ransomware gang ... in Belgium")]))
         self.assertTrue(verdict["alert"]["relevant"])
 
+    def test_a_quote_in_curly_quotation_marks_counts(self):
+        """The marks were compared with the article, so the quote was not found."""
+        verdict = self.judge(_answer(briefing=[("Energy", "\u201chit a grid operator in Belgium\u201d")]))
+        self.assertTrue(verdict["briefing"]["relevant"])
+
     def test_words_picked_from_all_over_the_article_are_no_quote(self):
         """Each is in the article, but on its own, and not in that order."""
         for quote in ("ransomware ... grid ... belgium ... operator", "in Belgium ... A ransomware gang"):

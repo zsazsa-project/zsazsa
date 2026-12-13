@@ -114,6 +114,7 @@ class _Base(unittest.TestCase):
         self.clients = {}
         self.enterContext(mock.patch.object(search, "_source_client", side_effect=lambda src: self.clients[src["id"]]))
         self.enterContext(mock.patch.object(collection_cache, "_build_sources", return_value=[dict(SCRAPER)]))
+        self.manual = self.enterContext(mock.patch.object(collection_cache, "_manual_sources", return_value=[]))
 
 
 class Caller(unittest.TestCase):
@@ -247,8 +248,19 @@ class StorySearch(_Base):
         with self.assertLogs("mcp_server.search", "WARNING"):
             result = search.search_stories(query="ransomware")
         self.assertEqual(result["coverage"]["sources_searched"], ["scraper"])
-        self.assertEqual(result["coverage"]["sources_failed"], [{"source": "partner", "error": "partner is down"}])
+        self.assertEqual(result["coverage"]["sources_failed"], [{"source": "partner", "error": search._FAILED}])
         self.assertEqual(len(result["stories"]), 1)
+        # The address of a server behind zsazsa stays in its log.
+        self.assertNotIn("partner is down", str(result))
+
+    def test_manual_sources_misp_cannot_list_are_named_as_failed(self):
+        """They were left out without a word, so an empty answer read as proof."""
+        self.manual.side_effect = RuntimeError("search stopped after page 1")
+        self.clients["scraper"] = _client([])
+        with self.assertLogs("mcp_server.search", "WARNING"):
+            result = search.search_stories(query="ransomware")
+        self.assertEqual(result["coverage"]["sources_failed"], [{"source": "manual sources", "error": search._FAILED}])
+        self.manual.assert_called_with(strict=True)
 
     def test_another_server_is_searched_only_when_analysing_it_is_on(self):
         silent = dict(PARTNER, id="silent", label="Silent MISP", analyse=False)

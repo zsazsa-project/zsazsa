@@ -95,7 +95,7 @@
   overflow-y: auto;
 }
 /* Bootstrap's .sticky-top (the table header) sits at z-index 1020, above a
-   dropdown-menu's default 1000 — without this the "Matches" filter dropdown
+   dropdown-menu's default 1000. Without this the "Matches" filter dropdown
    renders behind the header whenever it overlaps it. */
 .zs-rs-toolbar .dropdown-menu {
   z-index: 1030;
@@ -130,7 +130,7 @@
   padding: 0;
 }
 
-/* Pagination — ported 1:1 from Rulezet's own <pagination> component
+/* Pagination, ported 1:1 from Rulezet's own <pagination> component
    (rulezet-core app/static/css/pagination/pagination.css: prefix pag-),
    using this app's own theme variables instead of Rulezet's --brand/
    --bg-surface/--bg-elevated tokens. */

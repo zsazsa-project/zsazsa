@@ -1,5 +1,5 @@
 /**
- * hljs-suricata.js — highlight.js language definition for Suricata rules.
+ * hljs-suricata.js: highlight.js language definition for Suricata rules.
  *
  * Ported from the Rulezet project (github.com/ngsoti/rulezet-core,
  * AGPL-3.0), so a rule looks the same in zsazsa's rule viewer as on Rulezet.
@@ -30,7 +30,7 @@ export default function suricataLanguage(hljs) {
     }
 
     const OPTION_KEY = {
-        // rule-option keys, only when followed by ':' — msg: sid: rev: content: classtype:
+        // rule-option keys, only when followed by ':': msg: sid: rev: content: classtype:
         className: 'attr',
         begin: /[a-zA-Z_][a-zA-Z0-9_.]*(?=\s*:)/,
     }

@@ -603,8 +603,7 @@ def pdf(id):
         summary_html=md_to_html(vea.summary or ""),
     )
     try:
-        import weasyprint
-        pdf_bytes = weasyprint.HTML(string=html).write_pdf()
+        pdf_bytes = branding.render_pdf(html)
     except Exception as exc:
         logger.warning("pdf: weasyprint failed for VEA %s: %s", id, exc)
         return "The PDF could not be made.", 500

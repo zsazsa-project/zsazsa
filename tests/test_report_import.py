@@ -167,6 +167,17 @@ class Start(App):
         self.assertIn("The PDF is larger than 1 MB.", response.get_data(as_text=True))
         self.assertEqual(job_store.list_jobs(), [])
 
+    def test_a_body_far_over_the_limit_is_refused_before_it_is_read(self):
+        """The CSRF check parsed every upload, from anyone, before a route could
+        look at its size, and nothing capped it."""
+        anonymous = self.client.application.test_client()
+        with mock.patch.object(config, "REPORT_IMPORT_MAX_MB", 1, create=True), \
+             mock.patch("werkzeug.formparser.MultiPartParser.parse") as parse:
+            response = anonymous.post("/collection/reports/new", content_type="multipart/form-data",
+                                      data={"document": (io.BytesIO(b"0" * (3 * 1024 * 1024)), "big.pdf")})
+        self.assertEqual(response.status_code, 413)
+        parse.assert_not_called()
+
     def test_a_pdf_imported_before_opens_its_import_without_a_job(self):
         with mock.patch.object(misp_store, "find_report_document", return_value="old-uuid") as find:
             response, args = self.post({})
@@ -624,6 +635,13 @@ class Record(unittest.TestCase):
         obj = self.misp.add_object.call_args.args[1]
         self.assertEqual((misp_store._obj_attr(obj, "manifest"), misp_store._obj_attr(obj, "stories")), ("attr-3", "2"))
         self.misp.delete_event.assert_not_called()
+
+    def test_a_report_with_two_tlp_tags_is_read_at_the_stricter(self):
+        """The first tag in MISP's order was taken, so a tlp:amber added in MISP
+        next to tlp:clear left the stories cleared for anyone."""
+        event = self.stored()
+        event.add_tag("tlp:amber")
+        self.assertEqual(misp_store._report_ns(event).tlp, "amber")
 
     def test_a_report_that_cannot_be_stored_whole_is_deleted_again(self):
         self.misp.add_attribute.side_effect = lambda *a, **k: {"errors": "too large"}

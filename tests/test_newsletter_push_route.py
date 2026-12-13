@@ -3,6 +3,8 @@
 The review screen posts back the newsletter it was parsed with in a hidden
 field, and that name is what the archived event is attributed to and what the
 scraper is told the articles came from. It has to be one we actually parse.
+A newsletter reviewed from the pending queue leaves it only when an article
+reached the scraper.
 
     python -m unittest tests.test_newsletter_push_route
 """
@@ -89,6 +91,34 @@ class Push(unittest.TestCase):
                 messages = [m for _cat, m in session.get("_flashes", [])]
         self.assertTrue(any("Redis" in m for m in messages), messages)
         self.assertTrue(any("only given public web addresses" in m for m in messages), messages)
+
+    def review(self, counts):
+        item = {"uuid": "u1", "feed": "IT-ISAC Open Source News"}
+        with mock.patch.object(data_collection.misp_store, "get_newsletter_for_review", return_value=item), \
+             mock.patch.object(data_collection.newsletter_ingest, "publish_articles", return_value=counts), \
+             mock.patch.object(data_collection.misp_store, "finalize_newsletter") as finalize, \
+             mock.patch.object(data_collection.audit, "record"):
+            self.client.post("/collection/newsletter/pending/u1", data={
+                "selected": "0", "url-0": "https://example.org/article", "title-0": "Story",
+            })
+            with self.client.session_transaction() as session:
+                messages = [m for _cat, m in session.get("_flashes", [])]
+        return finalize, messages
+
+    def test_a_reviewed_newsletter_nothing_reached_stays_in_the_queue(self):
+        """It left the queue whatever became of its articles, and they were lost."""
+        for counts in ({"published": 0, "failed": 1, "no_subscriber": 0, "refused": 0},
+                       {"published": 1, "failed": 0, "no_subscriber": 1, "refused": 0},
+                       {"published": 0, "failed": 0, "no_subscriber": 0, "refused": 1}):
+            with self.subTest(counts):
+                finalize, messages = self.review(counts)
+                finalize.assert_not_called()
+                self.assertTrue(any("stays in the queue" in m for m in messages), messages)
+
+    def test_a_reviewed_newsletter_the_scraper_got_leaves_the_queue(self):
+        finalize, messages = self.review({"published": 2, "failed": 0, "no_subscriber": 1, "refused": 0})
+        finalize.assert_called_once_with("u1", ["https://example.org/article"])
+        self.assertFalse(any("stays in the queue" in m for m in messages), messages)
 
 
 if __name__ == "__main__":

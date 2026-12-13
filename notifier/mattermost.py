@@ -85,13 +85,17 @@ def send_text(text: str, label: str, channel_ids: list[str] | None = None) -> bo
     return bool(_post(targets, payload, label))
 
 
-# Room for the "**Part 12/34**\n\n" heading a split message carries, so the
-# pieces still fit the budget once it is prepended.
-_PART_PREFIX_ALLOWANCE = 24
+# Room for the "**Part 12/34** | **TLP:AMBER+STRICT**\n\n" heading a split
+# message has, so the pieces still fit the budget once it is prepended.
+_PART_PREFIX_ALLOWANCE = 48
 
 
-def _chunk_and_send(urls, body: str, label: str, max_chars: int = 3500) -> bool:
-    """Send body to all urls, splitting into chunks if it exceeds max_chars."""
+def _chunk_and_send(urls, body: str, label: str, tlp: str = "", max_chars: int = 3500) -> bool:
+    """Send body to all urls, splitting into chunks if it exceeds max_chars.
+
+    The body names its TLP once, at the top, so every part of a split message
+    is headed with it too: a part forwarded on its own still says how it may
+    be shared."""
     if len(body) <= max_chars:
         return bool(_post(urls, {"text": body}, label))
     max_chars -= _PART_PREFIX_ALLOWANCE
@@ -117,8 +121,10 @@ def _chunk_and_send(urls, body: str, label: str, max_chars: int = 3500) -> bool:
         chunks.append(current)
     all_sent = True
     total = len(chunks)
+    tlp = (tlp or "").strip().upper()
+    marking = f" | **TLP:{tlp}**" if tlp else ""
     for idx, chunk in enumerate(chunks, start=1):
-        prefix = f"**Part {idx}/{total}**\n\n" if total > 1 else ""
+        prefix = f"**Part {idx}/{total}**{marking}\n\n" if total > 1 else ""
         ok = _post(urls, {"text": prefix + chunk}, f"{label} part {idx}/{total}")
         all_sent = all_sent and bool(ok)
     return all_sent
@@ -201,7 +207,7 @@ def send_daily_briefing_notification(briefing, markdown: str,
 
     label = f"Daily briefing {getattr(briefing, 'date', '')}"
     targets = _active_webhooks(channel_ids)
-    return _chunk_and_send(targets, body, label)
+    return _chunk_and_send(targets, body, label, getattr(briefing, "tlp", ""))
 
 
 def send_indicator_feed_notification(feed, markdown: str, channel_ids: list[str] | None = None) -> bool:
@@ -210,7 +216,7 @@ def send_indicator_feed_notification(feed, markdown: str, channel_ids: list[str]
     body = f"{headline}\n{markdown}"
     label = f"Indicator feed {getattr(feed, 'feed_id', '')}"
     targets = _active_webhooks(channel_ids)
-    return _chunk_and_send(targets, body, label)
+    return _chunk_and_send(targets, body, label, getattr(feed, "tlp", ""))
 
 
 def send_vea_notification(vea, markdown: str, channel_ids: list[str] | None = None) -> bool:
@@ -223,7 +229,7 @@ def send_vea_notification(vea, markdown: str, channel_ids: list[str] | None = No
     body += markdown
 
     targets = _active_webhooks(channel_ids)
-    return _chunk_and_send(targets, body, f"VEA {getattr(vea, 'vea_id', '')}")
+    return _chunk_and_send(targets, body, f"VEA {getattr(vea, 'vea_id', '')}", getattr(vea, "tlp", ""))
 
 
 def send_detection_eng_request_notification(der, markdown: str, channel_ids: list[str] | None = None) -> bool:
@@ -236,14 +242,16 @@ def send_detection_eng_request_notification(der, markdown: str, channel_ids: lis
     body += markdown
 
     targets = _active_webhooks(channel_ids)
-    return _chunk_and_send(targets, body, f"detection engineering request {getattr(der, 'der_id', '')}")
+    return _chunk_and_send(targets, body, f"detection engineering request {getattr(der, 'der_id', '')}",
+                           getattr(der, "tlp", ""))
 
 
 def send_threat_landscape_report_notification(tlr, markdown: str, channel_ids: list[str] | None = None) -> bool:
     """Send a threat landscape report to the given Mattermost channels."""
     body = f"### :world_map: {getattr(tlr, 'tlr_id', '')}: Threat landscape report\n{markdown}"
     targets = _active_webhooks(channel_ids)
-    return _chunk_and_send(targets, body, f"threat landscape report {getattr(tlr, 'tlr_id', '')}")
+    return _chunk_and_send(targets, body, f"threat landscape report {getattr(tlr, 'tlr_id', '')}",
+                           getattr(tlr, "tlp", ""))
 
 
 def send_threat_actor_profile_notification(tap, markdown: str,
@@ -263,7 +271,7 @@ def send_threat_actor_profile_notification(tap, markdown: str,
 
     label = f"threat actor profile {getattr(tap, 'tap_id', '')}"
     targets = _active_webhooks(channel_ids)
-    ok = _chunk_and_send(targets, body, label)
+    ok = _chunk_and_send(targets, body, label, getattr(tap, "tlp", ""))
     if diamond_url:
         payload = {"attachments": [{"title": "Diamond Model", "image_url": diamond_url}]}
         ok = bool(_post(targets, payload, f"{label} diamond")) and ok
@@ -293,7 +301,7 @@ def send_rfi_notification(
 
 
 def send_flash_intel_alert(product_event, fia_id: str, fia_content: str,
-                           channel_ids: list[str] | None = None) -> bool:
+                           channel_ids: list[str] | None = None, tlp: str = "") -> bool:
     """Send the full Flash Intel Alert report to the given Mattermost channels."""
     urls = _active_webhooks(channel_ids)
     if not urls:
@@ -304,4 +312,4 @@ def send_flash_intel_alert(product_event, fia_id: str, fia_content: str,
         + fia_content
         + f"\n\n---\n[Open in MISP]({misp_url})"
     )
-    return _chunk_and_send(urls, body, fia_id)
+    return _chunk_and_send(urls, body, fia_id, tlp)

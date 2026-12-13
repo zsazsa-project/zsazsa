@@ -10,7 +10,6 @@ import logging
 from datetime import datetime, timezone
 
 import config
-import weasyprint
 from flask import Blueprint, Response, flash, jsonify, redirect, render_template, request, url_for
 from webapp import (audit, branding, collection_cache, job_store, misp_session,
                     misp_store, notify_jobs, product_log)
@@ -228,7 +227,7 @@ def _seed_stories(selected_events):
 def _parse_scope_field(form, key):
     """Read a story scope list out of a hidden form field.
 
-    The field carries JSON, so a value containing a comma ("UNC3753 (also known
+    The field holds JSON, so a value containing a comma ("UNC3753 (also known
     as Luna Moth, Chatty Spider)") stays one value; the earlier comma-joined
     field tore it into two, and those fragments were what the next save wrote to
     MISP. A form rendered before the change still posts the comma-joined string,
@@ -608,7 +607,7 @@ def pdf(id):
         brand=branding.brand(),
         scope_summary=misp_store.briefing_combined_scope_summary(briefing),
     )
-    pdf_bytes = weasyprint.HTML(string=document_html).write_pdf()
+    pdf_bytes = branding.render_pdf(document_html)
     filename = f"briefing-{briefing.date or 'draft'}.pdf"
     return Response(pdf_bytes, mimetype="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{filename}"'})

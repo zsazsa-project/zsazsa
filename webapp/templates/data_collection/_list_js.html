@@ -2163,7 +2163,7 @@
     if (saved.ctiOperator) state.ctiOperator = saved.ctiOperator;
     if (saved.ctiValue) state.ctiValue = saved.ctiValue;
 
-    /* Sets — validate sources against what still exists */
+    /* Sets: validate sources against what still exists */
     state.include = new Set(saved.include || []);
     state.exclude = new Set(saved.exclude || []);
     var savedSources = (saved.activeSources || []).filter(function(s) { return allSourceIds.indexOf(s) !== -1; });

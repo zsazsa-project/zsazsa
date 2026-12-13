@@ -162,7 +162,7 @@ document.querySelectorAll('.analyser-info-icon').forEach(function(el) {
 
   function renderProgress(job) {
     if (!job) return;
-    // The job carries its own label, set when it was created.
+    // The job has its own label, set when it was created.
     if (progressActionEl) progressActionEl.textContent = job.label || job.action || '-';
 
     var steps = Array.isArray(job.steps) ? job.steps : [];

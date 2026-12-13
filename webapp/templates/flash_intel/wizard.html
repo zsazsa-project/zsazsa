@@ -620,7 +620,7 @@
       if (emptyBox) emptyBox.textContent = '';
       return;
     }
-    var url = '/products/flash-intel/source-event-meta?event=' + encodeURIComponent(eventRef);
+    var url = SCRIPT_ROOT + '/products/flash-intel/source-event-meta?event=' + encodeURIComponent(eventRef);
     if (serverId) {
       url += '&server=' + encodeURIComponent(serverId);
     }
@@ -1043,7 +1043,7 @@
     textarea.value = combined.join('\n');
   }
 
-  /* Wire up after the DOM is ready — use event delegation in case the
+  /* Wire up after the DOM is ready: use event delegation in case the
      galaxy multiselect checkboxes are rendered after this script runs. */
   document.addEventListener('change', function(e) {
     if (e.target && e.target.name === 'mitre_attack_techniques') {

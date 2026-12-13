@@ -118,7 +118,8 @@ def get_draft(uuid: str):
 
 def find_draft(source_uuid: str):
     """The draft of an article event, or None: the newest extraction whose
-    record names that event."""
+    record names that event. Raises ExtractionError when MISP cannot say, since
+    taking that for no draft would make a second one beside the reviewed one."""
     try:
         # The tags are local, which MISP leaves out of the events it finds for
         # a key with sync permission unless it is asked for them.
@@ -126,17 +127,16 @@ def find_draft(source_uuid: str):
                                           excludeLocalTags=False, pythonify=True)
     except Exception as exc:
         logger.warning("article extraction: could not ask MISP for the draft of %s: %s", source_uuid, exc)
-        return None
+        found = None
     if not isinstance(found, list):
-        return None
+        raise ExtractionError("MISP could not say whether this article has a draft already. Try again.")
     drafts = [e for e in found if misp_store._obj_attr(misp_store._get_obj(e, OBJECT), "source-uuid") == source_uuid]
     return max(drafts, key=lambda e: int(e.id or 0), default=None)
 
 
 def running_job(source_uuid: str):
     """The extraction job of an article event that is still going, or None."""
-    job = job_store.in_flight_for(source_uuid, JOB_ACTION)
-    return job if job and not job_store.stalled(job) else None
+    return job_store.in_flight_for(source_uuid, JOB_ACTION)
 
 
 def state_tag(event) -> str:
@@ -714,7 +714,7 @@ def _write_draft(misp, source_event, article, blocks, cands, source, extraction,
     new.extends_uuid = source_event.uuid
     for name in tlp + context:
         new.add_tag(name)
-    misp_store._add_event(misp, new, local_tags=[TAG_RECORD, TAG_REVIEW] + local, label="create the extraction draft")
+    misp_store._add_event(misp, new, local_tags=[TAG_RECORD, TAG_REVIEW] + local, label="extraction draft")
     try:
         event = misp.get_event(uuid, pythonify=True)
         state = {"extraction": extraction, "blocks": blocks, "candidates": cands, "source": source, "made": {},

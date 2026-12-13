@@ -181,13 +181,14 @@ def in_flight_for(entity_id: str, action: str) -> dict | None:
     Jobs that write to one product put its uuid in `entity`, so a caller can
     tell whether something is already running against it before starting a
     second one, and a page can say so to whoever is looking at it. The action
-    matters: a briefing being drafted is not a briefing being delivered.
+    matters: a briefing being drafted is not a briefing being delivered. A job
+    left running by a restart is stalled and does not count.
     """
     if not entity_id:
         return None
     for job in list_jobs():
         if (job.get("entity") == entity_id and job.get("action") == action
-                and job.get("status") in IN_FLIGHT):
+                and job.get("status") in IN_FLIGHT and not stalled(job)):
             return job
     return None
 

@@ -41,9 +41,6 @@ ANALYSE_ACTION = "report-story-context"
 _WRITING = (JOB_ACTION, AI_ACTION, CREATE_ACTION)
 _AI_STEPS = [{"id": "split", "label": "Name and classify the stories", "state": "pending"},
              {"id": "context", "label": "Read the context of each story", "state": "pending"}]
-# A request this much over the PDF's limit is refused before it is read: the
-# rest of the form is a few fields.
-_FORM_SLACK = 1024 * 1024
 
 
 def _manual_sources() -> list:
@@ -140,9 +137,6 @@ def _start_import(sources: dict):
     """Check the form and start the import job. Returns the redirect to the
     job's progress, or None after flashing what is wrong."""
     limit = report_document.max_mb()
-    if (request.content_length or 0) > limit * 1024 * 1024 + _FORM_SLACK:
-        flash(f"The PDF is larger than {limit} MB.", "warning")
-        return None
     form = request.form
     source = (form.get("source") or "").strip()
     provider = " ".join((form.get("provider") or "").split())[:120]

@@ -239,7 +239,8 @@ def technique_id(value) -> str:
 
 
 def _int(value):
-    if isinstance(value, str) and value.strip().isdigit():
+    # isdigit() also takes "²", which int() refuses.
+    if isinstance(value, str) and value.strip().isdecimal():
         value = int(value)
     return value if type(value) is int else None
 

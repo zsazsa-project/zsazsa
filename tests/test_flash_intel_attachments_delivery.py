@@ -48,6 +48,11 @@ class DispatchCarriesAttachments(unittest.TestCase):
         _mail, mm = self._send("mm1")
         self.assertNotIn("attachments", mm.call_args.kwargs)
 
+    def test_mattermost_is_told_the_alert_s_tlp(self):
+        """It had only an id to go on, so a split alert's later parts had no TLP."""
+        _mail, mm = self._send("mm1")
+        self.assertEqual(mm.call_args.kwargs["tlp"], "amber")
+
     def test_an_alert_without_files_still_sends(self):
         fia = SimpleNamespace(fia_id="FIA-00042", uuid="u" * 36, tlp="amber")
         stakeholder = SimpleNamespace(name="Acme", notification_channels=["em1"])

@@ -4,7 +4,9 @@ An installation that collects only from other MISP servers leaves MISP_URL and
 MISP_KEY empty. Pins two things: a scraper that is absent or unreachable must
 not take the other sources down with it (issue #29, where events from a second
 MISP server could not be added to a daily briefing), and the source lists, the
-generated config and the product source markers must all leave it out.
+generated config and the product source markers must all leave it out. The
+collection cache drops the events of a source no longer configured, the
+scraper or another MISP server.
 
     python -m unittest tests.test_optional_scraper
 """
@@ -68,22 +70,30 @@ class SourceClients(unittest.TestCase):
         source went with it."""
         with mock.patch.object(misp_store, "_scraper_misp",
                                side_effect=PyMISPError("connection refused")), \
-             mock.patch("pymisp.PyMISP", return_value=mock.Mock()), \
+             mock.patch.object(misp_store, "PyMISP", return_value=mock.Mock()), \
              mock.patch.object(misp_store, "_misp", return_value=mock.Mock()):
             self.assertEqual(self.ids(), ["community", "webapp"])
+
+    def test_a_server_is_asked_with_a_timeout(self):
+        """Without one, a server that stopped answering held the page for good."""
+        with mock.patch.object(misp_store, "_scraper_misp", return_value=mock.Mock()), \
+             mock.patch.object(misp_store, "PyMISP", return_value=mock.Mock()) as client, \
+             mock.patch.object(misp_store, "_misp", return_value=mock.Mock()):
+            self.ids()
+        self.assertEqual(client.call_args.kwargs["timeout"], misp_store.HTTP_TIMEOUT)
 
     def test_an_unconfigured_scraper_is_left_out_without_being_contacted(self):
         with mock.patch.object(misp_store.config, "MISP_URL", ""), \
              mock.patch.object(misp_store.config, "MISP_KEY", ""), \
              mock.patch.object(misp_store, "_scraper_misp") as scraper, \
-             mock.patch("pymisp.PyMISP", return_value=mock.Mock()), \
+             mock.patch.object(misp_store, "PyMISP", return_value=mock.Mock()), \
              mock.patch.object(misp_store, "_misp", return_value=mock.Mock()):
             self.assertEqual(self.ids(), ["community", "webapp"])
             scraper.assert_not_called()
 
     def test_a_configured_scraper_is_still_tried_first(self):
         with mock.patch.object(misp_store, "_scraper_misp", return_value=mock.Mock()), \
-             mock.patch("pymisp.PyMISP", return_value=mock.Mock()), \
+             mock.patch.object(misp_store, "PyMISP", return_value=mock.Mock()), \
              mock.patch.object(misp_store, "_misp", return_value=mock.Mock()):
             self.assertEqual(self.ids(), ["scraper", "community", "webapp"])
 
@@ -95,7 +105,7 @@ class SourceClients(unittest.TestCase):
              mock.patch.object(misp_store.config, "MISP_URL", "https://webapp.example.org"), \
              mock.patch.object(misp_store.config, "MISP_KEY", "wk"), \
              mock.patch.object(misp_store, "_scraper_misp") as scraper, \
-             mock.patch("pymisp.PyMISP", return_value=mock.Mock()), \
+             mock.patch.object(misp_store, "PyMISP", return_value=mock.Mock()), \
              mock.patch.object(misp_store, "_misp", return_value=mock.Mock()):
             self.assertEqual(self.ids(), ["community", "webapp"])
             scraper.assert_not_called()
@@ -126,7 +136,7 @@ class BriefingSeeding(unittest.TestCase):
         client.get_event.return_value = _event(uuid)
         client.get_event_reports.return_value = []
 
-        with mock.patch("pymisp.PyMISP", return_value=client), \
+        with mock.patch.object(misp_store, "PyMISP", return_value=client), \
              mock.patch.object(misp_store, "_misp", return_value=mock.Mock()), \
              self.app.test_request_context():
             stories = daily_briefing._seed_stories([f"{uuid}|community"])
@@ -343,7 +353,9 @@ class CachedScraperEvents(unittest.TestCase):
                         mock.patch.object(collection_cache, "refresh_indicator_stats"),
                         mock.patch.object(collection_cache, "refresh_extractions"),
                         mock.patch.object(collection_cache, "locate_ips"),
-                        mock.patch.object(collection_cache, "_manual_sources", return_value=[])):
+                        mock.patch.object(collection_cache, "_manual_sources", return_value=[]),
+                        mock.patch.object(collection_cache, "refresh_source",
+                                          return_value={"events": 0, "new": 0, "error": ""})):
             patcher.start()
             self.addCleanup(patcher.stop)
         collection_cache.init_db()
@@ -367,18 +379,26 @@ class CachedScraperEvents(unittest.TestCase):
         self.assertEqual(self.remaining(), ["community"])
         self.assertNotIn("scraper", collection_cache.get_source_status())
 
-    def test_the_sweep_drops_them_once_the_scraper_is_unconfigured(self):
-        with mock.patch.object(collection_cache, "_build_sources", return_value=[]), \
-             mock.patch.object(collection_cache.config, "MISP_URL", ""), \
-             mock.patch.object(collection_cache.config, "MISP_KEY", ""):
+    def sweep(self, *configured):
+        sources = [{"id": source_id, "label": source_id} for source_id in configured]
+        with mock.patch.object(collection_cache, "_build_sources", return_value=sources):
             collection_cache._sweep()
+
+    def test_the_sweep_drops_them_once_the_scraper_is_unconfigured(self):
+        self.sweep("community")
         self.assertEqual(self.remaining(), ["community"])
+        self.assertNotIn("scraper", collection_cache.get_source_status())
 
     def test_the_sweep_keeps_them_while_the_scraper_is_configured(self):
-        pin_config(self, MISP_URL="https://s.example.org", MISP_KEY="sk")
-        with mock.patch.object(collection_cache, "_build_sources", return_value=[]):
-            collection_cache._sweep()
+        self.sweep("scraper", "community")
         self.assertEqual(self.remaining(), ["community", "scraper"])
+
+    def test_a_server_deleted_or_switched_off_goes_too(self):
+        """Only the scraper and manual sources were pruned, so a removed
+        server's events stayed, and the map kept sending their addresses
+        to ip.circl.lu."""
+        self.sweep("scraper")
+        self.assertEqual(self.remaining(), ["scraper"])
 
 
 class ScopePreviewSources(unittest.TestCase):

@@ -367,7 +367,7 @@ def filter_events_by_org(events, org_filter_type: str, org_filter: set):
 
 
 def event_cves(event) -> list[str]:
-    """CVE IDs carried by an event, in the order found and without duplicates.
+    """The CVE IDs of an event, in the order found and without duplicates.
 
     Read from the vulnerability attributes, on the event and on its objects, and
     only failing those from the title, which is where a scraped article often
@@ -417,7 +417,7 @@ def _extract_row(e, source_id: str) -> dict:
         org_name = getattr(org_obj, "name", "") or ""
     if orgc_obj:
         orgc_name = getattr(orgc_obj, "name", "") or ""
-    # An event carries its soft-deleted reports too; those are not shown anywhere,
+    # An event has its soft-deleted reports too; those are not shown anywhere,
     # so leave them out of the count and the AI-summary marker.
     reports = _live(getattr(e, "event_reports", []) or [])
     names = [getattr(r, "name", "") or "" for r in reports]
@@ -625,11 +625,12 @@ def cached_source_ids() -> list:
     return ids
 
 
-def partner_tag_filter(misp, src: dict):
+def partner_tag_filter(misp, src: dict, also: tuple = ()):
     """The tags a configured MISP server source is searched with, or None: its
-    any-of tags, with the all-of and none-of ones when it has them."""
+    any-of tags, with the all-of and none-of ones when it has them. ``also``
+    are tags every event must have on top of those."""
     tags_or = src.get("tags") or []
-    tags_and = src.get("tags_and") or []
+    tags_and = [*(src.get("tags_and") or []), *also]
     tags_not = src.get("tags_not") or []
     if tags_and or tags_not:
         return misp.build_complex_query(or_parameters=tags_or or None, and_parameters=tags_and or None,
@@ -787,7 +788,7 @@ def refresh_source(src: dict) -> dict:
                         rows.append(_extract_row(e, source_id))
                 if not error and src.get("since_days"):
                     del kwargs["date_from"]
-                    kwargs["tags"] = [TLR_QUEUE_TAG]
+                    kwargs["tags"] = partner_tag_filter(misp, src, also=(TLR_QUEUE_TAG,))
                     queued, error = _queued_beyond_window(misp, kwargs)
                     _add_missing_rows(rows, filter_events_by_org(queued, org_filter_type, org_filter), source_id)
             except Exception as exc:
@@ -1004,14 +1005,11 @@ def _sweep():
         manual = None
     sources += manual or []
 
-    # Nothing refreshes a source that is gone, so its rows would sit here, and
-    # the scope previews and the reports would keep finding them. A manual
-    # source is only pruned when the registry was read in full: one bad call
-    # must not empty the cache.
-    if not scraper_enabled():
-        forget_source("scraper")
-    if manual is not None:
-        _forget_removed_manual_sources({s["id"] for s in manual})
+    # Nothing refreshes a source that is gone or switched off, so its rows
+    # would sit here, and the scope previews, the reports and the map would
+    # keep finding them. A manual source is only pruned when the registry was
+    # read in full: one bad call must not empty the cache.
+    _forget_removed_sources({s["id"] for s in sources}, manual_read=manual is not None)
 
     report(status="running", message=f"Refreshing {len(sources)} source(s)...")
     events = new = failures = 0
@@ -1252,21 +1250,22 @@ def forget_source(source_id: str) -> None:
         logger.warning("forget_source failed for %s: %s", source_id, exc)
 
 
-def _forget_removed_manual_sources(listed: set) -> None:
-    """Drop the cached rows of every manual source not in ``listed``: one that
-    was deleted, renamed or switched off."""
+def _forget_removed_sources(listed: set, manual_read: bool) -> None:
+    """Drop the cached rows of every source not in ``listed``: a server that was
+    deleted or switched off, the scraper when it is off, and a manual source
+    that was deleted, renamed or switched off, the last only when the manual
+    sources were read in full (``manual_read``)."""
     try:
         with _db() as conn:
-            rows = conn.execute(
-                "SELECT source_id FROM events WHERE source_id LIKE 'manual-%'"
-                " UNION SELECT source_id FROM source_status WHERE source_id LIKE 'manual-%'"
-            ).fetchall()
+            rows = conn.execute("SELECT source_id FROM events UNION SELECT source_id FROM source_status").fetchall()
     except Exception as exc:
-        logger.warning("collection cache: could not read the cached manual sources: %s", exc)
+        logger.warning("collection cache: could not read the cached sources: %s", exc)
         return
     for row in rows:
-        if row["source_id"] not in listed:
-            forget_source(row["source_id"])
+        source_id = row["source_id"]
+        if source_id in listed or (source_id.startswith("manual-") and not manual_read):
+            continue
+        forget_source(source_id)
 
 
 def unflag_event(uuid: str) -> None:
