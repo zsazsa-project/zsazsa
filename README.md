@@ -463,7 +463,7 @@ Match on the subject here. IT-ISAC sends through FIRST's `first-news` list, so `
 
 ### Example: adding Kraven Security to an existing mailbox
 
-Add a source in the same way, with the parser `Kraven Security`. Kraven Security sends through Substack, and its weekly post is the one titled *Triaging the Week*, so match on that subject (`Triaging the Week`) and leave the senders empty. A story's link is a Substack redirect that the scraper follows to the article, so zsazsa cannot tell from the link alone whether it collected a story already. A mail forwarded to the mailbox works, whether your mail provider forwards it automatically or you forward it inline. Pasting the whole mail, headers included, into the importer works as well, but a mail forwarded as an attachment does not.
+Add a source in the same way, with the parser `Kraven Security`. Kraven Security sends through Substack, and its weekly post is the one titled *Triaging the Week*, so match on that subject (`Triaging the Week`) and leave the senders empty. A story's link is a Substack redirect that the scraper follows to the article, so zsazsa cannot tell from the link alone whether it collected a story already. zsazsa drops the subscriber's token (`?j=`) from that link before it goes to the scraper or into MISP; the archived mail itself still has it. A mail forwarded to the mailbox works, whether your mail provider forwards it automatically or you forward it inline. Pasting the whole mail, headers included, into the importer works as well, but a mail forwarded as an attachment does not.
 
 ## MCP server
 

@@ -13,6 +13,7 @@ writing a parser and registering it in PARSERS.
 
 import email
 import re
+import urllib.parse
 
 from core import imap_collector
 
@@ -447,6 +448,17 @@ def _kraven_report_title(text: str) -> str:
     return match.group(1).replace("-", " ").capitalize() if match else ""
 
 
+def _kraven_link(token: str) -> str:
+    """A story link without the subscriber's token. Substack's redirect ends in
+    ?j=, which names the reader, and works the same without it, while the link
+    goes into MISP events that are shared."""
+    url = _clean_url(token)
+    parts = urllib.parse.urlsplit(url)
+    if parts.hostname == "substack.com" and parts.path.startswith("/redirect/"):
+        return urllib.parse.urlunsplit(parts._replace(query=""))
+    return url
+
+
 def _kraven_title_and_rest(story: str, link: re.Match | None) -> tuple[str, str]:
     """The title of a story, and what follows it: "(Publisher) - summary"."""
     if link:
@@ -486,8 +498,8 @@ def _kraven_article(story: str, section: str) -> dict | None:
         "priority_label": "",
         "priority_key": "",
         "relevance": "",
-        "primary_url": _clean_url(link.group()) if link else "",
-        "related_urls": [_clean_url(u) for u in _URL_RE.findall(hunting)],
+        "primary_url": _kraven_link(link.group()) if link else "",
+        "related_urls": [_kraven_link(u) for u in _URL_RE.findall(hunting)],
     }
 
 

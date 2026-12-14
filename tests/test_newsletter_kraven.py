@@ -145,6 +145,20 @@ class Boundaries(unittest.TestCase):
         text = "Theme 1: A\nStories\nA title [ https://example.org/a ] (Pub) - Summary.\n"
         self.assertEqual(parsers.parse(SOURCE, text)["articles"], [])
 
+    def test_the_subscriber_token_is_dropped_from_a_substack_link(self):
+        """A real mail's links end in ?j=, which names the subscriber. The redirect
+        works without it, and the link is stored in MISP events that are shared."""
+        text = ("Theme 1: A\nStories\n\U0001F5DE A title [ https://substack.com/redirect/abc-123?j=eyJ1IjoxMjN9 ] "
+                "(Pub) - Summary. \U0001F50E Threat Hunting Package "
+                "[ https://substack.com/redirect/def-456?j=eyJ1IjoxMjN9 ]\n")
+        article = parsers.parse(SOURCE, text)["articles"][0]
+        self.assertEqual(article["primary_url"], "https://substack.com/redirect/abc-123")
+        self.assertEqual(article["related_urls"], ["https://substack.com/redirect/def-456"])
+
+    def test_a_link_elsewhere_keeps_its_query(self):
+        text = "Theme 1: A\nStories\n\U0001F5DE A title [ https://example.org/a?id=7 ] (Pub) - Summary.\n"
+        self.assertEqual(parsers.parse(SOURCE, text)["articles"][0]["primary_url"], "https://example.org/a?id=7")
+
     def test_empty_input_does_not_raise(self):
         self.assertEqual(parsers.parse(SOURCE, "")["articles"], [])
 
