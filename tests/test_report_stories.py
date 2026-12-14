@@ -603,7 +603,7 @@ class Landscape(unittest.TestCase):
             llm.draft_landscape_trends("Q1", [{"title": "E"}],
                                        [{"title": "D", "stories": [{"kind": "watch-list", "summary": "s"}]}],
                                        {"watch-list": "Actors to keep an eye on.", "outlook": "Forecasts."})
-        sent = json.loads(call.call_args.args[1])
+        sent = json.loads(call.call_args.args[1].split(llm._UNTRUSTED_FENCE)[1])
         self.assertEqual((sent["events"], sent["documents"][0]["title"]), ([{"title": "E"}], "D"))
         # What a kind Settings added means, for the kinds of the stories sent.
         self.assertEqual(sent["kinds"], {"watch-list": "Actors to keep an eye on."})

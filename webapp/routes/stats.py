@@ -4,7 +4,7 @@ import logging
 from collections import Counter
 from datetime import date, datetime, timezone
 
-from flask import Blueprint, Response, jsonify, render_template, request
+from flask import Blueprint, Response, flash, jsonify, render_template, request
 
 from analyser.relevance import focus_names
 from webapp import audit, collection_plan, misp_store, pewpew
@@ -83,6 +83,9 @@ def _program_metrics(pirs, girs, stakeholders):
     events = misp_store._search_all(misp_store._misp(), tags=[f'{PRODUCT_TAG_PREFIX}"%"'],
                                     metadata=False, pythonify=True)
     if isinstance(events, dict):
+        # Counted as none, the products and the coverage they give would read as nil.
+        logger.warning("MISP search for products failed: %s", events.get("errors") or events)
+        flash("MISP could not be searched for products, so they are not counted below.", "warning")
         events = []
 
     pir_ids = {p.pir_id for p in pirs if p.pir_id}

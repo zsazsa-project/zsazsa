@@ -239,7 +239,8 @@ def technique_id(value) -> str:
 
 
 def _int(value):
-    if isinstance(value, str) and value.strip().isdigit():
+    # isdigit() also takes "²", which int() refuses.
+    if isinstance(value, str) and value.strip().isdecimal():
         value = int(value)
     return value if type(value) is int else None
 
@@ -580,7 +581,8 @@ def diamond_markdown(extraction: dict, blocks: list, source: dict) -> str:
                 lines.append("The article states none.")
             for i in values:
                 block = by_id.get(i["block"])
-                what = f"{i['kind']}, {i['assertion']}" + (f", {i['role']}" if i.get("role") else "")
+                how = "added by the analyst" if i.get("added") else i["assertion"]
+                what = f"{i['kind']}, {how}" + (f", {i['role']}" if i.get("role") else "")
                 lines.append(f"- **{_md(i['value'])}** ({_md(what)})" + (f", block {i['block']}" if block else ""))
                 if block:
                     lines.append(f"  > {_md(_shorten(block['text'], _QUOTE_CHARS))}")

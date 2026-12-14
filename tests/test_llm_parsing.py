@@ -437,6 +437,11 @@ class UntrustedInput(unittest.TestCase):
             lambda: llm.draft_briefing_story(marker),
             lambda: llm.detect_story_overlaps([{"title": "t", "content": marker}]),
             lambda: llm.compare_stories({"title": "t", "content": marker}, [{"title": "e", "content": ""}]),
+            # These four sent the article as it was.
+            lambda: llm.summarise_report(marker, event_info="Title"),
+            lambda: llm.draft_vea_sections("CVE-2026-1", article_content=marker),
+            lambda: llm.draft_landscape_trends("2026 Q4", [{"info": marker}]),
+            lambda: llm.review_product_draft("fia", "A draft", marker),
         ]
         for call in cases:
             user = self._user_message_passed_to(call)

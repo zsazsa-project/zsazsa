@@ -81,7 +81,7 @@
       <div class="card-body">
         <ul class="mb-0 small">
           {% for a in reference_attrs %}
-          <li><a href="{{ a.value | e }}" target="_blank" rel="noopener">{{ a.value }}</a>
+          <li>{% if a.value.startswith(('https://', 'http://')) %}<a href="{{ a.value }}" target="_blank" rel="noopener noreferrer">{{ a.value }}</a>{% else %}{{ a.value }}{% endif %}
             {% if a.comment %}<span class="text-muted ms-1">({{ a.comment }})</span>{% endif %}
           </li>
           {% endfor %}

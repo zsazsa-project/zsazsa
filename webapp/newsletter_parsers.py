@@ -5,7 +5,7 @@ Each parser turns a newsletter into a list of article dicts so the importer can
 show them for selection. The same edition reaches a parser in several shapes: the
 mailing list's own plain text, a copy pasted out of a mail client, a forward
 (traditional or Apple Mail style), and the Markdown the collector produces when a
-message carries no plain-text part at all. They differ only in decoration, so the
+message has no plain-text part at all. They differ only in decoration, so the
 ETDA parser classifies every line before matching anything. Parsing is pure text
 work; nothing here touches MISP or the network. New newsletters are added by
 writing a parser and registering it in PARSERS.
@@ -54,7 +54,7 @@ _FWD_HEADER_RE = re.compile(
     r'^(From|Date|Subject|To|Sent|Cc|Reply-To|Delivered-To|Return-Path'
     r'|Begin forwarded message)\b', re.IGNORECASE)
 
-# Markdown decoration, as it arrives when a message carried no plain-text part and
+# Markdown decoration, as it arrives when a message had no plain-text part and
 # the collector converted its HTML instead: headings, bullets, table rows, emphasis
 # around a field label, and backslash-escaped punctuation.
 _ATX_RE = re.compile(r'^(#{1,6})\s+(.*)$')

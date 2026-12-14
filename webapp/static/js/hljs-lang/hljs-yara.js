@@ -1,5 +1,5 @@
 /**
- * hljs-yara.js — highlight.js language definition for YARA rules.
+ * hljs-yara.js: highlight.js language definition for YARA rules.
  *
  * Ported from the Rulezet project (github.com/ngsoti/rulezet-core,
  * AGPL-3.0), so a rule looks the same in zsazsa's rule viewer as on Rulezet.
@@ -18,7 +18,7 @@ export default function yaraLanguage(hljs) {
     }
 
     const HEX_STRING = {
-        // { 4D 5A ?? ?? [4-8] E8 } — wildcard/jump bytes and nested comments
+        // { 4D 5A ?? ?? [4-8] E8 }, wildcard/jump bytes and nested comments
         className: 'string',
         begin: /\{/,
         end: /\}/,

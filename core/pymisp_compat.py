@@ -4,7 +4,7 @@ PyMISP refuses a distribution or a sharing group on a cluster flagged `default`.
 Good for a cluster you build to send, but from_dict also parses what
 comes back, and MISP serves every default cluster with a distribution. The check
 was dead code until a missing comma was fixed in 2.5.34.2 (MISP/PyMISP#1459),
-and since then nothing carrying a galaxy can be pythonified.
+and since then nothing with a galaxy can be pythonified.
 
 Only a PyMISP that refuses them is patched, a fixed release is left alone.
 """

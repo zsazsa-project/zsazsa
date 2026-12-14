@@ -16,7 +16,7 @@
           <label class="target{{ ' is-picked' if loop.first }}">
             <input class="form-check-input" type="radio" name="xr-target" value="{{ t.id }}"{{ ' checked' if loop.first }}
                    data-own="{{ 'true' if t.own else 'false' }}" data-here="{{ 'true' if t.here else 'false' }}">
-            <span><b>{{ t.label }}</b><small>{{ t.url }}{{ " · zsazsa's own" if t.own else ' · Allow pushing extracted events is on' }}</small>
+            <span><b>{{ t.label }}</b><small>{{ t.url }}{{ " · zsazsa's own" if t.own else ' · Allow pushing extracted events is on' }}{{ ", with zsazsa's header and source tag" if t.credit }}</small>
               <span class="t-note" data-target-note="{{ t.id }}"></span></span>
           </label>
           {% else %}

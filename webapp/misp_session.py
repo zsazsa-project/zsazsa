@@ -262,7 +262,7 @@ def get_misp_user(session_id):
         return None
 
     user = session.get("Auth", {}).get("User")
-    if not user or user.get("disabled"):
+    if not user or user.get("disabled") in (True, 1, "1"):
         return None
 
     return user

@@ -1,5 +1,5 @@
 /**
- * hljs-toml.js — highlight.js language definition for TOML (Elastic
+ * hljs-toml.js: highlight.js language definition for TOML (Elastic
  * Security detection rules).
  *
  * Ported from the Rulezet project (github.com/ngsoti/rulezet-core,
@@ -15,7 +15,7 @@
  */
 export default function tomlLanguage(hljs) {
     // Triple-quoted multi-line strings (description/note/setup/query in a
-    // real Elastic rule are almost always written this way) — must be
+    // real Elastic rule are almost always written this way), must be
     // tried before the single-line string modes below, or the first `"`
     // of `"""` would be misread as opening (and immediately re-closing)
     // an empty single-line string.
@@ -60,20 +60,20 @@ export default function tomlLanguage(hljs) {
         begin: /\b(?:true|false)\b/,
     }
 
-    // [table] and [[array.of.tables]] section headers — matched by shape
+    // [table] and [[array.of.tables]] section headers, matched by shape
     // (bracketed bare dotted path) rather than line position, since
     // highlight.js tests `^`/`$` against the remaining unconsumed suffix of
     // the source (not each real line), which swallows the newline before
     // the next token into whichever mode matches next. A real array value
-    // never looks like this — it holds quoted strings/numbers/commas, not
-    // a single bare dotted identifier — so no anchoring is needed at all.
+    // never looks like this: it holds quoted strings/numbers/commas, not
+    // a single bare dotted identifier, so no anchoring is needed at all.
     const SECTION = {
         className: 'section',
         begin: /\[{1,2}[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\]{1,2}/,
         relevance: 10,
     }
 
-    // A bare/quoted key immediately followed by '=' — key = value. No
+    // A bare/quoted key immediately followed by '=': key = value. No
     // line-start anchor for the same reason as SECTION above; safe
     // without one since this only ever matches at the top level (any
     // "word =" sequence inside a string is already consumed whole by the

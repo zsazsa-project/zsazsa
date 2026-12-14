@@ -64,12 +64,13 @@ class AutoMode(unittest.TestCase):
 
     source = {"name": "ETDA", "parser": "ETDA CTI Robot", "mode": "auto"}
 
-    def ingest(self, counts, public=True):
+    def ingest(self, counts, public=True, refused=None):
         with mock.patch.object(run_imap_collector.newsletter_ingest, "is_safe_public_url",
                                return_value=public), \
              mock.patch.object(run_imap_collector.misp_store, "create_newsletter_event",
                                return_value="event-uuid") as archive, \
-             mock.patch.object(run_imap_collector.misp_store, "mark_newsletter_pending") as pending, \
+             mock.patch.object(run_imap_collector.misp_store, "mark_newsletter_pending",
+                               side_effect=refused) as pending, \
              mock.patch.object(run_imap_collector.newsletter_ingest, "publish_articles",
                                return_value=counts) as publish:
             run_imap_collector._ingest_message(self.source, NEWSLETTER)
@@ -96,6 +97,15 @@ class AutoMode(unittest.TestCase):
                 {"published": 0, "failed": 1, "no_subscriber": 0, "refused": 1})
         pending.assert_called_once_with("event-uuid")
         self.assertIn("1 failed, 1 refused", captured.output[0])
+
+    def test_a_refused_review_tag_does_not_send_the_mail_round_again(self):
+        """The newsletter is archived by then, so another run would archive it
+        and push its links a second time, and again on every run after."""
+        with self.assertLogs(run_imap_collector.logger, level="ERROR") as captured:
+            _publish, pending = self.ingest({"published": 0, "failed": 0, "no_subscriber": 0, "refused": 1},
+                                            refused=RuntimeError("tag zsazsa:newsletter-status: 403"))
+        pending.assert_called_once_with("event-uuid")
+        self.assertIn("could not be left for review", captured.output[0])
 
 
 class PollMailbox(unittest.TestCase):

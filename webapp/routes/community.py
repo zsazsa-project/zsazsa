@@ -56,6 +56,8 @@ def organisations_delete(uuid):
         flash(f'Organisation "{name}" removed.', "info")
     except ValueError as exc:
         flash(str(exc), "warning")
+    except RuntimeError as exc:
+        flash(f'Organisation "{name}" not removed: MISP could not list the stakeholders ({exc}).', "warning")
     return redirect(url_for("community.organisations"))
 
 

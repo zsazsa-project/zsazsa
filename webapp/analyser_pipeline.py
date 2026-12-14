@@ -413,7 +413,7 @@ def _common_candidate_events(reading: Reading, progress=None, title_exclusions=N
     reports_cache: dict[str, list] = {}
     event_decisions: list[dict] = []
     # An analyst follows these up: the analyser leaves them open, whatever it finds.
-    followed = collection_cache.get_flagged_uuids() if events else set()
+    followed = _followed(events) if events else set()
 
     filter_msg = "Filtering hard negatives (HTTP errors / empty reports)"
     if title_exclusions:
@@ -632,6 +632,14 @@ def _declined_by_advisories(found, event, state: dict, check) -> tuple[str, str]
     return "declined", f"advisory: {_no_advisory(declined, cves, collection_cache.event_cves(event))}"
 
 
+def _followed(events) -> set:
+    """The events an analyst follows up. The cache's flags come from the tag,
+    and the events were read with their local tags, so a cache that is new or
+    was lost does not hide one."""
+    tag = collection_cache.followup_tag()
+    return collection_cache.get_flagged_uuids() | {e.uuid for e in events if misp_store._event_has_tag(e, tag)}
+
+
 def _close_declined(found, judge: Judge | None, reading: Reading, running: str, progress=None) -> int:
     """Reject the events this run read that no product wants, and return how many.
 
@@ -650,7 +658,7 @@ def _close_declined(found, judge: Judge | None, reading: Reading, running: str, 
     _emit(progress, "close-events", "in_progress", "Closing the events no product wants...")
     in_products = (misp_store.flash_intel_source_uuids() | misp_store.briefing_source_uuids()
                    | misp_store.vea_source_uuids())
-    followed = collection_cache.get_flagged_uuids()
+    followed = _followed(candidates)
     check = None
     if getattr(config, "ANALYSER_VULNERABILITY_ADVISORIES", False):
         try:
@@ -898,7 +906,7 @@ def _write_briefing(draft, existing: list[dict], stories: list[dict], story_even
             "review_state": misp_store.BRIEFING_REVIEW_DRAFT,
             "vendor": _deduplicate_vendors([v.strip() for s in stories for v in s.get("vendor", []) if v.strip()]),
             "stories": stories,
-        })
+        }, creator="analyser")
         message = f"Daily briefing draft created with {len(stories)} stories."
     return briefing_uuid, message
 
@@ -1405,7 +1413,7 @@ def run_vea_action(reading: Reading, progress=None) -> dict:
         data = _advisory_data(found, event, summary, advise, audience)
         _emit(progress, "create-drafts", "in_progress", f"Writing the advisory on {(event.info or event.uuid)[:80]}...")
         try:
-            _uuid, vea_id = misp_store.create_vea(data)
+            _uuid, vea_id = misp_store.create_vea(data, creator="analyser")
         except Exception as exc:
             # One that MISP refuses should not hold up the others, now or on
             # every run after.

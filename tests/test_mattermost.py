@@ -1,8 +1,9 @@
 """Tests for the Mattermost notifier.
 
-Covers the two things that are easy to get wrong when a product is posted: the
-message splitter must not lose or truncate content, and a failing webhook must
-not write its own secret into the log.
+Covers what is easy to get wrong when a product is posted: the message
+splitter must not lose or truncate content, every part of a split message
+names the product's TLP, and a failing webhook must not write its own secret
+into the log.
 
     python -m unittest tests.test_mattermost
 """
@@ -17,7 +18,7 @@ import requests
 
 from notifier import mattermost
 
-_PART_HEADING = re.compile(r"^\*\*Part \d+/\d+\*\*\n\n")
+_PART_HEADING = re.compile(r"^\*\*Part \d+/\d+\*\*( \| \*\*TLP:[A-Z+]+\*\*)?\n\n")
 
 
 class Chunking(unittest.TestCase):
@@ -29,8 +30,8 @@ class Chunking(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def _send(self, body):
-        mattermost._chunk_and_send([{"url": "https://mm.test/hooks/x"}], body, "label")
+    def _send(self, body, tlp=""):
+        mattermost._chunk_and_send([{"url": "https://mm.test/hooks/x"}], body, "label", tlp)
         return [_PART_HEADING.sub("", chunk) for chunk in self.sent]
 
     def test_a_short_message_goes_out_whole(self):
@@ -48,10 +49,31 @@ class Chunking(unittest.TestCase):
 
     def test_the_part_heading_still_leaves_the_chunk_within_budget(self):
         self.sent.clear()
-        self._send("z" * 9000)
+        self._send("z" * 9000, "amber+strict")
         self.assertGreater(len(self.sent), 1)
         for chunk in self.sent:
             self.assertLessEqual(len(chunk), 3500)
+
+    def test_every_part_of_a_split_product_names_its_tlp(self):
+        """The classification line was in the first part only, so a later
+        part forwarded on its own had no marking at all."""
+        self._send("**Classification:** tlp:red\n\n" + "\n\n".join("y" * 1000 for _ in range(8)), "red")
+        self.assertGreater(len(self.sent), 1)
+        for chunk in self.sent:
+            self.assertRegex(chunk, r"^\*\*Part \d+/\d+\*\* \| \*\*TLP:RED\*\*\n\n")
+
+    def test_each_product_hands_its_tlp_to_the_splitter(self):
+        product = mock.Mock(tlp="amber", date="2026-12-12", title="", feed_id="F", name="", vea_id="V",
+                            cve_id="", der_id="D", tlr_id="T", tap_id="P")
+        with mock.patch.object(mattermost, "_active_webhooks", return_value=[{"url": "https://mm.test/hooks/x"}]), \
+             mock.patch.object(mattermost, "_chunk_and_send", return_value=True) as send:
+            for sender in (mattermost.send_daily_briefing_notification, mattermost.send_indicator_feed_notification,
+                           mattermost.send_vea_notification, mattermost.send_detection_eng_request_notification,
+                           mattermost.send_threat_landscape_report_notification,
+                           mattermost.send_threat_actor_profile_notification):
+                sender(product, "body")
+            mattermost.send_flash_intel_alert(mock.Mock(id="1"), "FIA-1", "body", tlp="amber")
+        self.assertEqual([call.args[3] for call in send.call_args_list], ["amber"] * 7)
 
 
 class WebhookSecrets(unittest.TestCase):

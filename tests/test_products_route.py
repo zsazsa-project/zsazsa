@@ -1,7 +1,8 @@
 """Regression coverage for the products page: product type mapping, titles, the PIR
 filter and the menu the product pages sit under. The overview has the TLP and
 workflow state in columns, the newest four of a type with the rest behind "Show
-all", and links to each type's list that keep the path zsazsa is served under.
+all", and links to each type's list that keep the path zsazsa is served under. A search
+MISP refuses is said, rather than listed as no products.
 
     python -m unittest tests.test_products_route
 """
@@ -14,7 +15,7 @@ from unittest import mock
 
 import config
 from bs4 import BeautifulSoup
-from flask import Flask
+from flask import Flask, get_flashed_messages
 from pymisp import MISPEvent, PyMISP
 
 from webapp import collection_cache, create_app, misp_store
@@ -39,6 +40,16 @@ class ProductTypeMapping(unittest.TestCase):
             products._list_product_events("Threat actor profile", None)
         self.assertEqual(fake_misp.search.call_args.kwargs["tags"],
                          ['zsazsa:ctiproduct="threat-actor-profile"'])
+
+    def test_a_search_misp_refused_is_said_rather_than_listed_as_none(self):
+        """The page read as no products at all."""
+        fake_misp = mock.create_autospec(PyMISP, instance=True)
+        fake_misp.search.return_value = {"errors": (500, {"message": "Internal error"})}
+        with self.app.test_request_context("/products"), \
+             mock.patch.object(products.misp_store, "_misp", return_value=fake_misp), \
+             self.assertLogs(products.logger, "WARNING"):
+            self.assertEqual(products._list_product_events(None, None), [])
+            self.assertIn("could not be searched", " ".join(get_flashed_messages()))
 
     def test_rows_use_the_display_name_not_the_tag_slug(self):
         event = SimpleNamespace(

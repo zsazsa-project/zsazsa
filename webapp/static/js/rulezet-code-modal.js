@@ -1,7 +1,7 @@
 /**
- * rulezet-code-modal.js — syntax-highlighted rule viewer, as the "detail" view
- * of the one shared Rulezet modal (its shell — including the #zs-rc-* elements
- * this file populates — is built by rulezet-search-modal.js's ensureModal()).
+ * rulezet-code-modal.js: syntax-highlighted rule viewer, as the "detail" view
+ * of the one shared Rulezet modal (its shell, including the #zs-rc-* elements
+ * this file populates, is built by rulezet-search-modal.js's ensureModal()).
  * Switching between the results table and a rule's code is a view toggle
  * inside that single modal (zsazsaShowRulezetSearchView/DetailView), never a
  * close-then-reopen, so there is no transition or backdrop flicker between

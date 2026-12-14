@@ -30,7 +30,7 @@ import config
 from analyser import llm
 from notifier import product_email
 from webapp import audit, collection_cache, create_app, job_store, misp_store
-from webapp.routes import daily_briefing, data_collection
+from webapp.routes import data_collection
 from webapp.utils import bold_lead_labels, mark_lead_labels, md_to_html
 
 UUID = "083cbc49-3d45-461f-a637-333626b07e60"
@@ -215,7 +215,7 @@ class BriefingRendered(App):
 
     def test_the_pdf(self):
         with mock.patch.object(misp_store, "get_briefing", return_value=self.briefing), \
-             mock.patch.object(daily_briefing.weasyprint, "HTML") as weasy:
+             mock.patch("weasyprint.HTML") as weasy:
             weasy.return_value.write_pdf.return_value = b"%PDF"
             self.client.get(f"/briefing/{UUID}/pdf")
         soup = BeautifulSoup(weasy.call_args.kwargs["string"], "html.parser")

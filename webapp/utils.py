@@ -17,8 +17,10 @@ from werkzeug.routing import BuildError
 # in the on-screen preview, the PDF and e-mail. html=False escapes raw HTML in
 # the source: the commonmark preset passes it through, and this text comes from
 # ingested articles and model output, so a <script> in it would end up in the
-# page (the md filters mark their output safe).
-_md = MarkdownIt("commonmark", {"breaks": True, "html": False}).enable("table")
+# page (the md filters mark their output safe). Images are off for the same
+# reason: an article's ![](https://...) would be fetched by every analyst who
+# opens the page and every stakeholder who opens the mail.
+_md = MarkdownIt("commonmark", {"breaks": True, "html": False}).enable("table").disable("image")
 
 # A label opening a line, as briefing stories write them ("What happened: ...").
 # Only plain words count, so a colon inside a sentence or an indicator such as

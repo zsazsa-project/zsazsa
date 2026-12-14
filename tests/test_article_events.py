@@ -8,8 +8,9 @@ far it is shared, whatever TLP the push names, that publishing needs MISP's
 publish permission and the push goes on without it, that ticking and to_ids
 write to the draft with to_ids as the analyst set it, and that extracting again
 leaves what the analyst changed without adding a second copy of an object or a
-reference beside it. An indicator on a warninglist is left out with its
-relationships. The editor refuses a change that names nothing and saves a field
+reference beside it. A galaxy cluster the analyst tags the draft with in the
+editor fills its vertex of the Diamond Model. An indicator on a warninglist is
+left out with its relationships. The editor refuses a change that names nothing and saves a field
 moved to another relation, and the draft's record names the prompt the AI
 settings gave the model.
 
@@ -97,8 +98,16 @@ class Guard(unittest.TestCase):
         self.assertEqual(self.misp.search.call_args.kwargs["tags"], [ae.TAG_RECORD, ae.TAG_PUSHED])
         self.misp.search.return_value = [other]
         self.assertIsNone(ae.find_draft(SOURCE))
+
+    def test_misp_not_answering_is_not_taken_for_no_draft(self):
+        """A search that timed out read as no draft yet, so Extract again made
+        a second draft and left the reviewed one behind."""
         self.misp.search.return_value = {"errors": (500, "down")}
-        self.assertIsNone(ae.find_draft(SOURCE))
+        with self.assertRaises(ae.ExtractionError):
+            ae.find_draft(SOURCE)
+        self.misp.search.side_effect = TimeoutError("read timed out")
+        with self.assertLogs(ae.logger, "WARNING"), self.assertRaises(ae.ExtractionError):
+            ae.find_draft(SOURCE)
 
     def test_a_pushed_draft_reads_as_pushed_for_a_key_with_sync_permission(self):
         """MISP leaves local tags out of what it finds for a key with sync
@@ -182,9 +191,9 @@ class Portable(unittest.TestCase):
 
 class Push(unittest.TestCase):
     TARGETS = [{"id": "zsazsa-store", "label": "MISP webapp store", "url": "https://own", "api_key": "k",
-                "verify_tls": True, "own": True, "here": True},
+                "verify_tls": True, "own": True, "here": True, "credit": False},
                {"id": "community-misp", "label": "Community MISP", "url": "https://community.example", "api_key": "k",
-                "verify_tls": True, "own": False, "here": False}]
+                "verify_tls": True, "own": False, "here": False, "credit": False}]
 
     def setUp(self):
         self.own = mock.create_autospec(PyMISP, instance=True)
@@ -299,6 +308,56 @@ class Push(unittest.TestCase):
         self.assertTrue(self.push(publish=True)["published"])
         self.there.publish.assert_called_once()
 
+    def credited(self, credit=True):
+        """A push to Community MISP of a draft with the article, its Diamond
+        Model and a note, with "Include zsazsa header and source" as given."""
+        e = draft()
+        for name in (ae.ORIGINAL_REPORT, ae.DIAMOND_REPORT, "Analyst notes"):
+            e.add_event_report(name, f"{name} text")
+        targets = [self.TARGETS[0], {**self.TARGETS[1], "credit": credit}]
+        with mock.patch.object(ae, "get_draft", return_value=e), \
+             mock.patch.object(ae, "push_targets", return_value=targets):
+            self.push()
+        tags = [t["name"] for t in self.there.add_event.call_args.args[0]["Event"]["Tag"]]
+        reports = {c.args[1].name: c.args[1].content for c in self.there.add_event_report.call_args_list}
+        return tags, reports
+
+    def test_a_server_that_asks_for_it_gets_zsazsas_header_and_source_tag(self):
+        tags, reports = self.credited()
+        self.assertIn("curation:source=zsazsa", tags)
+        header = ("*Extracted with zsazsa, a CTI program management and production platform built around MISP - "
+                  "<https://zsazsa-project.org/>*\n\n")
+        self.assertEqual(reports, {ae.ORIGINAL_REPORT: header + "Original article text",
+                                   ae.DIAMOND_REPORT: header + "Diamond Model text",
+                                   "Analyst notes": "Analyst notes text"})
+        self.own.update_event_report.assert_not_called()
+
+    def test_other_servers_get_neither(self):
+        tags, reports = self.credited(credit=False)
+        self.assertNotIn("curation:source=zsazsa", tags)
+        self.assertEqual(reports[ae.ORIGINAL_REPORT], "Original article text")
+
+    def test_pushed_again_the_header_is_not_added_twice(self):
+        e = draft()
+        article = e.add_event_report(ae.ORIGINAL_REPORT, "The article")
+        there = MISPEvent()
+        there.from_dict(uuid=DRAFT, id="901", info="x")
+        there.add_event_report(ae.ORIGINAL_REPORT, f"{ae.CREDIT_HEADER}\n\nThe article", uuid=article.uuid)
+        self.there.event_exists.return_value = True
+        self.there.get_event.return_value = there
+        with mock.patch.object(ae, "get_draft", return_value=e), \
+             mock.patch.object(ae, "push_targets", return_value=[{**self.TARGETS[1], "credit": True}]):
+            self.push()
+        self.there.update_event_report.assert_not_called()
+        self.there.add_event_report.assert_not_called()
+
+    def test_the_push_dialog_names_the_source_tag(self):
+        self.there.search_tags.return_value = []
+        with mock.patch.object(ae, "push_targets", return_value=[{**self.TARGETS[1], "credit": True}]):
+            check = ae.push_check(DRAFT, "community-misp")
+        self.assertIn("curation:source=zsazsa", check["global_tags"])
+        self.assertIn("curation:source=zsazsa", check["unknown_tags"])
+
     def test_pushed_here_the_draft_becomes_the_event(self):
         self.push(target="zsazsa-store", distribution=2)
         sent = self.own.update_event.call_args.args[0]
@@ -388,7 +447,8 @@ class Index(unittest.TestCase):
 
 class Targets(unittest.TestCase):
     def test_only_servers_that_allow_pushing_and_the_scraper_once(self):
-        servers = [{"id": "community", "label": "Community MISP", "url": "https://community.example", "api_key": "k", "allow_push": True},
+        servers = [{"id": "community", "label": "Community MISP", "url": "https://community.example", "api_key": "k", "allow_push": True,
+                    "push_credit": True},
                    {"id": "partner", "label": "Partner", "url": "https://partner", "api_key": "k", "allow_reports": True},
                    {"id": "off", "label": "Off", "url": "https://off", "api_key": "k", "allow_push": True,
                     "enabled": False}]
@@ -398,9 +458,9 @@ class Targets(unittest.TestCase):
              mock.patch.object(config, "MISP_URL", "https://own"), \
              mock.patch.object(misp_store, "scraper_enabled", return_value=True):
             targets = ae.public_targets()
-        self.assertEqual([(t["id"], t["label"], t["own"]) for t in targets],
-                         [("zsazsa-store", "MISP webapp store, also the MISP scraper", True),
-                          ("community", "Community MISP", False)])
+        self.assertEqual([(t["id"], t["label"], t["own"], t["credit"]) for t in targets],
+                         [("zsazsa-store", "MISP webapp store, also the MISP scraper", True, False),
+                          ("community", "Community MISP", False, True)])
         self.assertNotIn("api_key", targets[0])
 
 
@@ -430,6 +490,16 @@ class Editor(unittest.TestCase):
         ae.edit_tag(DRAFT, {"name": 'workflow:state="ongoing"', "local": True}, "a@b")
         self.misp.tag.assert_called_once_with(DRAFT, 'workflow:state="ongoing"', local=True)
         self.assertIn('workflow:state="ongoing"', ae.save_state.call_args.args[2]["hand_tags"])
+
+    def test_a_cluster_tagged_here_is_stored_in_the_diamond_at_once(self):
+        """Not only when the review is opened: an item made there keeps the id
+        a review page that is open already gave the next one."""
+        self.misp.tag.return_value = {"saved": True}
+        self.misp.get_event.return_value = draft(tags=(("tlp:clear", False), ('misp-galaxy:sector="Finance"', False)))
+        ae.edit_tag(DRAFT, {"names": ['misp-galaxy:sector="Finance"']}, "a@b")
+        saved = ae.save_state.call_args.args[2]
+        self.assertEqual([(i["vertex"], i["value"], i["ticked"]) for i in saved["extraction"]["items"]
+                          if i.get("added")], [("victim", "Finance", True)])
 
     def test_a_tag_misp_allows_only_local_is_added_local(self):
         """MISP refused workflow:state="draft" as a global tag with "This tag can
@@ -630,6 +700,56 @@ class Items(unittest.TestCase):
         ae.sync_from_event(draft(), s)
         self.assertFalse(s["extraction"]["items"][0]["ticked"])
         self.assertEqual(s["made"], {})
+
+    def test_a_cluster_tagged_in_the_editor_fills_its_vertex_of_the_diamond(self):
+        """A sector and an actor tagged in the editor were on the event, and
+        the review's Diamond Model still had no adversary and no victim."""
+        e = draft(tags=(("tlp:clear", False), ('misp-galaxy:malpedia="Satacom"', False),
+                        ('misp-galaxy:sector="Finance"', False), ('misp-galaxy:threat-actor="APT28"', False),
+                        ('workflow:state="ongoing"', True)))
+        s = state(hand_tags=['misp-galaxy:sector="Finance"', 'misp-galaxy:threat-actor="APT28"',
+                             'workflow:state="ongoing"'])
+        ae.sync_from_event(e, s)
+        ae.sync_from_event(e, s)
+        added = [(i["id"], i["vertex"], i["kind"], i["value"], i["activity"], i["ticked"])
+                 for i in s["extraction"]["items"] if i.get("added")]
+        self.assertEqual(added, [("i2", "victim", "sector", "Finance", "a1", True),
+                                 ("i3", "adversary", "actor", "APT28", "a1", True)])
+        self.assertEqual(s["made"]["i3"], {"tag": 'misp-galaxy:threat-actor="APT28"', "ts": None})
+
+    def test_extracting_again_keeps_the_analysts_clusters_in_the_diamond(self):
+        e = draft(tags=(("tlp:clear", False), ('misp-galaxy:sector="Finance"', False)))
+        old = state(hand_tags=['misp-galaxy:sector="Finance"'])
+        self.misp.get_event.return_value = e
+        with mock.patch.object(ae, "load_state", return_value=old), \
+             mock.patch.multiple(ae, _apply_items=mock.DEFAULT, _sync_references=mock.DEFAULT, _diamond=mock.DEFAULT,
+                                 _attach=mock.DEFAULT, _stamp=mock.DEFAULT, save_state=mock.DEFAULT), \
+             mock.patch.object(misp_store, "_sync_object_attributes"):
+            ae._extract_again(self.misp, e, [], [], old["source"], state()["extraction"], {}, old["meta"])
+            written = ae._diamond.call_args.args[2]
+        self.assertIn("Finance", [i["value"] for i in written["extraction"]["items"] if i["ticked"]])
+        self.misp.untag.assert_not_called()
+
+    def test_an_item_left_out_is_ticked_again_when_its_cluster_is_tagged(self):
+        e = draft(tags=(("tlp:clear", False), ('misp-galaxy:threat-actor="APT28"', False)))
+        s = state(hand_tags=['misp-galaxy:threat-actor="APT28"'])
+        s["extraction"]["items"][0].update(vertex="adversary", ticked=False, map={
+            "as": "galaxy", "tag": 'misp-galaxy:threat-actor="APT28"'})
+        ae.sync_from_event(e, s)
+        self.assertEqual(len(s["extraction"]["items"]), 1)
+        self.assertTrue(s["extraction"]["items"][0]["ticked"])
+
+    def test_a_cluster_from_the_editor_unticked_in_the_review_comes_off(self):
+        e = draft(tags=(("tlp:clear", False), ('misp-galaxy:sector="Finance"', False)))
+        s = state(hand_tags=['misp-galaxy:sector="Finance"'])
+        ae.sync_from_event(e, s)
+        s["extraction"]["items"][-1]["ticked"] = False
+        self.misp.untag.return_value = {}
+        ae._apply_items(self.misp, e, s)
+        self.misp.untag.assert_called_once_with(DRAFT, 'misp-galaxy:sector="Finance"')
+        e = draft(tags=(("tlp:clear", False),))
+        ae.sync_from_event(e, s)
+        self.assertFalse(s["extraction"]["items"][-1]["ticked"])
 
     def test_an_object_the_event_has_already_is_not_added_again(self):
         """Extracting again keeps an object the analyst changed. The model

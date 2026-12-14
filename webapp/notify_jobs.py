@@ -116,7 +116,7 @@ def _deliver(job_id: str, deliver, entity_type: str, entity_id: str,
     job_store.update_job(job_id, status="running", message="Sending notifications...")
 
     # The job log expires with the job; the audit entry is the permanent record,
-    # so it carries the same trail (which Flowintel case, which channel failed).
+    # so it has the same trail (which Flowintel case, which channel failed).
     trail = []
 
     def log(message: str) -> None:
@@ -129,7 +129,7 @@ def _deliver(job_id: str, deliver, entity_type: str, entity_id: str,
         logger.exception("Notification job %s (%s) failed", job_id, entity_label)
         job_store.update_job(job_id, status="failed", error=str(exc),
                              message=f"Delivery failed: {exc}")
-        _record(entity_type, entity_id, entity_label, f"delivery failed: {exc}", user)
+        _record(entity_type, entity_id, entity_label, f"delivery failed: {exc}", False, user)
         return
 
     job_store.update_job(
@@ -138,11 +138,14 @@ def _deliver(job_id: str, deliver, entity_type: str, entity_id: str,
         message=detail,
         error=None if ok else detail,
     )
-    _record(entity_type, entity_id, entity_label, "; ".join(trail) or detail, user)
+    _record(entity_type, entity_id, entity_label, "; ".join(trail) or detail, ok, user)
 
 
-def _record(entity_type: str, entity_id: str, entity_label: str, detail: str, user: str) -> None:
-    """Audit the delivery. A failed audit write must not fail the delivery."""
+def _record(entity_type: str, entity_id: str, entity_label: str, detail: str, ok: bool,
+            user: str) -> None:
+    """Audit the delivery, ending with the result= the product page's badge
+    reads. A failed audit write must not fail the delivery."""
+    detail = f"{detail}; result={'ok' if ok else 'failed'}"
     try:
         audit.record("notify", entity_type, entity_id=entity_id,
                      entity_label=entity_label, details=detail, user=user)

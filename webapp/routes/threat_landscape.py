@@ -1074,8 +1074,7 @@ def _pdf(id, template, suffix=""):
                            annex=misp_store.tlr_annex(tlr), css_url=branding.pdf_css_url(),
                            brand=branding.brand(), **_report_context())
     try:
-        import weasyprint
-        pdf_bytes = weasyprint.HTML(string=html).write_pdf()
+        pdf_bytes = branding.render_pdf(html)
     except Exception as exc:
         logger.warning("pdf: weasyprint failed for TLR %s: %s", id, exc)
         return "The PDF could not be made.", 500

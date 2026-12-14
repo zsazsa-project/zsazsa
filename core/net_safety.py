@@ -16,6 +16,11 @@ import ipaddress
 import socket
 from urllib.parse import urlsplit
 
+# IPv6 ranges whose last 32 bits are an IPv4 address: NAT64 and the
+# old IPv4-compatible form. Python calls 64:ff9b::a00:1 global, yet a host
+# with NAT64 reaches 10.0.0.1 through it.
+_EMBEDS_IPV4 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("::/96"))
+
 
 def resolve_public_url(url: str):
     """Resolve an http(s) URL, returning (host, port, ips) when it is public.
@@ -55,6 +60,8 @@ def resolve_public_url(url: str):
             ip = ipaddress.ip_address(addr)
         except ValueError:
             return None
+        if ip.version == 6 and any(ip in net for net in _EMBEDS_IPV4):
+            ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
         if not ip.is_global or ip.is_multicast:
             return None
         if addr not in ips:

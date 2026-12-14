@@ -251,7 +251,6 @@ def match_event_to_requirement(
                     category=attr, label=label, term=item, source=matched_source,
                 ))
                 total_weight += weight
-                break  # one match per scope item is enough
 
     if not evidence:
         return None

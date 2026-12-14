@@ -301,6 +301,39 @@ class ConfigSave(unittest.TestCase):
         self.assertEqual(self.saved()["MISP_SERVERS"][-1]["org_filter"], org_filter)
         self.assertTrue(self.save_server("").get_json()["ok"])
 
+    def reading_back(self):
+        """_read() takes the lists from the file written, as it does once the
+        configuration module is reloaded, which these tests patch out."""
+        real = config_page._read
+        lists = ("MISP_SERVERS", "IMAP_SOURCES")
+        return mock.patch.object(config_page, "_read", side_effect=lambda: {
+            **real(), **{k: v for k, v in self.saved().items() if k in lists}})
+
+    def test_two_servers_named_alike_get_ids_of_their_own(self):
+        """The second took the first one's id, which keys its cached events and
+        the analyser's decisions, and an edit of either changed the first."""
+        with self.reading_back():
+            first = self.save_server("").get_json()["new_id"]
+            second = self.save_server("").get_json()["new_id"]
+        self.assertNotEqual(first, second)
+        ids = [s["id"] for s in self.saved()["MISP_SERVERS"]]
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def test_an_id_another_server_has_is_refused(self):
+        with self.reading_back():
+            taken = self.save_server("").get_json()["new_id"]
+            before = self.saved()
+            resp = self.client.post("/config/sources/save-server", json={
+                "id": taken, "label": "Other", "url": "https://misp.other.example"})
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(self.saved(), before)
+
+    def test_two_mailboxes_named_alike_get_ids_of_their_own(self):
+        body = {"name": "CTI inbox", "host": "imap.example.org", "username": "u", "password": "p"}
+        with self.reading_back():
+            ids = [self.client.post("/config/sources/save-imap", json=body).get_json()["new_id"] for _ in range(2)]
+        self.assertNotEqual(*ids)
+
     def test_the_largest_threat_report_pdf_is_kept_within_bounds(self):
         for sent, stored in (("45", 45), ("0", 1), ("5000", 200), ("", 30)):
             with self.subTest(sent=sent):
@@ -334,6 +367,15 @@ class ConfigSave(unittest.TestCase):
                     body["allow_push"] = sent
                 self.assertTrue(self.client.post("/config/sources/save-server", json=body).get_json()["ok"])
                 self.assertIs(self.saved()["MISP_SERVERS"][-1]["allow_push"], stored)
+
+    def test_zsazsas_header_and_source_are_pushed_only_when_switched_on(self):
+        for sent, stored in ((True, True), (False, False), (None, False)):
+            with self.subTest(sent=sent):
+                body = {"label": "Partner", "url": "https://misp.partner.example"}
+                if sent is not None:
+                    body["push_credit"] = sent
+                self.assertTrue(self.client.post("/config/sources/save-server", json=body).get_json()["ok"])
+                self.assertIs(self.saved()["MISP_SERVERS"][-1]["push_credit"], stored)
 
     def test_a_server_s_events_are_analysed_only_when_switched_on(self):
         for sent, stored in ((False, False), (True, True), (None, False)):
@@ -380,6 +422,38 @@ class ConfigSave(unittest.TestCase):
         self.assertEqual(self.save_smtp(host="smtp.elsewhere.example").status_code, 400)
         self.save_smtp(remove_password=True)
         self.assertEqual(self.saved()["SMTP_PASSWORD"], "")
+
+
+class PromptSave(unittest.TestCase):
+    """The prompt templates are read by the analyser from its own process."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        app = Flask(__name__)
+        app.secret_key = "test"
+        app.register_blueprint(config_page.bp)
+        self.client = app.test_client()
+        for patcher in (mock.patch.object(config_page, "_PROMPTS_DIR", self.dir),
+                        mock.patch.object(config_page.audit, "record"),
+                        mock.patch.object(config_page.misp_session, "refuse_unless_site_admin", return_value=None)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def save(self, *prompts):
+        return self.client.post("/config/prompts", json={"prompts": [
+            {"filename": name, "content": text} for name, text in prompts]})
+
+    def test_a_bad_name_further_down_saves_nothing(self):
+        """The ones before it were written, and the page said the save failed."""
+        resp = self.save(("daily_briefing.md", "New text"), ("../escape.md", "x"))
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(list(self.dir.iterdir()), [])
+
+    def test_each_file_is_replaced_whole(self):
+        with mock.patch.object(config_page, "write_atomically") as written:
+            self.assertTrue(self.save(("daily_briefing.md", "New text")).get_json()["ok"])
+        written.assert_called_once_with(self.dir.resolve() / "daily_briefing.md", "New text")
 
 
 if __name__ == "__main__":

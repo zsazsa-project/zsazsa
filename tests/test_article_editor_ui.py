@@ -29,7 +29,8 @@ FRANCE = 'misp-galaxy:country="france"'
 TODO = 'workflow:todo="review"'
 
 
-TARGET = {"id": "community-misp", "label": "Community MISP", "url": "https://community-misp.example", "own": False, "here": False}
+TARGET = {"id": "community-misp", "label": "Community MISP", "url": "https://community-misp.example", "own": False, "here": False,
+          "credit": False}
 CHECK = {"target": {"id": "community-misp", "label": "Community MISP", "own": False, "here": False}, "has_article": True,
          "counts": {"attributes": 1, "objects": 0, "galaxies": 1, "references": 0, "reports": 0, "to_ids": 0},
          "pushed_before": False, "warninglists": {}, "unknown_tags": [], "tlp": "clear", "article_tlp": "clear",

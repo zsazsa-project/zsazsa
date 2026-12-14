@@ -6,7 +6,8 @@ RFI changes through triage and the status route only, never through the edit
 form, and a triage is taken once. A PIR or a GIR is not saved from its form
 without an intelligence level. A product or an RFI is linked to an agreed PIR. Matching reads only Active requirements, so a
 change of status refreshes it. A product records the PIR it answers on its
-object, which is where the statistics and the stakeholder page have to look.
+object, which is where the statistics and the stakeholder page have to look. A save
+that does not come from the form keeps the owner's role.
 
 MISP is an autospec of PyMISP or the store functions are patched; nothing leaves
 the machine.
@@ -60,6 +61,17 @@ def _app(*blueprints):
     for bp in blueprints:
         app.register_blueprint(bp)
     return app.test_client()
+
+
+class OwnerRoleKept(unittest.TestCase):
+    """A Kanban move, a triage or a scope change saves a requirement from what
+    is stored, and dropped the owner's role, which only the form wrote back."""
+
+    def test_a_save_from_what_is_stored_keeps_the_owner_role(self):
+        for read, to_data in ((_pir, misp_store._pir_data_from_ns), (_gir, misp_store._gir_data_from_ns)):
+            with self.subTest(to_data.__name__):
+                stored = read(owner_uuid=OTHER, owner_name="Grid CISO", owner_role="CISO / Leadership")
+                self.assertEqual(to_data(stored)["owner_role"], "CISO / Leadership")
 
 
 class GoneRecords(unittest.TestCase):

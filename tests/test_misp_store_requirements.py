@@ -4,6 +4,8 @@ A requirement and an RFI are each one MISP object, and an update writes whatever
 the caller hands it: a relation left out of that object is soft-deleted. Three
 callers legitimately send only part of the record, so the store has to hold on to
 the rest itself. Every rule here was written after the data was already gone.
+A scope tag stays while its value is on the record, also when MISP could not
+list the galaxy to say which tag that value has.
 
 Stubs _misp and the object writers so it runs offline.
 
@@ -13,6 +15,8 @@ Stubs _misp and the object writers so it runs offline.
 import unittest
 from types import SimpleNamespace
 from unittest import mock
+
+from pymisp import PyMISP
 
 from webapp import misp_store
 
@@ -75,6 +79,37 @@ class RequirementScopeItems(unittest.TestCase):
         points = [{"category": "Vendor", "value": "Bosch"}]
         misp_store.update_gir(UUID, _gir_data(focus_points=points))
         self.replace.assert_called_once_with(UUID, points)
+
+
+class ScopeTagsWithoutTheGalaxy(unittest.TestCase):
+    """A galaxy MISP could not list is not an empty one: a save in that window
+    kept the record's scope values and lost every scope tag."""
+
+    TAGS = ['misp-galaxy:country="belgium"', 'misp-galaxy:sector="Energy"']
+
+    def setUp(self):
+        self.misp = mock.create_autospec(PyMISP, instance=True)
+        self.misp.search_galaxy_clusters.return_value = {"errors": (403, {"message": "Forbidden"})}
+        self.event = SimpleNamespace(id=7, uuid=UUID, tags=[SimpleNamespace(name=t) for t in self.TAGS])
+        self.enterContext(mock.patch.object(misp_store, "_misp", return_value=self.misp))
+        self.enterContext(mock.patch.dict(misp_store._galaxy_cache, clear=True))
+
+    def apply(self, **scope):
+        with self.assertLogs("webapp.misp_store", "WARNING"):
+            misp_store._apply_scope_tags(self.misp, UUID, scope, _event=self.event)
+
+    def test_the_tags_of_values_the_record_keeps_stay(self):
+        self.apply(geographic_scope=["Belgium"], sectors=["Energy"])
+        self.misp.untag.assert_not_called()
+
+    def test_the_tag_of_a_value_taken_off_the_record_goes(self):
+        self.apply(geographic_scope=["Belgium"], sectors=[])
+        self.misp.untag.assert_called_once_with(UUID, 'misp-galaxy:sector="Energy"')
+
+    def test_the_failed_answer_is_asked_again_next_time(self):
+        self.apply(geographic_scope=["Belgium"], sectors=["Energy"])
+        self.apply(geographic_scope=["Belgium"], sectors=["Energy"])
+        self.assertGreater(self.misp.search_galaxy_clusters.call_count, 4)
 
 
 class RfiIdentity(unittest.TestCase):

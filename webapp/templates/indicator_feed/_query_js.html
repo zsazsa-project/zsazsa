@@ -174,8 +174,8 @@ document.addEventListener('DOMContentLoaded', function() {
   // already rendered, so there is nothing to fetch until something changes.
   // Only the query fields count: the feed's name or TLP does not make the
   // results on screen outdated, and neither does typing in a box that filters
-  // a pick-list, which carries no name and is never submitted. The query is in
-  // two places on the page, so the regions carry a marker rather than an id.
+  // a pick-list, which has no name and is never submitted. The query is in
+  // two places on the page, so the regions have a marker rather than an id.
   var form = document.getElementById('indicator-form');
   document.querySelectorAll('[data-query-part]').forEach(function(part) {
     part.addEventListener('input', function(e) { if (e.target.name) queryChanged(); });
@@ -280,7 +280,7 @@ document.addEventListener('DOMContentLoaded', function() {
   // Which button was pressed is remembered on the way in: not every browser
   // fills in event.submitter, and without it the page would submit itself and
   // scroll back to the top, which is what this is here to avoid. The form also
-  // carries run=1, so a submit that does get through still shows the results.
+  // has run=1, so a submit that does get through still shows the results.
   var results = document.getElementById('results');
   var pressed = null;
   document.addEventListener('click', function(e) {
@@ -306,7 +306,7 @@ document.addEventListener('DOMContentLoaded', function() {
       var button = e.submitter || pressed;
       pressed = null;
       // Save stores everything on the way out, so there is nothing left to
-      // warn about. Refresh orgs/tags carries a formaction too, but it comes
+      // warn about. Refresh orgs/tags has a formaction too, but it comes
       // back to a freshly rendered page and does lose the edits, so it warns.
       if (button && button.hasAttribute('formaction')) {
         if (button.hasAttribute('data-saves')) savingFeed = true;
@@ -339,7 +339,7 @@ document.addEventListener('DOMContentLoaded', function() {
     });
   }
 
-  // Said as text, not as markup: it carries whatever the server reported and
+  // Said as text, not as markup: it holds whatever the server reported and
   // that reaches here as a message rather than as something to render.
   function showCountError(el, text) {
     var span = document.createElement('span');

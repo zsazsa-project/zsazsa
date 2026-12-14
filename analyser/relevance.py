@@ -333,7 +333,7 @@ def _quoted(quote: str, text: str) -> bool:
     ignored. A quote shortened with an ellipsis counts when its parts are
     there in that order, each of two words or more: "the ... market ... in
     ... city" is four words found anywhere."""
-    parts = [_normalised(p).strip(" \"'") for p in re.split(r"\.\.\.|…", quote or "")]
+    parts = [_normalised(p).strip(" \"'\u201c\u201d\u2018\u2019") for p in re.split(r"\.\.\.|…", quote or "")]
     parts = [p for p in parts if p]
     words = {word for p in parts for word in p.split()}
     if len(words) < _QUOTE_MIN_WORDS or (len(parts) > 1 and min(len(p.split()) for p in parts) < 2):

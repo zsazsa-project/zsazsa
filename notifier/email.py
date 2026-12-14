@@ -100,9 +100,11 @@ def _subject(tlp: str, rest: str) -> str:
 
     Recipients (and their mail rules) should be able to tell how a product may be
     handled without opening it, so the TLP sits in the subject next to the tag.
-    Requirements carry no TLP and get the tag alone.
+    Requirements have no TLP and get the tag alone. A title can hold a line
+    break, which a mail header refuses, so the whitespace is folded to spaces.
     """
     tlp = (tlp or "").strip()
+    rest = " ".join(rest.split())
     return f"[CTI] TLP:{tlp.upper()} - {rest}" if tlp else f"[CTI] {rest}"
 
 
@@ -154,7 +156,7 @@ def send_email(recipients: list[str], subject: str, markdown: str, label: str,
         return False
 
 
-# Per-product senders. The markdown already carries the product content (and any
+# Per-product senders. The markdown already has the product content (and any
 # preview link); each builds a subject line and the branded HTML body for its
 # product type. Signatures match the calls the dispatcher makes.
 

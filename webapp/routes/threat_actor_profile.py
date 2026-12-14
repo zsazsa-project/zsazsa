@@ -214,8 +214,7 @@ def pdf(id):
                            css_url=branding.pdf_css_url(), brand=branding.brand(),
                            diamond_b64=diamond_b64, pir=pir, linked_feeds=linked_feeds)
     try:
-        import weasyprint
-        pdf_bytes = weasyprint.HTML(string=html).write_pdf()
+        pdf_bytes = branding.render_pdf(html)
     except Exception as exc:
         logger.warning("pdf: weasyprint failed for %s: %s", id, exc)
         return "The PDF could not be made.", 500

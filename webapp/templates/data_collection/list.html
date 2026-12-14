@@ -340,7 +340,7 @@
     var ctiBtn = document.getElementById('cti-toggle-btn');
     if (ctiBtn) ctiBtn.classList.toggle('has-filter', !!s.ctiPredicate);
 
-    /* Date button label — update to match current dateFilter regardless of how
+    /* Date button label: update to match current dateFilter regardless of how
        the filter was changed (user click, clear-all, or preset restore) */
     var dateLabelEl = document.getElementById('date-btn-label');
     var dateDdBtn = document.getElementById('date-dd-btn');
@@ -570,7 +570,7 @@
   var csrfToken = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
   var activePanelRow = null;
   var activeBtn = null;
-  /* pending: tag → 'add' | 'remove' — set when user toggles, submitted on Apply */
+  /* pending: tag → 'add' | 'remove': set when user toggles, submitted on Apply */
   var pendingChanges = {};
 
   /* tag → display value map */
@@ -681,7 +681,7 @@
     }
 
     /* Returns a callback that immediately removes a tag from the event via API.
-       Used for chips that were already tagged when the panel opened — × on those
+       Used for chips that were already tagged when the panel opened: × on those
        should remove without needing Apply. Captures the openPanel closure. */
     function makeImmediateRemove(tag, cb) {
       return function(chip) {
@@ -708,8 +708,8 @@
       var cb = document.createElement('input');
       cb.type = 'checkbox';
 
-      /* Tags on the event may carry a different casing — or even a different
-         galaxy prefix (country vs target-information) — than the canonical
+      /* Tags on the event may have a different casing, or even a different
+         galaxy prefix (country vs target-information), than the canonical
          entry shown here (e.g. event tagged "iran", list shows "Iran").
          Match by the tag's value portion, case-insensitively, so the
          checkbox reflects reality, and act on the tag as it actually exists
@@ -734,7 +734,7 @@
         var isTaggedNow = currentTags.has(effectiveTag);
         if (cb.checked) {
           if (!isTaggedNow) {
-            /* Pending new addition — × undoes the selection without API call */
+            /* Pending new addition: × undoes the selection without API call */
             pendingChanges[effectiveTag] = 'add';
             addChipEl({value: item.value, tag: effectiveTag}, chipsEl, function(chip) {
               cb.checked = false;
@@ -750,7 +750,7 @@
           }
         } else {
           if (isTaggedNow) {
-            /* Queue removal — submit via Apply */
+            /* Queue removal: submit via Apply */
             pendingChanges[effectiveTag] = 'remove';
             removeChipEl(effectiveTag, chipsEl);
           } else {
@@ -880,7 +880,7 @@
       });
     });
 
-    /* Close button — warn if there are unsaved pending changes */
+    /* Close button: warn if there are unsaved pending changes */
     td.querySelector('.scope-close-btn').addEventListener('click', function(e) {
       e.stopPropagation();
       if (Object.keys(pendingChanges).length > 0) {

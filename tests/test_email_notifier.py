@@ -7,6 +7,7 @@ multipart message and delivers it over a (mocked) SMTP connection.
 """
 
 import unittest
+from email.message import EmailMessage
 from types import SimpleNamespace
 from unittest import mock
 
@@ -127,6 +128,13 @@ class SendEmail(unittest.TestCase):
                          "[CTI] TLP:CLEAR - Daily briefing 2026-07-30")
         # Requirements have no TLP and keep a plain subject.
         self.assertEqual(email._subject("", "PIR-1: question"), "[CTI] PIR-1: question")
+
+    def test_a_title_over_two_lines_still_makes_a_subject(self):
+        """A line break in a title raised ValueError when the header was set,
+        so the product was never mailed."""
+        subject = email._subject("amber", "VEA-00003: Exchange\r\nflaw")
+        self.assertEqual(subject, "[CTI] TLP:AMBER - VEA-00003: Exchange flaw")
+        EmailMessage()["Subject"] = subject
 
     def test_multiple_recipients_are_hidden_from_each_other(self):
         recipients = ["a@x.test", "b@x.test"]

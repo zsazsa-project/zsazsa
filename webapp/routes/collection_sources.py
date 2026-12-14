@@ -205,7 +205,7 @@ def _form_data(form):
         "source_reliability": reliability if reliability in _VALID_RELIABILITY else "",
         "internal": form.get("internal") == "on",
     }
-    # The inline edit form carries the enabled switch; the new-source form does not.
+    # The inline edit form has the enabled switch; the new-source form does not.
     if form.get("enabled_field"):
         data["enabled"] = form.get("enabled") == "on"
     return data

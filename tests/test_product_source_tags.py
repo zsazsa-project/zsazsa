@@ -11,7 +11,8 @@ same type still has it, and a source it gains is tagged. The workflow state of
 the event is left as it is, except that a story an analyst deleted from a
 briefing rejects its event, so the next briefing does not propose it again. An
 event on another organisation's MISP server is not tagged or rejected there:
-that decision is kept in zsazsa instead.
+that decision is kept in zsazsa instead. When MISP cannot list the other
+products, the tags stay.
 
 MISP is a specced stand-in, and the collection cache is stubbed.
 
@@ -172,6 +173,25 @@ class Deleting(unittest.TestCase):
         self.assertEqual(self.delete(misp_store.delete_briefing, _briefing_event([A, B]), "list_briefings", [other]),
                          [(A, "daily-briefing")])
 
+    def test_the_tags_stay_when_misp_cannot_list_the_other_products(self):
+        """The detection requests read an unanswered search as none, and took
+        the tag off a source another request still had."""
+        for delete, builder, fields in (
+                (misp_store.delete_fia, misp_store._fia_obj, {"fia_id": "FIA-00042"}),
+                (misp_store.delete_vea, misp_store._vea_obj, {"vea_id": "VEA-00042"}),
+                (misp_store.delete_der, misp_store._der_obj, {"der_id": "DER-00042"})):
+            with self.subTest(delete.__name__):
+                event = _event(builder, source_event_uuids=[A, B], **fields)
+                misp = mock.create_autospec(PyMISP, instance=True)
+                misp.delete_event.return_value = {}
+                misp.search.return_value = {"errors": (500, {"message": "Internal error"})}
+                with mock.patch.object(misp_store, "_misp", return_value=misp), \
+                     mock.patch.object(misp_store, "_zsazsa_event", return_value=event), \
+                     mock.patch.object(misp_store, "_untag_product_source") as untag, \
+                     self.assertLogs(misp_store.logger, "WARNING"):
+                    delete(event.uuid)
+                untag.assert_not_called()
+
 
 class Editing(unittest.TestCase):
     """The product had A and B, and the edit keeps B and adds C."""
@@ -196,15 +216,15 @@ class Editing(unittest.TestCase):
 
     def test_an_alert(self):
         self.assertEqual(self.record(misp_store.update_fia, misp_store._fia_obj, "list_fias",
-                                     ("_delete_product_reports", "_write_product_report")), ([C], [A]))
+                                     ("_write_product_report",)), ([C], [A]))
 
     def test_an_advisory(self):
         self.assertEqual(self.record(misp_store.update_vea, misp_store._vea_obj, "list_veas",
-                                     ("_delete_product_reports", "_write_product_report")), ([C], [A]))
+                                     ("_write_product_report",)), ([C], [A]))
 
     def test_a_detection_request(self):
         self.assertEqual(self.record(misp_store.update_der, misp_store._der_obj, "list_ders",
-                                     ("_delete_product_reports", "_write_product_report")), ([C], [A]))
+                                     ("_write_product_report",)), ([C], [A]))
 
     def test_a_daily_briefing(self):
         stories = [{"title": "Kept", "source_event_uuid": B}, {"title": "Added", "source_event_uuid": C}]

@@ -126,6 +126,13 @@ class PirCoverage(unittest.TestCase):
         items = matching.coverage(events, _pir(sectors=["Energy", "Health"], threat_actors=["APT29"]))
         self.assertEqual(items, [("Sector", "Energy", 2), ("Sector", "Health", 0), ("Threat actor", "APT29", 1)])
 
+    def test_an_event_in_two_sectors_counts_for_both(self):
+        """Only the first sector an event matched was counted, so the second
+        showed as a gap."""
+        events = [{"info": "", "galaxy_names": ["Energy", "Health"], "tags": []}]
+        items = matching.coverage(events, _pir(sectors=["Energy", "Health"]))
+        self.assertEqual(items, [("Sector", "Energy", 1), ("Sector", "Health", 1)])
+
     def test_the_triaged_classification_is_what_counts(self):
         report = SimpleNamespace(entries=[
             _entry(event_info="Grid outage", sectors=["Energy"], threat_type="Ransomware"),

@@ -41,7 +41,7 @@ class Sweep(unittest.TestCase):
                         mock.patch.object(collection_cache, "refresh_extractions"),
                         mock.patch.object(collection_cache, "locate_ips"),
                         mock.patch.object(collection_cache, "_manual_sources", return_value=[]),
-                        mock.patch.object(collection_cache, "_forget_removed_manual_sources")):
+                        mock.patch.object(collection_cache, "_forget_removed_sources")):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.addCleanup(job_store._memory.clear)

@@ -457,6 +457,7 @@
     if (!data.ok || !data.event) return;
     var tagNames = (data.event.tags || []).map(function(t) { return t.name; }).filter(Boolean);
     row.dataset.tags = JSON.stringify(tagNames);
+    showRelevanceHigh(row, tagNames.indexOf(RELEVANCE_HIGH) !== -1);
     updateReportCells(row, data.reports || []);
     /* The offcanvas caches what it last fetched for this event; drop it so the
        panel shows the new state instead of the one from before this call. */
@@ -476,6 +477,46 @@
     applyAll();
   }
   window.zsazsaRefreshCollectionEventRow = refreshEventRowTags;
+
+  /* The relevance high button under an event adds that score, or removes it
+     when the event has it. */
+  var RELEVANCE_HIGH = 'cti-evaluation:relevance="high"';
+
+  function showRelevanceHigh(row, on) {
+    var btn = row.querySelector('.relevance-high-btn');
+    if (!btn) return;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+
+  document.addEventListener('click', function(e) {
+    var btn = e.target.closest('.relevance-high-btn');
+    if (!btn || btn.disabled) return;
+    var uuid = btn.dataset.uuid, sourceId = btn.dataset.sourceId;
+    var action = btn.classList.contains('active') ? 'remove' : 'add';
+    btn.disabled = true;
+    fetch(SCRIPT_ROOT + '/collection/' + encodeURIComponent(uuid) + '/cti-tag', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken},
+      body: JSON.stringify({source: sourceId, predicate: 'relevance', value: 'high', action: action}),
+    })
+    .then(zsazsaReadJson)
+    .then(function(d) {
+      if (!d.ok) {
+        showFeedback('Could not ' + action + ' relevance high: ' + (d.error || 'unknown error'), 'warning');
+        return;
+      }
+      if (d.warning) showFeedback(d.warning, 'warning');
+      showRelevanceHigh(btn.closest('tr'), action === 'add');
+      /* Shows the badges as MISP now has them, and corrects the button should
+         MISP differ. */
+      refreshEventRowTags(uuid, sourceId).catch(function() {});
+    })
+    .catch(function(err) {
+      showFeedback('Could not ' + action + ' relevance high: ' + zsazsaErrorText(err), 'warning');
+    })
+    .finally(function() { btn.disabled = false; });
+  });
 
   function _saveFilterState() {
     if (!_filterStatePersistReady) return;
@@ -2163,7 +2204,7 @@
     if (saved.ctiOperator) state.ctiOperator = saved.ctiOperator;
     if (saved.ctiValue) state.ctiValue = saved.ctiValue;
 
-    /* Sets — validate sources against what still exists */
+    /* Sets: validate sources against what still exists */
     state.include = new Set(saved.include || []);
     state.exclude = new Set(saved.exclude || []);
     var savedSources = (saved.activeSources || []).filter(function(s) { return allSourceIds.indexOf(s) !== -1; });

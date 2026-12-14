@@ -22,7 +22,8 @@ reads it) and `zsazsa:extraction="review"` or `"pushed"`. The state is
              ticked item and its timestamp when zsazsa wrote it,
      "references": {relationship key: reference UUID},
      "diamond": {"uuid", "ts"}, the Diamond Model report,
-     "hand_tags": the tags the analyst added in the editor,
+     "hand_tags": the tags the analyst added in the editor; a galaxy cluster among
+                  them is an item of the Diamond Model too, marked "added",
      "source_tags": the galaxy clusters the draft took over from the article's event,
      "meta": the model, the prompt's version, when and by whom it was extracted,
      "pushes": [{"target", "label", "at", "by", "published", "distribution", "tlp", "uuids", "record", "url"}]}
@@ -62,6 +63,11 @@ STATE_COMMENT = "zsazsa:extraction-state"
 ANSWER_COMMENT = "zsazsa:extraction-answer"
 ORIGINAL_REPORT = "Original article"
 DIAMOND_REPORT = "Diamond Model"
+# What a push to a server with "Include zsazsa header and source" on adds: this
+# line on top of the two reports above, and this tag on the event.
+CREDIT_HEADER = ("*Extracted with zsazsa, a CTI program management and production platform built around MISP - "
+                 "<https://zsazsa-project.org/>*")
+CREDIT_TAG = "curation:source=zsazsa"
 AUDIT_TYPE = "article-extraction"
 JOB_ACTION = "article-extract"
 
@@ -91,6 +97,20 @@ EDITOR_GALAXIES = {
     "region": ("Region", GALAXY_REGION),
 }
 
+# The vertex of the Diamond Model, and the kind of value, that a cluster the
+# analyst tags the draft with in the editor fills, by its galaxy.
+_HAND_TAG_VERTICES = {
+    "misp-galaxy:threat-actor": ("adversary", "actor"),
+    "misp-galaxy:mitre-intrusion-set": ("adversary", "actor"),
+    "misp-galaxy:malpedia": ("capability", "malware"),
+    "misp-galaxy:mitre-malware": ("capability", "malware"),
+    "misp-galaxy:mitre-tool": ("capability", "tool"),
+    "misp-galaxy:mitre-attack-pattern": ("capability", "technique"),
+    "misp-galaxy:sector": ("victim", "sector"),
+    "misp-galaxy:country": ("victim", "country"),
+    "misp-galaxy:target-information": ("victim", "country"),
+    "misp-galaxy:region": ("victim", "region"),
+}
 THREAT_LEVELS = {1: "High", 2: "Medium", 3: "Low", 4: "Undefined"}
 ANALYSIS = {0: "Initial", 1: "Ongoing", 2: "Completed"}
 DISTRIBUTIONS = {0: "Your organisation only", 1: "This community only", 2: "Connected communities",
@@ -118,7 +138,8 @@ def get_draft(uuid: str):
 
 def find_draft(source_uuid: str):
     """The draft of an article event, or None: the newest extraction whose
-    record names that event."""
+    record names that event. Raises ExtractionError when MISP cannot say, since
+    taking that for no draft would make a second one beside the reviewed one."""
     try:
         # The tags are local, which MISP leaves out of the events it finds for
         # a key with sync permission unless it is asked for them.
@@ -126,17 +147,16 @@ def find_draft(source_uuid: str):
                                           excludeLocalTags=False, pythonify=True)
     except Exception as exc:
         logger.warning("article extraction: could not ask MISP for the draft of %s: %s", source_uuid, exc)
-        return None
+        found = None
     if not isinstance(found, list):
-        return None
+        raise ExtractionError("MISP could not say whether this article has a draft already. Try again.")
     drafts = [e for e in found if misp_store._obj_attr(misp_store._get_obj(e, OBJECT), "source-uuid") == source_uuid]
     return max(drafts, key=lambda e: int(e.id or 0), default=None)
 
 
 def running_job(source_uuid: str):
     """The extraction job of an article event that is still going, or None."""
-    job = job_store.in_flight_for(source_uuid, JOB_ACTION)
-    return job if job and not job_store.stalled(job) else None
+    return job_store.in_flight_for(source_uuid, JOB_ACTION)
 
 
 def state_tag(event) -> str:
@@ -534,8 +554,8 @@ def _stamp(event, state: dict) -> None:
 
 
 def sync_from_event(event, state: dict) -> None:
-    """Untick an item whose element the analyst deleted in the editor, and
-    take the to_ids it has there."""
+    """Untick an item whose element the analyst deleted in the editor, take
+    the to_ids it has there, and tick one whose cluster they tagged it with."""
     for item in state["extraction"]["items"]:
         made = state["made"].get(item["id"])
         if not made:
@@ -546,6 +566,33 @@ def sync_from_event(event, state: dict) -> None:
             del state["made"][item["id"]]
         elif not isinstance(element, str):
             item["to_ids"] = _element_to_ids(element)
+    _take_hand_tags(event, state)
+
+
+def _take_hand_tags(event, state: dict) -> None:
+    """Put a cluster the analyst tagged the draft with in the editor in the
+    Diamond Model, as an item of the main activity, or tick the item that
+    has it. Unticked in the review, the tag comes off as any item's does."""
+    extraction = state["extraction"]
+    made = {m.get("tag") for m in state["made"].values()}
+    on_event = _tag_names(event)
+    for tag in state.get("hand_tags", []):
+        place = _HAND_TAG_VERTICES.get(tag.split("=", 1)[0])
+        if place is None or tag not in on_event or tag in made:
+            continue
+        item = next((i for i in extraction["items"] if i["map"].get("tag") == tag), None)
+        if item is None:
+            vertex, kind = place
+            value = tag.split("=", 1)[1].strip('"')
+            used = {int(i["id"][1:]) for i in extraction["items"]}
+            main = next(a["id"] for a in extraction["activities"] if a["main"])
+            item = {"id": f"i{max(used, default=0) + 1}", "vertex": vertex, "kind": kind, "value": value,
+                    "candidate": None, "role": "", "assertion": "reported", "activity": main, "block": None,
+                    "aliases": [], "map": article_extract._galaxy((value, tag), kind), "to_ids": False,
+                    "added": True}
+            extraction["items"].append(item)
+        item["ticked"] = True
+        state["made"][item["id"]] = {"tag": tag, "ts": None}
 
 
 def _apply_items(misp, event, state: dict) -> None:
@@ -714,7 +761,7 @@ def _write_draft(misp, source_event, article, blocks, cands, source, extraction,
     new.extends_uuid = source_event.uuid
     for name in tlp + context:
         new.add_tag(name)
-    misp_store._add_event(misp, new, local_tags=[TAG_RECORD, TAG_REVIEW] + local, label="create the extraction draft")
+    misp_store._add_event(misp, new, local_tags=[TAG_RECORD, TAG_REVIEW] + local, label="extraction draft")
     try:
         event = misp.get_event(uuid, pythonify=True)
         state = {"extraction": extraction, "blocks": blocks, "candidates": cands, "source": source, "made": {},
@@ -772,6 +819,7 @@ def _extract_again(misp, event, blocks, cands, source, extraction, answer, meta,
              "references": {}, "meta": meta, "source_tags": sorted(had | set(context))}
     _apply_items(misp, event, state)
     event = misp.get_event(event.uuid, pythonify=True)
+    _take_hand_tags(event, state)
     _sync_references(misp, event, state)
     _diamond(misp, event, state)
     misp_store._sync_object_attributes(misp, event, OBJECT, _extraction_object(source, meta), "extraction")
@@ -985,7 +1033,10 @@ def edit_tag(uuid: str, data: dict, user: str) -> dict:
             done.append(_change_tag(misp, event, state, name, remove, local))
         for name in drop:
             done.append(_change_tag(misp, event, state, name, True, False))
-        save_state(misp, misp.get_event(event.uuid, pythonify=True), state)
+        event = misp.get_event(event.uuid, pythonify=True)
+        # Stored now, so the item keeps its id while a review page is open.
+        _take_hand_tags(event, state)
+        save_state(misp, event, state)
 
     return _edit(uuid, user, lambda: "; ".join(done), change)
 
@@ -1209,18 +1260,18 @@ def push_targets() -> list:
         url = store["url"].rstrip("/")
         label = "MISP webapp store, also the MISP scraper" if scraper_url == url else "MISP webapp store"
         targets.append({"id": misp_store.WEBAPP_STORE_ID, "label": label, "url": url, "api_key": store["api_key"],
-                        "verify_tls": store["verify_tls"], "own": True, "here": True})
+                        "verify_tls": store["verify_tls"], "own": True, "here": True, "credit": False})
         seen.add(url)
     if scraper_url and scraper_url not in seen and getattr(config, "MISP_KEY", ""):
         targets.append({"id": "scraper", "label": "MISP scraper", "url": scraper_url, "api_key": config.MISP_KEY,
-                        "verify_tls": config.MISP_VERIFYCERT, "own": True, "here": False})
+                        "verify_tls": config.MISP_VERIFYCERT, "own": True, "here": False, "credit": False})
         seen.add(scraper_url)
     for s in getattr(config, "MISP_SERVERS", []) or []:
         url = (s.get("url") or "").rstrip("/")
         if s.get("enabled", True) and s.get("allow_push") and misp_store._server_usable(s) and url not in seen:
             targets.append({"id": misp_store._server_id(s), "label": s.get("label") or url, "url": url,
                             "api_key": s["api_key"], "verify_tls": s.get("verify_tls", True), "own": False,
-                            "here": False})
+                            "here": False, "credit": bool(s.get("push_credit"))})
             seen.add(url)
     return targets
 
@@ -1274,7 +1325,7 @@ def sync_extraction_index() -> None:
 
 
 def public_targets() -> list:
-    return [{k: t[k] for k in ("id", "label", "url", "own", "here")} for t in push_targets()]
+    return [{k: t[k] for k in ("id", "label", "url", "own", "here", "credit")} for t in push_targets()]
 
 
 def _target(target_id: str) -> dict:
@@ -1325,17 +1376,19 @@ def _record_dicts(event) -> list:
     return out
 
 
-def portable(event, distribution, tlp, record: bool = False) -> tuple:
+def portable(event, distribution, tlp, record: bool = False, credit: bool = False) -> tuple:
     """The draft as it is pushed, as MISP JSON, and its local tags apart:
     without zsazsa's own tags, and without its record and its state unless
     ``record`` asks for them, the reports left to add_event_report.
-    ``distribution`` replaces the event's when given, and ``tlp`` its TLP tags
-    with the one."""
+    ``distribution`` replaces the event's when given, ``tlp`` its TLP tags
+    with the one, and ``credit`` adds CREDIT_TAG."""
     tags = [t for t in getattr(event, "tags", []) or [] if not t.name.startswith("zsazsa:")]
     local = [t.name for t in tags if getattr(t, "local", False)]
     glob = [t.name for t in tags if not getattr(t, "local", False)]
     if tlp:
         glob = [n for n in glob if not n.lower().startswith("tlp:")] + [f"tlp:{tlp}"]
+    if credit and CREDIT_TAG not in glob:
+        glob.append(CREDIT_TAG)
     out = {k: getattr(event, k, None) for k in _EVENT_KEYS}
     out["date"] = str(out["date"] or "")
     out = {k: v for k, v in out.items() if v not in (None, "")}
@@ -1388,7 +1441,7 @@ def push_check(uuid: str, target_id: str) -> dict:
     target = _target(target_id)
     misp = _client(target)
     state = load_state(event)
-    payload, local = portable(event, None, None)
+    payload, local = portable(event, None, None, credit=target["credit"])
     values = _to_ids_values(payload)
     try:
         has_article = bool(misp.event_exists(state["source"]["uuid"]))
@@ -1422,9 +1475,10 @@ def _push_here(misp, event, distribution: int, tlp: str) -> None:
     _untag(misp, event.uuid, TAG_RECORD)
 
 
-def _push_there(misp, event, payload: dict, local: list, previous: list) -> None:
+def _push_there(misp, event, payload: dict, local: list, previous: list, credit: bool = False) -> None:
     """Add the event to another server, or update it there when it was pushed
-    before, with its local tags as local tags and its reports."""
+    before, with its local tags as local tags and its reports, the article and
+    the Diamond Model headed with CREDIT_HEADER when ``credit`` asks for it."""
     if misp.event_exists(event.uuid):
         there = misp_store._check(misp.get_event(event.uuid, pythonify=True), "read the event there")
         misp_store._check(misp.update_event(copy.deepcopy(payload), event_id=there.id), "update the event there")
@@ -1442,14 +1496,17 @@ def _push_there(misp, event, payload: dict, local: list, previous: list) -> None
     for name in local:
         _tag(misp, event.uuid, name, local=True)
     for report in _reports(event).values():
+        content = report.content
+        if credit and report.name in (ORIGINAL_REPORT, DIAMOND_REPORT):
+            content = f"{CREDIT_HEADER}\n\n{content}"
         if report.uuid in reports_there:
             r = reports_there[report.uuid]
-            if r.content != report.content or r.name != report.name:
-                r.name, r.content = report.name, report.content
+            if r.content != content or r.name != report.name:
+                r.name, r.content = report.name, content
                 misp_store._check(misp.update_event_report(r), "update a report there")
             continue
         new = MISPEventReport()
-        new.uuid, new.name, new.content, new.distribution = report.uuid, report.name, report.content, 5
+        new.uuid, new.name, new.content, new.distribution = report.uuid, report.name, content, 5
         misp_store._check(misp.add_event_report(there.id, new, pythonify=True), "add a report there")
 
 
@@ -1483,13 +1540,13 @@ def push(uuid: str, data: dict, user: str, may_publish: bool) -> dict:
         # on zsazsa's own MISP it is there already, for the organisation only.
         record = bool(data.get("record")) and not target["here"]
         misp = _client(target)
-        payload, local = portable(event, distribution, tlp, record=record)
+        payload, local = portable(event, distribution, tlp, record=record, credit=target["credit"])
         previous = next((p["uuids"] for p in reversed(state.get("pushes", [])) if p["target"] == target["id"]), [])
         try:
             if target["here"]:
                 _push_here(misp, event, distribution, tlp)
             else:
-                _push_there(misp, event, payload, local, previous)
+                _push_there(misp, event, payload, local, previous, credit=target["credit"])
             published = False
             if publish:
                 there = misp_store._check(misp.get_event(uuid, pythonify=True), "read the event there")

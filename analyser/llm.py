@@ -613,8 +613,8 @@ def summarise_report(report_content: str, event_info: str = "", tags: list = Non
         ctx_lines.append(f"Event title: {event_info}")
     if tags:
         ctx_lines.append(f"Event tags: {', '.join(tags)}")
-    prefix = "\n".join(ctx_lines)
-    user_message = f"{prefix}\n\nReport content:\n{report_content[:12000]}" if prefix else f"Report content:\n{report_content[:12000]}"
+    ctx_lines.append(f"Report content:\n{report_content[:12000]}")
+    user_message = _untrusted_block("\n\n".join(ctx_lines))
     return _label_paragraphs(_call(system, user_message, 1024, feature="summarise_report", cfg=fc))
 
 
@@ -640,7 +640,7 @@ def draft_vea_sections(cve_id: str, product_info: str = "", article_content: str
     user_message = "\n\n".join(filter(None, [
         f"CVE: {cve_id}" if cve_id else "",
         f"Product/context: {product_info}" if product_info else "",
-        f"Article/advisory content:\n{article_content[:10000]}" if article_content else "",
+        f"Article/advisory content:\n{_untrusted_block(article_content[:10000])}" if article_content else "",
     ]))
     text = _call(system, user_message, 1024, feature="draft_vea_sections", cfg=fc)
     return _json_object(text, "draft_vea_sections") or {}
@@ -725,7 +725,7 @@ def draft_landscape_trends(reporting_period: str, events: list, documents: list 
     if documents:
         used = {s["kind"] for doc in documents for s in doc["stories"]}
         payload["kinds"] = {name: note for name, note in (kinds or {}).items() if name in used}
-    text = _call(system, _trends_input(payload), 4000, feature="draft_landscape_trends", cfg=fc)
+    text = _call(system, _untrusted_block(_trends_input(payload)), 4000, feature="draft_landscape_trends", cfg=fc)
     answer = _json_object(text, "draft_landscape_trends") or {}
     judgements = answer.pop("key_judgements", None)
     sections = _flatten_sections(answer)
@@ -801,7 +801,7 @@ def review_product_draft(product_type: str, draft: str, source_material: str) ->
     system = _build_system_prompt(_resolve_prompt(fc.get("prompt") or "product_qa_review.md"))
     user_message = (
         f"Product type: {product_type}\n\n"
-        f"Source material:\n{source_material[:10000]}\n\n"
+        f"Source material:\n{_untrusted_block(source_material[:10000])}\n\n"
         f"Draft under review:\n{draft[:10000]}"
     )
     text = _call(system, user_message, 3000, feature="review_product_draft", cfg=fc)

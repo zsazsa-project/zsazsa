@@ -16,8 +16,9 @@ _LOCK = Lock()
 
 
 def _client_ip() -> str:
-    forwarded = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-    return forwarded or request.remote_addr or "unknown"
+    # ProxyFix has already put the address the proxy saw here. The first entry
+    # of X-Forwarded-For is whatever the client chose to send.
+    return request.remote_addr or "unknown"
 
 
 def rate_limited(scope: str, limit: int, window_s: int):

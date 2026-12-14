@@ -48,6 +48,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest import mock
 
+import requests
 from pymisp import PyMISP
 
 import config
@@ -299,6 +300,36 @@ class AnotherServer(ReaderTest):
         misp = _misp([_event("first"), _event("new")])
         self.read(self.partner(misp))
         misp.get_event.assert_called_once_with("new", pythonify=True)
+
+    def test_one_event_misp_will_not_hand_over_does_not_hold_up_the_server(self):
+        """It failed the whole server, and being the newest it was asked for
+        first on every run, so nothing of that server was analysed for days."""
+        misp = _misp([_event("huge", changed=NOW - 60), _event("fine", changed=NOW - 3600)])
+        read_whole = misp.get_event.side_effect
+        misp.get_event.side_effect = lambda uuid, pythonify: (
+            {"errors": (504, "timed out")} if uuid == "huge" else read_whole(uuid, pythonify))
+        with self.assertLogs(sources.logger, "WARNING"):
+            self.assertEqual(self.read(self.partner(misp)), ["fine"])
+        self.assertEqual(self.reading.errors, [])
+        self.now = NOW + 3600
+        misp.get_event.side_effect = read_whole
+        self.assertEqual(self.read(self.partner(misp)), ["huge"])
+
+    def test_a_server_that_hands_over_no_event_is_said_to_be_unreadable(self):
+        misp = _misp([_event("first")])
+        misp.get_event.side_effect = ConnectionError("partner is down")
+        with self.assertLogs(sources.logger, "WARNING"):
+            self.assertEqual(self.read(self.partner(misp)), [])
+        self.assertEqual(self.reading.errors, ["Partner: partner is down"])
+
+    def test_a_server_gone_in_the_middle_of_a_read_is_not_asked_for_every_event(self):
+        """Each would wait out the timeout, with hundreds of events in a window."""
+        misp = _misp([_event("first", changed=NOW - 60), _event("second", changed=NOW - 3600)])
+        misp.get_event.side_effect = requests.exceptions.ConnectionError("partner is down")
+        with self.assertLogs(sources.logger, "WARNING"):
+            self.assertEqual(self.read(self.partner(misp)), [])
+        misp.get_event.assert_called_once()
+        self.assertEqual(self.reading.errors, ["Partner: partner is down"])
 
     def test_one_without_a_report_is_not_fetched_whole_again(self):
         """Most events of a community server are sets of indicators."""
