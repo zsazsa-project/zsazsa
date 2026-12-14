@@ -10,18 +10,12 @@ product never takes one of zsazsa's own records as its source. A relevance
 score that pushes an event into the analysis opens it again when the analyser
 had rejected it, in zsazsa for a partner server's event. A score replaces the
 earlier value of the same score, a partner server's event is published again
-<<<<<<< HEAD
-after it or a scope tag, as MISP unpublishes it, and what fails after the score is set is a
-warning on a reply that says the score is set. Review by hand flags an event for
-follow-up before it opens it again, so that the analyser leaves it open.
-=======
-after it, as MISP unpublishes it, and what fails after the score is set is a
-warning on a reply that says the score is set. The relevance high button under
-an event takes that score off again, which neither opens the event again nor
-touches its other scores, and is highlighted when the event has it. Review by
-hand flags an event for follow-up before it opens it again, so that the analyser
-leaves it open.
->>>>>>> ae89fd3 (Set CTI  relevance to high with a single button in data collection)
+after it or a scope tag, as MISP unpublishes it, and what fails after the score
+is set is a warning on a reply that says the score is set. The relevance high
+button under an event takes that score off again, which neither opens the event
+again nor touches its other scores, and is highlighted when the event has it.
+Review by hand flags an event for follow-up before it opens it again, so that
+the analyser leaves it open.
 
 MISP is an autospec of PyMISP; the collection cache and the sources are patched,
 and the database is temporary.

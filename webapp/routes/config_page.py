@@ -505,8 +505,8 @@ def _write(values):
         lines = []
         for s in servers:
             lines.append("    {")
-            for k in ("id", "label", "url", "api_key", "verify_tls", "enabled", "allow_reports", "allow_push", "analyse",
-                      "tags", "tags_and", "tags_not",
+            for k in ("id", "label", "url", "api_key", "verify_tls", "enabled", "allow_reports", "allow_push",
+                      "push_credit", "analyse", "tags", "tags_and", "tags_not",
                       "org_filter_type", "org_filter", "since_days", "limit"):
                 if k in s:
                     lines.append(f"        {k!r}: {s[k]!r},")
@@ -1252,6 +1252,7 @@ def save_server_config():
         enabled = _parse_bool(data.get("enabled", True), default=True)
         allow_reports = _parse_bool(data.get("allow_reports", False), default=False)
         allow_push = _parse_bool(data.get("allow_push", False), default=False)
+        push_credit = _parse_bool(data.get("push_credit", False), default=False)
         analyse = _parse_bool(data.get("analyse", False), default=False)
     except ValueError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
@@ -1273,6 +1274,7 @@ def save_server_config():
         "enabled": enabled,
         "allow_reports": allow_reports,
         "allow_push": allow_push,
+        "push_credit": push_credit,
         "analyse": analyse,
         "tags": (data.get("tags") or "").strip(),
         "tags_and": (data.get("tags_and") or "").strip(),

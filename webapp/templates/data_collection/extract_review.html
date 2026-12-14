@@ -265,7 +265,9 @@
                                                     : 'Meta-features: the article states no motivation, timeline or impact.');
     box.append(p);
   }
-  function assertion(item) { return el('span', 'as as-' + item.assertion, item.assertion); }
+  function assertion(item) {
+    return item.added ? el('span', 'as as-added', 'added in the editor') : el('span', 'as as-' + item.assertion, item.assertion);
+  }
   function idsSwitch(item) {
     var label = el('label', 'xr-check');
     var input = el('input', 'form-check-input');
@@ -293,11 +295,13 @@
     val.append(map);
     var side = el('span', 'xi-side');
     side.append(assertion(item));
-    var ev = el('button', 'ev', item.block);
-    ev.type = 'button';
-    ev.title = 'Show block ' + item.block;
-    ev.addEventListener('click', function(e) { e.stopPropagation(); goTo(item.block); });
-    side.append(ev);
+    if (item.block != null) {
+      var ev = el('button', 'ev', item.block);
+      ev.type = 'button';
+      ev.title = 'Show block ' + item.block;
+      ev.addEventListener('click', function(e) { e.stopPropagation(); goTo(item.block); });
+      side.append(ev);
+    }
     if (hasIds(item)) side.append(idsSwitch(item));
     row.append(tick, el('span', 'xi-kind', item.kind || item.vertex), val, side);
     row.addEventListener('click', function() { openItem = openItem === item.id ? '' : item.id; goTo(item.block); renderItems(); renderIocs(); });
@@ -308,7 +312,8 @@
     var box = el('div', 'xi-open');
     box.addEventListener('click', function(e) { e.stopPropagation(); });
     var b = block(item.block), q = el('p', 'xi-quote');
-    q.append(el('span', 'ev me-1', item.block));
+    if (item.added) q.append(document.createTextNode('Tagged in the event editor, not read from the article.'));
+    else q.append(el('span', 'ev me-1', item.block));
     if (b) {
       var c = item.candidate ? candidate(item.candidate) : null, want = (c ? c.written : item.value).toLowerCase();
       var at = b.text.toLowerCase().indexOf(want);

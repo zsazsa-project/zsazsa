@@ -308,6 +308,13 @@ class Check(unittest.TestCase):
         self.assertIn("- **Black Basta** (malware, reported)\n", md)
         self.assertNotIn("block None", md)
 
+    def test_a_cluster_the_analyst_added_is_not_said_to_be_from_the_article(self):
+        r = self.check()
+        r["items"].append({"id": "i9", "vertex": "victim", "kind": "sector", "value": "Finance", "assertion": "reported",
+                           "activity": r["activities"][0]["id"], "block": None, "ticked": True, "added": True})
+        md = ax.diamond_markdown(r, self.blocks, {"title": "t", "label": "l", "date": ""})
+        self.assertIn("### Victim\n- **Finance** (sector, added by the analyst)", md)
+
     def test_the_diamond_report_quotes_the_block_and_reads_as_text(self):
         r = self.check(capability=[{"value": "IconEdit2Turb.msi", "kind": "filename", "block": self.b("IconEdit2Turb")}])
         md = ax.diamond_markdown(r, self.blocks, {"title": "A *title*", "label": "The Hacker News", "date": "2026-11-20"})

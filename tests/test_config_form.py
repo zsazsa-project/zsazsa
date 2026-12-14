@@ -368,6 +368,15 @@ class ConfigSave(unittest.TestCase):
                 self.assertTrue(self.client.post("/config/sources/save-server", json=body).get_json()["ok"])
                 self.assertIs(self.saved()["MISP_SERVERS"][-1]["allow_push"], stored)
 
+    def test_zsazsas_header_and_source_are_pushed_only_when_switched_on(self):
+        for sent, stored in ((True, True), (False, False), (None, False)):
+            with self.subTest(sent=sent):
+                body = {"label": "Partner", "url": "https://misp.partner.example"}
+                if sent is not None:
+                    body["push_credit"] = sent
+                self.assertTrue(self.client.post("/config/sources/save-server", json=body).get_json()["ok"])
+                self.assertIs(self.saved()["MISP_SERVERS"][-1]["push_credit"], stored)
+
     def test_a_server_s_events_are_analysed_only_when_switched_on(self):
         for sent, stored in ((False, False), (True, True), (None, False)):
             with self.subTest(sent=sent):

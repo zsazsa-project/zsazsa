@@ -3729,7 +3729,7 @@ tr:hover .run-decisions-link, .run-decisions-link:focus-visible { text-decoratio
 .as-observed { background: color-mix(in srgb, var(--accent-green) 16%, transparent); color: var(--accent-green); }
 .as-reported { background: color-mix(in srgb, var(--accent-blue) 13%, transparent); color: var(--misp-navy); }
 .as-suspected { background: color-mix(in srgb, var(--accent-orange) 16%, transparent); color: var(--accent-orange); }
-.as-historical, .as-referenced, .as-negated { background: var(--surface-muted); color: var(--text-muted); }
+.as-historical, .as-referenced, .as-negated, .as-added { background: var(--surface-muted); color: var(--text-muted); }
 /* A checkbox with its label, as everywhere else in zsazsa: no switch. */
 .xr-check, .ed-form label.xr-check { display: inline-flex; align-items: center; gap: .4rem; margin: 0 .9rem 0 0;
   color: var(--text-muted); font-size: .76rem; font-weight: 400; cursor: pointer; }
