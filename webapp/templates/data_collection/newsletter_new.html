@@ -13,7 +13,8 @@
 {# How each newsletter's parser reads it, under its name. A parser added later
    gets the envelope and no note. #}
 {% set parsers = {'IT-ISAC Open Source News': ('fa-newspaper', 'Articles in sections by topic'),
-                  'ETDA CTI Robot': ('fa-robot', 'Graded critical, urgent and important')} %}
+                  'ETDA CTI Robot': ('fa-robot', 'Graded critical, urgent and important'),
+                  'Kraven Security': ('fa-calendar-week', 'Weekly stories in themes')} %}
 {% set steps = [('newsletter', 'Newsletter'), ('mail', 'E-mail')] %}
 <section class="record-hero record-hero-compact rise mb-3">
   <span class="hero-icon" aria-hidden="true"><i class="fas fa-envelope-open-text"></i></span>
