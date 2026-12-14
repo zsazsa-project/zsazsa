@@ -20,6 +20,12 @@ rawhtml_distribution = 4
 rawhtml_sharing_group_id = 4
 attach_pdf=False
 
+# Where the article is on a page, for sites the scraper does not find it on by itself.
+# A CSS selector per site; it also applies to subdomains, so "security.nl" covers www.security.nl.
+article_selectors = {
+    "security.nl": "div.posting:has(h1)",
+}
+
 # MISP configuration
 misp_key = ""                                                   # MISP API key
 misp_url = ""                                                   # MISP url
