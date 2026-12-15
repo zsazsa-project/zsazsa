@@ -67,7 +67,7 @@ DIAMOND_REPORT = "Diamond Model"
 # line on top of the two reports above, and this tag on the event.
 CREDIT_HEADER = ("*Extracted with zsazsa, a CTI program management and production platform built around MISP - "
                  "<https://zsazsa-project.org/>*")
-CREDIT_TAG = "curation:source=zsazsa"
+CREDIT_TAG = 'curation:source="zsazsa"'
 AUDIT_TYPE = "article-extraction"
 JOB_ACTION = "article-extract"
 

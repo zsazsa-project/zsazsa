@@ -324,7 +324,7 @@ class Push(unittest.TestCase):
 
     def test_a_server_that_asks_for_it_gets_zsazsas_header_and_source_tag(self):
         tags, reports = self.credited()
-        self.assertIn("curation:source=zsazsa", tags)
+        self.assertIn('curation:source="zsazsa"', tags)
         header = ("*Extracted with zsazsa, a CTI program management and production platform built around MISP - "
                   "<https://zsazsa-project.org/>*\n\n")
         self.assertEqual(reports, {ae.ORIGINAL_REPORT: header + "Original article text",
@@ -334,7 +334,7 @@ class Push(unittest.TestCase):
 
     def test_other_servers_get_neither(self):
         tags, reports = self.credited(credit=False)
-        self.assertNotIn("curation:source=zsazsa", tags)
+        self.assertNotIn('curation:source="zsazsa"', tags)
         self.assertEqual(reports[ae.ORIGINAL_REPORT], "Original article text")
 
     def test_pushed_again_the_header_is_not_added_twice(self):
@@ -355,8 +355,8 @@ class Push(unittest.TestCase):
         self.there.search_tags.return_value = []
         with mock.patch.object(ae, "push_targets", return_value=[{**self.TARGETS[1], "credit": True}]):
             check = ae.push_check(DRAFT, "community-misp")
-        self.assertIn("curation:source=zsazsa", check["global_tags"])
-        self.assertIn("curation:source=zsazsa", check["unknown_tags"])
+        self.assertIn('curation:source="zsazsa"', check["global_tags"])
+        self.assertIn('curation:source="zsazsa"', check["unknown_tags"])
 
     def test_pushed_here_the_draft_becomes_the_event(self):
         self.push(target="zsazsa-store", distribution=2)

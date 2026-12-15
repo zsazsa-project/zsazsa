@@ -5,7 +5,7 @@
 ### Added
 
 - An article on Data collection can be extracted into a MISP event.
-- With "Include zsazsa header and source" on for a MISP server, an extracted event pushed there has a line crediting zsazsa above its article and Diamond Model reports, and the tag `curation:source=zsazsa`.
+- With "Include zsazsa header and source" on for a MISP server, an extracted event pushed there has a line crediting zsazsa above its article and Diamond Model reports, and the tag `curation:source="zsazsa"`.
 - Add a filter for events or reports with minimal number of attributes/indicators in data collection.
 - On Data collection, a button to set CTI evaluation relevance to high.
 - An API, accessible with a MISP key. It is off until enabled under Settings > Connections.
