@@ -26,6 +26,8 @@ Then open zsazsa as a MISP site admin and finish the setup in the setup wizard, 
 
 Run the same command again to change an answer. Your configuration and data are kept.
 
+For a second zsazsa on the same host, run the setup from a second checkout. It asks for a project name of its own, such as `zsazsa-second`; give it another listen port too.
+
 ## What the setup changes
 
 The containers are described in `docker-compose.yml`. For a Redis on this host's `127.0.0.1` the setup adds `docker-compose.host.yml`, which puts the containers on the host's network; for misp-docker it adds `docker-compose.misp-docker.yml`, which joins misp-docker's network. Your answers go in `docker/.env`: which of these files to use, which optional services to run (the analyser and IMAP collector, misp-scraper), the address zsazsa listens on and misp-scraper's Redis. `env.example` explains each line. The configuration answers go in `docker/volumes/config/__init__.py`.

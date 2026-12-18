@@ -263,7 +263,7 @@ derive_network() {
 }
 
 init_answers() {
-    SETTINGS=()
+    PROJECT="" SETTINGS=()
     CONFIG_SRC="" IMPORT="" KEEP=no
     MISP_WHERE=1 MISP_URL="" MISP_KEY="" VERIFY="" ASKED_MISP=no
     NETWORK=bridge MISP_NETWORK="" MISP_DOCKER_DIR=""
@@ -274,6 +274,26 @@ init_answers() {
     SCHEDULE=no SCRAPER=no SCRAPER_DIR="" SCRAPER_CLONE=no SCRAPER_CONFIG=""
     SCRAPER_MISP_URL="" SCRAPER_MISP_KEY="" SCRAPER_MISP_VERIFY=""
     PROXY=no VHOST="" BIND=127.0.0.1 PORT=5000 TARGET=""
+}
+
+# ── Questions: a second zsazsa on this host ───────────────────────────────────
+
+# Compose would replace the containers of another checkout with the same project name.
+ask_project() {
+    local other
+    PROJECT=$(config_value COMPOSE_PROJECT_NAME "$ENV_FILE")
+    PROJECT="${PROJECT:-zsazsa}"
+    while true; do
+        other=$(docker ps -a --filter "label=com.docker.compose.project=$PROJECT" \
+            --format '{{.Label "com.docker.compose.project.working_dir"}}' 2> /dev/null | awk 'NR == 1' || true)
+        [[ -d "$other" && ! "$other" -ef "$DIR" ]] || return 0
+        warn "The project name $PROJECT is already used in $other."
+        while true; do
+            PROJECT=$(ask_required "Project name for this zsazsa") || exit 1
+            [[ "$PROJECT" =~ ^[a-z0-9][a-z0-9_-]*$ ]] && break
+            warn "Use lower case letters, digits, - and _."
+        done
+    done
 }
 
 # ── Questions: the configuration ──────────────────────────────────────────────
@@ -566,6 +586,7 @@ confirm_plan() {
     fi
     [[ "$SCHEDULE" == yes ]] && services+=", analyser, imap-collector"
     [[ "$SCRAPER" == yes ]] && services+=", misp-scraper"
+    printf '  %-18s %s\n' "Project" "$PROJECT"
     printf '  %-18s %s\n' "Configuration" "$cfg"
     printf '  %-18s %s\n' "MISP" "${MISP_URL:-as configured}"
     if [[ "$REDIS_HOST:$REDIS_PORT" == "$SCR_REDIS_HOST:$SCR_REDIS_PORT" && "$REDIS_HOST:$REDIS_PORT" == "$JOB_HOST:$JOB_PORT" ]]; then
@@ -589,6 +610,7 @@ confirm_plan() {
 
 interview() {
     init_answers
+    ask_project
     ask_config_source
     ask_backend
     ask_listen
@@ -693,6 +715,7 @@ write_env() {
 # Changing a value does not change zsazsa. 
 # Edit the config file or go the Settings page, and run docker compose restart.
 # volumes/config/__init__.py
+COMPOSE_PROJECT_NAME=$PROJECT
 COMPOSE_FILE=$files
 COMPOSE_PROFILES=$profiles
 ZSAZSA_BIND=$BIND

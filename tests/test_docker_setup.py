@@ -139,6 +139,25 @@ class SetupScript(unittest.TestCase):
         self.assertEqual(env["MISP_NETWORK"], "misp-docker_default")
         self.assertIn("Set up the /zsazsa proxy now?", output)
 
+    def test_a_second_zsazsa_gets_a_project_name_of_its_own(self):
+        """Under the name of the first, Compose replaced its containers."""
+        first = self.root.parent / "first"
+        first.mkdir()
+        self.fake("docker", f'case "$*" in "ps "*project=zsazsa\\ *) echo "{first}";; *) exit 1;; esac')
+        script = "source docker/setup.sh\ninit_answers\nask_project\nwrite_env\n"
+        output = self.run_bash(script, ["Second One", "zsazsa", "zsazsa-second"])
+        self.assertEqual(output.count(f"already used in {first}"), 2)
+        self.assertIn("lower case", output)
+        self.assertEqual(self.env()["COMPOSE_PROJECT_NAME"], "zsazsa-second")
+        self.assertNotIn("Project name", self.run_bash(script))
+        self.assertEqual(self.env()["COMPOSE_PROJECT_NAME"], "zsazsa-second")
+
+    def test_setting_up_the_same_zsazsa_again_keeps_its_project_name(self):
+        self.fake("docker", f'[ "$1" = ps ] && echo "{self.root}/docker"')
+        output = self.run_bash("source docker/setup.sh\ninit_answers\nask_project\nwrite_env\n")
+        self.assertNotIn("Project name", output)
+        self.assertEqual(self.env()["COMPOSE_PROJECT_NAME"], "zsazsa")
+
     def test_each_use_of_redis_is_shown_with_its_own_host(self):
         self.existing_config(
             "MISP_WEBAPP_URL = 'https://misp.example.org'\nMISP_WEBAPP_KEY = 'k'\nMISP_SCRAPER_ENABLED = False\n"

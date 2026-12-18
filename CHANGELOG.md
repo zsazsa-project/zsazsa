@@ -12,6 +12,7 @@
 - An API, accessible with a MISP key. It is off until enabled under Settings > Connections.
 - A newsletter parser for the Kraven Security weekly post, *Triaging the Week*.
 - An MCP server, `run_mcp.py`, to search zsazsa's products and collected stories (#98). It is read-only, requires the MISP authkey of a user in zsazsa's organisation, and is switched on and limited to a TLP under Settings, System, MCP server.
+- The Docker setup can install a second zsazsa on the same host, under a project name of its own.
 
 ### Changed
 
