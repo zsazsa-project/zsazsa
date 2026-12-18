@@ -3738,6 +3738,9 @@ tr:hover .run-decisions-link, .run-decisions-link:focus-visible { text-decoratio
   border-top: 1px solid var(--border-faint); background: var(--surface-muted); color: var(--vx, var(--misp-navy)); font-size: .66rem;
   font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
 .xr-sub span { color: var(--text-muted); font-weight: 600; letter-spacing: 0; text-transform: none; }
+.xr-kinds { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .3rem; padding: .4rem 1rem; border-top: 1px solid var(--border-faint);
+  color: var(--text-muted); font-size: .72rem; }
+.xr-kinds > span { margin-right: .5rem; }
 .xr-empty { padding: .45rem 1rem .6rem; color: var(--text-muted); font-size: .74rem; font-style: italic; }
 .rel { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto; gap: .45rem; align-items: center; padding: .4rem 1rem;
   border-top: 1px solid var(--border-faint); font-size: .76rem; }
@@ -3749,6 +3752,7 @@ tr:hover .run-decisions-link, .run-decisions-link:focus-visible { text-decoratio
 .xr-left li { display: flex; gap: .6rem; align-items: flex-start; color: var(--text-muted); }
 .xr-left li > span { flex: 1 1 auto; overflow-wrap: anywhere; }
 .xr-left li b { color: var(--text-primary); }
+.xr-left li.is-back { opacity: .45; }
 .xr-left .put-back { flex: none; margin-top: -.1rem; }
 
 /* The event editor: the event as MISP has it, its cards down the left and
@@ -3763,6 +3767,8 @@ tr:hover .run-decisions-link, .run-decisions-link:focus-visible { text-decoratio
 .ed-form label { display: block; margin-bottom: .15rem; color: var(--text-muted); font-size: .68rem; font-weight: 600; }
 .ed-form .form-control, .ed-form .form-select { font-size: .78rem; }
 .ed-form .wide { grid-column: 1 / -1; }
+.ed-review { margin-left: .5rem; white-space: nowrap; }
+.ed-review i { margin-right: .25rem; }
 .ed-add { border-top: 1px dashed var(--border-light); background: var(--surface-muted); }
 .me-tags { display: flex; flex-wrap: wrap; gap: .3rem; }
 .me-tag { display: inline-flex; align-items: center; gap: .25rem; padding: .12rem .2rem .12rem .5rem; border-radius: 4px;

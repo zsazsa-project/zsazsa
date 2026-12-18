@@ -95,7 +95,7 @@ def _offline_patches(tmp):
               "api_key": "k", "org_filter_type": "include",
               "org_filter": f"{ORG_FILTER} 55f6ea5e-2c60-40e5-964f-47a8950d210f"}
     collected = {"uuid": EVENT_UUID, "source_id": "scraper", "info": "Collected event",
-                 "tags": [], "orgc": "CIRCL", "date": "2026-10-01"}
+                 "tags": [], "orgc": "CIRCL", "date": "2026-10-01", "source_report_count": 1}
     misp = mock.Mock()
     misp.get_organisation.return_value = SimpleNamespace(name=MARKUP)
 

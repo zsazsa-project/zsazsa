@@ -22,7 +22,7 @@
       </div>
     </div>
     <p class="lead-text">Each item points at the block of the article it was read from. Tick what goes into the MISP event,
-      switch on to_ids where an indicator should be used for detection, and put back what was left out by mistake.
+      set to_ids where an indicator should be used for detection, and put back what was left out by mistake.
       Nothing leaves zsazsa's own MISP until you push.</p>
   </div>
 </section>
@@ -64,7 +64,8 @@
         <span class="text-muted small" id="xr-iocs-count"></span>
       </div>
       <div id="xr-iocs"></div>
-      <p class="ctx-help px-3 pb-3 mb-0 pt-2">Every indicator starts with to_ids off. Those on a warninglist of zsazsa's MISP
+      <p class="ctx-help px-3 pb-3 mb-0 pt-2">An indicator marked "observed" or "reported" starts with to_ids on. Any other starts
+        with it off, and so does a link to research the article cites and what you put back. Those on a warninglist of zsazsa's MISP
         are under "Left out"; the push checks the warninglists of the server you push to again.</p>
     </div>
     <div class="card content-card rise rise-3">
@@ -81,7 +82,7 @@
         <details class="ctx-dropped" id="xr-left-box" open>
           <summary id="xr-left-title">Left out</summary>
           <ul class="xr-left" id="xr-left"></ul>
-          <p class="mb-0 mt-2 ctx-help"><i class="fas fa-arrow-rotate-left" aria-hidden="true"></i> Put back adds the value to the items, unticked, as the nearest thing MISP has for it:
+          <p class="mb-0 mt-2 ctx-help"><i class="fas fa-arrow-rotate-left" aria-hidden="true"></i> Put back adds the value to the items, unticked and with to_ids off, as the nearest thing MISP has for it:
             a CVE becomes a vulnerability object, a name in no galaxy an object.</p>
         </details>
       </div>
@@ -119,6 +120,12 @@
   var VERTICES = ['adversary', 'capability', 'infrastructure', 'victim'];
   var LABELS = {adversary: 'Adversary', capability: 'Capability', infrastructure: 'Infrastructure', victim: 'Victim'};
   var openAct = '', openItem = '', showFurniture = false, dirty = false, hit = 0;
+  // Counts the analyst's changes, to tell whether one was made while a save ran.
+  var edits = 0;
+  // The left out values as the page opened with them: one that is put back
+  // stays in the list, grey. "pending" has those MISP is still working on,
+  // "waiting" those not sent yet.
+  var leftOut = view.extraction.left_out.slice(), pending = {}, waiting = [];
 
   function el(tag, cls, text) {
     var node = document.createElement(tag);
@@ -138,6 +145,13 @@
   function block(id) { return view.blocks.filter(function(b) { return b.id === id; })[0]; }
   function candidate(n) { return view.candidates.filter(function(c) { return c.n === n; })[0]; }
   function hasIds(item) { return item.map.as === 'attribute' || item.map.as === 'object'; }
+  // Unticked, an item has no to_ids; ticked again, it has the one it had. One
+  // deleted in the editor comes here unticked with its to_ids still set.
+  function setTicked(item, on) {
+    if (on) item.to_ids = !!(item.to_ids || item.hadIds);
+    else { item.hadIds = item.to_ids; item.to_ids = false; }
+    item.ticked = on;
+  }
 
   /* The article, with the values of the items marked in it. */
   function marks(text) {
@@ -272,7 +286,7 @@
     var label = el('label', 'xr-check');
     var input = el('input', 'form-check-input');
     input.type = 'checkbox';
-    input.checked = !!item.to_ids;
+    input.checked = !!(item.ticked && item.to_ids);
     input.disabled = !item.ticked;
     input.addEventListener('click', function(e) { e.stopPropagation(); });
     input.addEventListener('change', function() { item.to_ids = input.checked; changed(); });
@@ -287,7 +301,7 @@
     tick.checked = !!item.ticked;
     tick.setAttribute('aria-label', 'Keep ' + item.value);
     tick.addEventListener('click', function(e) { e.stopPropagation(); });
-    tick.addEventListener('change', function() { item.ticked = tick.checked; if (!item.ticked) item.to_ids = false; changed(); });
+    tick.addEventListener('change', function() { setTicked(item, tick.checked); changed(); });
     var val = el('span', 'xi-val');
     val.append(el('b', '', item.value));
     var map = el('span', 'xi-map' + (item.map.new ? ' is-new' : ''));
@@ -332,11 +346,36 @@
     edit.href = editorUrl + (item.map.as === 'object' ? '#objects' : item.map.as === 'galaxy' ? '#tags' : '#attributes');
     var leave = el('button', 'btn btn-sm btn-outline-secondary py-0', item.ticked ? 'Leave out' : 'Keep');
     leave.type = 'button';
-    leave.addEventListener('click', function() { item.ticked = !item.ticked; if (!item.ticked) item.to_ids = false; changed(); });
+    leave.addEventListener('click', function() { setTicked(item, !item.ticked); changed(); });
     acts.append(edit, leave);
-    if (hasIds(item)) acts.append(el('span', 'text-muted', 'to_ids is off until you switch it on.'));
+    if (hasIds(item)) acts.append(el('span', 'text-muted', item.to_ids ? 'to_ids is on: the value is used for detection.' : 'to_ids is off until you switch it on.'));
     box.append(acts);
     return box;
+  }
+  /* A checkbox per type of capability, which sets to_ids on its ticked items in this activity. */
+  function idsByKind(list) {
+    var kinds = [];
+    list.forEach(function(i) { if (hasIds(i) && kinds.indexOf(i.kind) === -1) kinds.push(i.kind); });
+    if (!kinds.length) return null;
+    var row = el('div', 'xr-kinds vx-capability');
+    row.append(el('span', '', 'Enable to_ids for'));
+    kinds.forEach(function(kind) {
+      var mine = list.filter(function(i) { return i.kind === kind && hasIds(i) && i.ticked; });
+      var on = mine.filter(function(i) { return i.to_ids; }).length;
+      var label = el('label', 'xr-check'), input = el('input', 'form-check-input');
+      input.type = 'checkbox';
+      input.checked = on > 0 && on === mine.length;
+      input.indeterminate = on > 0 && on < mine.length;
+      input.disabled = !mine.length;
+      input.setAttribute('aria-label', 'Enable to_ids for every ' + kind);
+      input.addEventListener('change', function() {
+        mine.forEach(function(i) { i.to_ids = input.checked; });
+        changed();
+      });
+      label.append(input, el('span', 'xi-kind', kind));
+      row.append(label);
+    });
+    return row;
   }
   function renderItems() {
     var box = document.getElementById('xr-items');
@@ -349,6 +388,8 @@
       var head = el('div', 'xr-sub vx-' + v, LABELS[v]);
       head.append(el('span', '', list.length ? list.length + '' : 'none stated'));
       box.append(head);
+      var byKind = v === 'capability' ? idsByKind(list) : null;
+      if (byKind) box.append(byKind);
       list.forEach(function(i) { box.append(itemRow(i)); });
     });
     var iocs = mine.filter(function(i) { return i.candidate != null; }).length;
@@ -378,72 +419,134 @@
       box.append(row);
     });
   }
+  // What is still left out: not put back, nor on its way.
+  function stillOut() {
+    var ids = ex().left_out.map(function(l) { return l.id; });
+    return leftOut.filter(function(l) { return ids.indexOf(l.id) !== -1 && !pending[l.id]; });
+  }
   function renderLeft() {
-    var box = document.getElementById('xr-left');
+    var box = document.getElementById('xr-left'), out = stillOut();
     box.replaceChildren();
-    document.getElementById('xr-left-title').textContent = 'Left out (' + ex().left_out.length + ')';
-    if (!ex().left_out.length) box.append(el('li', '', 'Nothing.'));
-    ex().left_out.forEach(function(l) {
+    document.getElementById('xr-left-title').textContent = 'Left out (' + out.length + ')';
+    if (!leftOut.length) box.append(el('li', '', 'Nothing.'));
+    leftOut.forEach(function(l) {
       var li = el('li'), text = el('span');
       text.append(el('b', '', l.value), document.createTextNode(': ' + l.why + (l.block ? ' (block ' + l.block + ')' : '')));
-      var back = el('button', 'icon-btn put-back');
-      back.type = 'button';
-      back.title = 'Put back';
-      back.setAttribute('aria-label', 'Put back ' + l.value);
-      back.append(el('i', 'fas fa-arrow-rotate-left'));
-      back.addEventListener('click', function() { save([l.id]); });
-      li.append(text, back);
+      li.append(text);
+      if (out.indexOf(l) === -1) {
+        li.className = 'is-back';
+        li.title = 'Put back';
+      } else {
+        var back = el('button', 'icon-btn put-back');
+        back.type = 'button';
+        back.title = 'Put back';
+        back.setAttribute('aria-label', 'Put back ' + l.value);
+        back.append(icon('fa-arrow-rotate-left'));
+        back.addEventListener('click', function() { putBack(l.id); });
+        li.append(back);
+      }
       box.append(li);
     });
   }
   function renderCounts() {
     var items = ex().items;
     document.getElementById('xr-counts').textContent = items.length + ' items · ' +
-      items.filter(function(i) { return i.ticked; }).length + ' ticked · ' + ex().left_out.length + ' left out · ' +
+      items.filter(function(i) { return i.ticked; }).length + ' ticked · ' + stillOut().length + ' left out · ' +
       items.filter(function(i) { return i.ticked && i.to_ids; }).length + ' with to_ids · ' + ex().activities.length + ' activities';
   }
-  function render() { renderActs(); renderBlocks(); renderDiamond(); renderItems(); renderIocs(); renderRels(); renderLeft(); renderCounts(); }
-  function changed() { dirty = true; say('Not saved yet'); render(); }
+  function renderItemCards() { renderActs(); renderBlocks(); renderDiamond(); renderItems(); renderIocs(); renderRels(); renderCounts(); }
+  function render() { renderItemCards(); renderLeft(); }
+  function changed() { dirty = true; edits += 1; say('Not saved yet'); render(); }
 
-  function payload(putBack) {
-    return {title: document.getElementById('xr-title').value, put_back: putBack || [],
-            items: ex().items.map(function(i) { return {id: i.id, ticked: !!i.ticked, to_ids: !!i.to_ids}; })};
-  }
-  function save(putBack) {
-    say('Saving…');
+  /* Saving. One request at a time, in the order they were asked for: each
+     answer is the whole review, and an older one must not replace a newer. */
+  var turn = Promise.resolve();
+  function inTurn(work) { turn = turn.then(work); return turn; }
+  function post(body) {
     return fetch(saveUrl, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf},
-                           body: JSON.stringify(payload(putBack))})
+                           body: JSON.stringify(body)})
       .then(zsazsaReadJson)
       .then(function(reply) {
         if (!reply.ok) throw new Error(reply.error);
-        view = reply.view;
-        dirty = false;
-        document.getElementById('xr-title-show').firstChild.textContent = view.title + ' ';
-        say('Saved ' + new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) + ': the MISP event is up to date');
-        render();
-        return true;
-      })
-      .catch(function(err) { say(err.message, true); return false; });
+        return reply.view;
+      });
   }
+  // Take the review MISP answered with. The ticks and to_ids on the page stay
+  // when it has changes that answer does not know of.
+  function adopt(next, keepPage) {
+    var mine = {};
+    ex().items.forEach(function(i) { mine[i.id] = i; });
+    next.extraction.items.forEach(function(i) {
+      var own = mine[i.id];
+      if (!own) return;
+      i.hadIds = own.hadIds;
+      if (keepPage) { i.ticked = own.ticked; i.to_ids = own.to_ids; }
+    });
+    view = next;
+  }
+  function save() {
+    say('Saving…');
+    return inTurn(function() {
+      var sent = edits;
+      say('Saving…');
+      return post({title: document.getElementById('xr-title').value,
+                   items: ex().items.map(function(i) { return {id: i.id, ticked: !!i.ticked, to_ids: !!i.to_ids}; })})
+        .then(function(next) {
+          dirty = edits !== sent;
+          adopt(next, dirty);
+          document.getElementById('xr-title-show').firstChild.textContent = view.title + ' ';
+          say(dirty ? 'Not saved yet' : 'Saved ' + new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) + ': the MISP event is up to date');
+          render();
+          return true;
+        })
+        .catch(function(err) { say(err.message, true); return false; });
+    });
+  }
+  // Put a left out value back in the background. Those clicked while a request
+  // runs go together in the next one.
+  function putBack(id) {
+    pending[id] = true;
+    waiting.push(id);
+    renderLeft();
+    renderCounts();
+    say('Putting back…');
+    inTurn(function() {
+      var ids = waiting.splice(0);
+      if (!ids.length) return;
+      return post({put_back: ids})
+        .then(function(next) {
+          adopt(next, dirty);
+          ids.forEach(function(i) { delete pending[i]; });
+          say(waiting.length ? 'Putting back…' : dirty ? 'Not saved yet' : 'Put back, under the items');
+          renderItemCards();
+        })
+        .catch(function(err) {
+          ids.forEach(function(i) { delete pending[i]; });
+          say('Not put back: ' + err.message, true);
+          render();
+        });
+    });
+  }
+  function unsaved() { return dirty || Object.keys(pending).length > 0; }
   document.getElementById('xr-save').addEventListener('click', function() { save(); });
-  document.getElementById('xr-title').addEventListener('input', function() { dirty = true; say('Not saved yet'); });
+  document.getElementById('xr-title').addEventListener('input', function() { dirty = true; edits += 1; say('Not saved yet'); });
   document.getElementById('xr-title-btn').addEventListener('click', function() {
     document.getElementById('xr-title-show').hidden = true;
     document.getElementById('xr-title-edit').hidden = false;
     document.getElementById('xr-title').focus();
   });
   document.getElementById('xr-edit').addEventListener('click', function(e) {
-    if (!dirty) return;
+    if (!unsaved()) return;
     e.preventDefault();
     save().then(function(ok) { if (ok) window.location = editorUrl; });
   });
-  document.addEventListener('zsazsa:before-push', function(e) { if (dirty) e.detail.wait.push(save()); });
+  document.addEventListener('zsazsa:before-push', function(e) { if (unsaved()) e.detail.wait.push(save()); });
   // Extracting again is followed as the first extraction is, and opens this
   // review again when it is done; a review not saved by then is lost, and the
   // browser asks first.
   var again = document.getElementById('xr-again');
   if (again) zsazsaExtraction(again, document.querySelector('.xr-progress'));
-  window.addEventListener('beforeunload', function(e) { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+  window.addEventListener('beforeunload', function(e) { if (unsaved()) { e.preventDefault(); e.returnValue = ''; } });
 
   openAct = mainAct();
   render();

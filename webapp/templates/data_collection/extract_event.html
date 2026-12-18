@@ -188,6 +188,19 @@
     return fetch(root + path, {headers: {'Accept': 'application/json'}}).then(zsazsaReadJson);
   }
 
+  // A yellow warning after the label of a field the extraction does not fill in,
+  // for as long as it has the value every draft starts with.
+  function reviewField(labelText, control, start) {
+    var wrap = field(labelText, control), note = el('span', 'ed-review');
+    note.title = 'The extraction does not set this. Review it before you push the event.';
+    note.append(icon('fa-triangle-exclamation text-warning'), document.createTextNode('review'));
+    wrap.querySelector('label').append(note);
+    function show() { note.hidden = control.value !== start; }
+    control.addEventListener('change', show);
+    show();
+    return wrap;
+  }
+
   /* The event's own fields. Saved together with Save, which shows once one changed. */
   function renderEvent() {
     var box = document.getElementById('ed-event');
@@ -196,7 +209,7 @@
     var level = select(Object.keys(data.threat_levels).map(function(k) { return [k, data.threat_levels[k]]; }), view.threat_level_id);
     var analysis = select(Object.keys(data.analysis).map(function(k) { return [k, data.analysis[k]]; }), view.analysis);
     var fields = el('div', 'ed-fields');
-    fields.append(field('Title', info), field('Date', date), field('Threat level', level), field('Analysis', analysis));
+    fields.append(field('Title', info), field('Date', date), reviewField('Threat level', level, '4'), reviewField('Analysis', analysis, '0'));
     var unsaved = document.getElementById('ed-unsaved');
     unsaved.hidden = true;
     function values(removeExtends) {

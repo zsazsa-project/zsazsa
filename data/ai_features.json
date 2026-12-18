@@ -1,9 +1,9 @@
 {
-  "check_relevance": {
+  "judge_relevance": {
     "provider": "local",
     "model": "",
     "temperature": 0.1,
-    "prompt": "flash_intel_relevance.md"
+    "prompt": "analyser_relevance.md"
   },
   "generate_flash_intel": {
     "provider": "openai",
@@ -29,17 +29,17 @@
     "temperature": null,
     "prompt": "daily_briefing_summary.md"
   },
-  "review_briefing_relevance": {
-    "provider": "local",
-    "model": "",
-    "temperature": 0.1,
-    "prompt": "daily_briefing_relevance.md"
-  },
   "detect_story_overlaps": {
     "provider": "local",
     "model": "",
     "temperature": 0.1,
     "prompt": "daily_briefing_overlap.md"
+  },
+  "compare_stories": {
+    "provider": "openai",
+    "model": "",
+    "temperature": null,
+    "prompt": "story_similarity.md"
   },
   "summarise_report": {
     "provider": "local",
@@ -64,6 +64,24 @@
     "model": "",
     "temperature": 0.2,
     "prompt": "threat_landscape_trends.md"
+  },
+  "split_report_stories": {
+    "provider": "openai",
+    "model": "",
+    "temperature": null,
+    "prompt": "split_report_stories.md"
+  },
+  "analyse_report_story": {
+    "provider": "openai",
+    "model": "",
+    "temperature": null,
+    "prompt": "analyse_report_story.md"
+  },
+  "extract_article_event": {
+    "provider": "openai",
+    "model": "gpt-6-luna",
+    "temperature": null,
+    "prompt": "extract_article_event.md"
   },
   "review_product_draft": {
     "provider": "openai",

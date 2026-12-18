@@ -426,6 +426,12 @@ def _ticked(p: dict, m: dict) -> bool:
     return p["assertion"] != "historical" and not (p["assertion"] == "suspected" and m["as"] == "galaxy")
 
 
+def _to_ids(p: dict) -> bool:
+    """Whether an item starts with to_ids on: an indicator the article reports
+    or observed, and not a link to the research it cites."""
+    return p["candidate"] is not None and p["assertion"] in ("observed", "reported") and p["role"] != "reference"
+
+
 def _relationships(answer: dict, items: list, blocks: dict, merged: dict) -> list:
     """The relationships between items. ``merged`` holds the values left out as
     the same in MISP as an item, by key, so a relationship naming one of them
@@ -500,7 +506,8 @@ def check(answer: dict, blocks: list, cands: list, known: dict) -> dict:
             if why or m is None:
                 left_out.append({**p, "id": f"l{len(left_out) + 1}", "why": why or unmapped})
                 continue
-            items.append({**p, "id": f"i{len(items) + 1}", "map": m, "ticked": _ticked(p, m), "to_ids": False})
+            items.append({**p, "id": f"i{len(items) + 1}", "map": m, "ticked": _ticked(p, m),
+                          "to_ids": _to_ids(p)})
             if _made(m, p["value"]):
                 made[_made(m, p["value"])] = items[-1]
     verdicts = {}
@@ -533,8 +540,9 @@ def check(answer: dict, blocks: list, cands: list, known: dict) -> dict:
 
 
 def put_back(extraction: dict, left_id: str, known: dict) -> dict | None:
-    """Move a left-out value back to the items, unticked, as the nearest thing
-    MISP has for it. Returns the item, or None when there is no such value."""
+    """Move a left-out value back to the items, unticked and with to_ids off, as
+    the nearest thing MISP has for it. Returns the item, or None when there is
+    no such value."""
     entry = next((e for e in extraction["left_out"] if e["id"] == left_id), None)
     if entry is None:
         return None

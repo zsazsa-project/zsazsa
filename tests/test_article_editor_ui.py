@@ -8,6 +8,7 @@ that says where the event went. Apply sent what was
 ticked when the panel was drawn, which was nothing, and the page answered
 "Give a tag.". A tag MISP allows only as a local one goes as local. The panel
 has the markup and the Apply button of the scope panel on Data collection.
+Threat level and Analysis ask for a review until they are set.
 
 MISP is stubbed, so these need no MISP, but they drive a real Chromium and
 are opt-in like the other browser checks:
@@ -146,6 +147,14 @@ class ThePickersInTheBrowser(unittest.TestCase):
         self.assertIn("Pushed to Community MISP and published", line.inner_text())
         self.assertEqual(line.locator("a.btn").get_attribute("href"), self.pushes[0]["url"])
         self.assertFalse(self.page.locator("#xr-push-modal").is_visible())
+
+    def test_threat_level_and_analysis_ask_for_a_review_until_they_are_set(self):
+        for name, other in (("Threat level", "High"), ("Analysis", "Completed")):
+            box = self.page.locator("#ed-event .ed-fields > div", has_text=name)
+            note = box.locator(".ed-review")
+            self.assertTrue(note.is_visible(), name)
+            box.locator("select").select_option(label=other)
+            self.assertFalse(note.is_visible(), name)
 
     def test_a_ticked_country_is_applied(self):
         panel = self.pick("Country")

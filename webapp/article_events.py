@@ -847,6 +847,8 @@ def save_review(uuid: str, sent: dict, user: str) -> dict:
     """Apply what the analyst left on the review page to the draft.
 
     ``sent`` is {"title", "items": [{"id", "ticked", "to_ids"}], "put_back": [left-out ids]}.
+    What it does not name stays as the draft has it: the page puts a value back
+    with "put_back" alone, without saving the rest of the review.
     """
     misp = misp_store._misp()
     with _write_lock:

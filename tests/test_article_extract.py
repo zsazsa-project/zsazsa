@@ -144,15 +144,34 @@ class Check(unittest.TestCase):
                                         "activity": "a2", "block": "1"}])
         self.assertNotIn("orders-amazon.com.advancedfences.com", [i["value"] for i in r["items"]])
 
-    def test_an_indicator_the_patterns_found_becomes_an_attribute_with_to_ids_off(self):
+    def test_an_indicator_the_patterns_found_becomes_an_attribute_with_to_ids_on(self):
         r = self.check(infrastructure=[{"candidate": self.n["orders-amazon.com.advancedfences.com"], "role": "lure",
                                         "assertion": "observed", "activity": "a2", "block": 1}])
         item = self.item(r, "orders-amazon.com.advancedfences.com")
         self.assertEqual(item["map"], {"as": "attribute", "type": "domain", "category": "Network activity",
                                        "label": "domain attribute"})
-        self.assertFalse(item["to_ids"])
+        self.assertTrue(item["to_ids"])
         self.assertTrue(item["ticked"])
         self.assertEqual(item["block"], self.b("Amazon"), "the block is the one the candidate is in")
+
+    def test_only_an_observed_or_reported_indicator_starts_with_to_ids_on(self):
+        n = self.n["orders-amazon.com.advancedfences.com"]
+        for assertion, on in (("observed", True), ("reported", True), ("suspected", False), ("historical", False)):
+            with self.subTest(assertion):
+                r = self.check(infrastructure=[{"candidate": n, "role": "lure", "assertion": assertion}])
+                self.assertEqual(self.item(r, "orders-amazon.com.advancedfences.com")["to_ids"], on)
+        r = self.check(capability=[{"value": "IconEdit2Turb.msi", "kind": "filename", "assertion": "observed",
+                                    "block": self.b("IconEdit2Turb")}])
+        self.assertFalse(self.item(r, "IconEdit2Turb.msi")["to_ids"], "a name the model read is no indicator")
+
+    def test_a_link_to_the_research_the_article_cites_starts_with_to_ids_off(self):
+        blocks = ax.cut("# New stealer\n\nThe details are on hxxps://research[.]example/stealer for defenders.\n")
+        cands = ax.candidates(blocks)
+        url = next(c for c in cands if c["kind"] == "url")
+        r = ax.check(self.answer(infrastructure=[{"candidate": url["n"], "role": "reference",
+                                                  "assertion": "reported"}]), blocks, cands, KNOWN)
+        self.assertEqual(r["items"][0]["map"]["type"], "link")
+        self.assertFalse(r["items"][0]["to_ids"])
 
     def test_an_indicator_the_model_names_itself_never_becomes_an_attribute(self):
         """A domain written plainly is no candidate, so the model naming it makes a line of the report."""
@@ -295,6 +314,7 @@ class Check(unittest.TestCase):
         item = ax.put_back(r, left, KNOWN)
         self.assertEqual(item["map"]["template"], "vulnerability")
         self.assertFalse(item["ticked"])
+        self.assertFalse(item["to_ids"])
         self.assertNotIn("CVE-2026-118383", [entry["value"] for entry in r["left_out"]])
         self.assertIsNone(ax.put_back(r, "l999", KNOWN))
 

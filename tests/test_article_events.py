@@ -667,6 +667,26 @@ class Items(unittest.TestCase):
         self.misp.delete_attribute.assert_called_once_with(A1)
         self.assertNotIn("i1", s["made"])
 
+    def test_putting_a_value_back_alone_leaves_the_rest_of_the_review_as_it_is(self):
+        """The review page puts a value back in the background, without the
+        ticks and the title it has not saved yet."""
+        s = state(made={"i1": {"uuid": A1, "ts": 100}})
+        s["extraction"]["left_out"] = [{"id": "l1", "vertex": "infrastructure", "kind": "domain", "value": "back.example",
+                                        "candidate": 2, "role": "", "assertion": "reported", "activity": "a1",
+                                        "block": 3, "aliases": [], "why": "the model did not place it in an activity"}]
+        self.misp.get_event.return_value = draft()
+        self.enterContext(mock.patch.object(misp_store, "_misp", return_value=self.misp))
+        with mock.patch.object(ae, "load_state", return_value=s), mock.patch.object(ae, "known", return_value={}), \
+             mock.patch.multiple(ae, _diamond=mock.DEFAULT, save_state=mock.DEFAULT), \
+             mock.patch.object(misp_store, "_sync_object_attributes"), mock.patch.object(ae.audit, "record"):
+            view = ae.save_review(DRAFT, {"put_back": ["l1"]}, "a@b")
+        self.assertEqual([(i["value"], i["ticked"], i["to_ids"]) for i in view["extraction"]["items"]],
+                         [("veriffication-redirect.com", True, True), ("back.example", False, False)])
+        self.assertEqual(view["extraction"]["left_out"], [])
+        for write in (self.misp.add_attribute, self.misp.update_attribute, self.misp.delete_attribute,
+                      self.misp.update_event):
+            write.assert_not_called()
+
     def test_a_cluster_the_draft_has_from_the_article_is_not_the_models_to_remove(self):
         """China came with the article's context; the model finding China too
         and the analyst unticking it must not take the article's context away."""
