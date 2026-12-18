@@ -9,14 +9,14 @@ window.zsazsaExtraction = (function() {
   var csrf = document.querySelector('meta[name="csrf-token"]').content;
   var jobUrl = {{ url_for('dashboard.pipeline_job_status', job_id='JOB') | tojson }};
   var reviewUrl = {{ url_for('article_events.review', uuid='DRAFT') | tojson }};
-  var icons = {pending: 'fa-circle', in_progress: 'fa-spinner fa-spin', completed: 'fa-circle-check', failed: 'fa-circle-xmark'};
+  var icons = {pending: 'fa-circle', in_progress: 'fa-circle-notch fa-spin', completed: 'fa-circle-check', failed: 'fa-circle-xmark'};
   var timers = new Map();
   return function(button, box, now) {
     function stop() { clearInterval(timers.get(box)); }
     stop();
     var steps = box.querySelector('.xr-steps'), message = box.querySelector('.xr-message'), spin = box.querySelector('.xr-spin');
     box.hidden = true;
-    spin.className = 'fas fa-spinner fa-spin text-muted xr-spin';
+    spin.className = 'fas fa-circle-notch fa-spin text-muted xr-spin';
     function show(job) {
       box.hidden = false;
       message.textContent = job.message || 'Extracting the article to a MISP event';
@@ -51,7 +51,7 @@ window.zsazsaExtraction = (function() {
     function start() {
       if (button.dataset.confirm && !window.confirm(button.dataset.confirm)) return;
       button.disabled = true;
-      spin.className = 'fas fa-spinner fa-spin text-muted xr-spin';
+      spin.className = 'fas fa-circle-notch fa-spin text-muted xr-spin';
       show({message: 'Starting the extraction', steps: []});
       fetch(button.dataset.url, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf},
                                  body: JSON.stringify({uuid: button.dataset.uuid, source: button.dataset.source,

@@ -834,7 +834,7 @@
     var originalHtml = buildAiBtn.innerHTML;
     buildAiBtn.disabled = true;
     if (buildAiModeToggle) buildAiModeToggle.disabled = true;
-    buildAiBtn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Building…';
+    buildAiBtn.innerHTML = '<i class="fas fa-circle-notch fa-spin me-1"></i>Building…';
     zsazsaAiTargets(buildAiBtn, true);
 
     var csrfToken = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';

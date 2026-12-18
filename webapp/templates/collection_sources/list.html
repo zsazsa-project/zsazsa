@@ -759,7 +759,7 @@
           limit: parseInt(row.querySelector('[name="server_limit"]')?.value || '500', 10),
         };
         saveBtn.disabled = true;
-        saveBtn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Saving…';
+        saveBtn.innerHTML = '<i class="fas fa-circle-notch fa-spin me-1"></i>Saving…';
         try {
           const resp = await fetch(SCRIPT_ROOT + '/config/sources/save-server', {
             method: 'POST',
@@ -913,7 +913,7 @@
           return;
         }
         testBtn.disabled = true;
-        testBtn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Testing…';
+        testBtn.innerHTML = '<i class="fas fa-circle-notch fa-spin me-1"></i>Testing…';
         fetch(SCRIPT_ROOT + '/config/test_misp_connection', {
           method: 'POST',
           headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken},
@@ -1009,7 +1009,7 @@
           return;
         }
         estimateBtn.disabled = true;
-        estimateBtn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Estimating…';
+        estimateBtn.innerHTML = '<i class="fas fa-circle-notch fa-spin me-1"></i>Estimating…';
         if (estimateResult) { estimateResult.textContent = ''; }
         fetch(SCRIPT_ROOT + '/config/sources/pull-estimate', {
           method: 'POST',
@@ -1137,7 +1137,7 @@
         return;
       }
       scraperEstimateBtn.disabled = true;
-      scraperEstimateBtn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Estimating…';
+      scraperEstimateBtn.innerHTML = '<i class="fas fa-circle-notch fa-spin me-1"></i>Estimating…';
       if (scraperEstimateResult) scraperEstimateResult.textContent = '';
       fetch(SCRIPT_ROOT + '/config/sources/pull-estimate', {
         method: 'POST',
@@ -1229,7 +1229,7 @@
         return;
       }
       scraperTestBtn.disabled = true;
-      scraperTestBtn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Testing…';
+      scraperTestBtn.innerHTML = '<i class="fas fa-circle-notch fa-spin me-1"></i>Testing…';
       fetch(SCRIPT_ROOT + '/config/test_misp_connection', {
         method: 'POST',
         headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken},

@@ -349,7 +349,7 @@ class RelevanceHighButton(unittest.TestCase):
              mock.patch.object(data_collection.collection_cache, "start_worker"):
             app = create_app()
             with app.test_request_context():
-                html = render_template("data_collection/_list_table.html", events=rows, flagged_uuids=set(),
+                html = render_template("data_collection/_list_rows.html", events=rows, flagged_uuids=set(),
                                        events_being_summarised={}, summarisable_source_ids=set(),
                                        event_summary_source_ids=set())
         buttons = BeautifulSoup(html, "html.parser").select(".relevance-high-btn")

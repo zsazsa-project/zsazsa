@@ -182,7 +182,7 @@ document.querySelectorAll('.analyser-info-icon').forEach(function(el) {
     if (progressStepsEl) {
       progressStepsEl.innerHTML = steps.map(function(step) {
         var icon = 'fa-clock text-muted';
-        if (step.state === 'in_progress') icon = 'fa-spinner fa-spin text-primary';
+        if (step.state === 'in_progress') icon = 'fa-circle-notch fa-spin text-primary';
         else if (step.state === 'completed') icon = 'fa-check-circle text-success';
         else if (step.state === 'failed') icon = 'fa-circle-xmark text-danger';
         return '<li class="list-group-item d-flex align-items-center justify-content-between">'

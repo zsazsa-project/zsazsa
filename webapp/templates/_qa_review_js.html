@@ -62,7 +62,7 @@
     btn.addEventListener('click', function() {
       var label = Array.from(btn.childNodes);
       var spinner = document.createElement('i');
-      spinner.className = 'fas fa-spinner fa-spin me-1';
+      spinner.className = 'fas fa-circle-notch fa-spin me-1';
       spinner.setAttribute('aria-hidden', 'true');
       btn.replaceChildren(spinner, document.createTextNode('Checking source…'));
       btn.disabled = true;

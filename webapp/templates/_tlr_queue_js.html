@@ -23,7 +23,7 @@
       e.stopPropagation();
       var originalHtml = btn.innerHTML;
       btn.disabled = true;
-      btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i><span class="tlr-lbl"> Queueing…</span>';
+      btn.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i><span class="tlr-lbl"> Queueing…</span>';
       var csrf = document.querySelector('meta[name="csrf-token"]');
       fetch(btn.dataset.tlrUrl, {
         method: 'POST',

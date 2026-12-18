@@ -136,7 +136,7 @@ class Buttons(unittest.TestCase):
             app = create_app()
             with app.test_request_context():
                 html = render_template(
-                    "data_collection/_list_table.html", flagged_uuids=set(), events_being_summarised={},
+                    "data_collection/_list_rows.html", flagged_uuids=set(), events_being_summarised={},
                     events=[{"uuid": UUID, "source_id": "community-misp", "source_kind": "misp", "info": "Event",
                              "tags": [], "report_count": row.get("source_report_count", 0),
                              "has_ai_summary": False, "has_ai_event_summary": False, **row}],

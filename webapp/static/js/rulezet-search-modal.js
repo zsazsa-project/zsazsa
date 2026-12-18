@@ -540,7 +540,7 @@
     modalEl.querySelector('#zs-rs-count').textContent = '';
     bodyEl.innerHTML = `
       <div class="text-center text-muted p-5">
-        <i class="fas fa-spinner fa-spin fa-lg mb-2"></i>
+        <i class="fas fa-circle-notch fa-spin fa-lg mb-2"></i>
         <div>Searching Rulezet…</div>
       </div>`;
     zsazsaShowRulezetSearchView();

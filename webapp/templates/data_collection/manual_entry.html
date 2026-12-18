@@ -190,7 +190,7 @@
             <a href="{{ url_for('data_collection.index') }}" class="btn btn-outline-secondary">Cancel</a>
           </div>
           <div class="form-text text-center mt-0" id="create-event-wait" hidden>
-            <i class="fas fa-spinner fa-spin me-1"></i>The AI summary is still being written.
+            <i class="fas fa-circle-notch fa-spin me-1"></i>The AI summary is still being written.
             It goes into the event when it is done.
           </div>
           <div class="form-text mt-0">Creates a MISP event on the webapp server. Attachments are added on its page after saving.</div>
@@ -462,7 +462,7 @@ document.addEventListener('DOMContentLoaded', function() {
        Creating it asks first, since the summary is not in the box yet. */
     function busy(on) {
       btn.disabled = on;
-      btn.innerHTML = on ? '<i class="fas fa-spinner fa-spin"></i>Building…' : originalHtml;
+      btn.innerHTML = on ? '<i class="fas fa-circle-notch fa-spin"></i>Building…' : originalHtml;
       summary.readOnly = on;
       zsazsaAiTargets(btn, on);
       createWait.hidden = !on;

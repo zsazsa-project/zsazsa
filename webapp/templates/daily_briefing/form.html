@@ -1621,7 +1621,7 @@ function viewReports(idx, eventUuid) {
     body.replaceChildren(p);
   }
 
-  body.innerHTML = '<div class="text-center text-muted py-3"><i class="fas fa-spinner fa-spin me-1"></i> Loading…</div>';
+  body.innerHTML = '<div class="text-center text-muted py-3"><i class="fas fa-circle-notch fa-spin me-1"></i> Loading…</div>';
   eventEl.textContent = '';
   linkEl.classList.add('d-none');
   new bootstrap.Modal(document.getElementById('misp-reports-modal')).show();

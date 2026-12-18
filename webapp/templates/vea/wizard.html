@@ -958,7 +958,7 @@ function runVulnLookup() {
 
   var origHTML = btn.innerHTML;
   btn.disabled = true;
-  btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Looking up…';
+  btn.innerHTML = '<i class="fas fa-circle-notch fa-spin me-1"></i>Looking up…';
   status.textContent = '';
   status.style.display = 'none';
 
@@ -1064,7 +1064,7 @@ function draftVea(btn, sourceUuids) {
   }
 
   btn.disabled = true;
-  btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+  btn.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i>';
   status.textContent = 'Drafting with AI…';
   status.style.color = '';
   status.style.display = '';
