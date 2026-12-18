@@ -5,6 +5,12 @@ and no other. Putting a left out value back greys its line at once and works
 in the background, one request at a time: what the analyst changes meanwhile
 stays on the page, and a value MISP refuses gets its button back.
 
+A value is marked in the article where it stands on its own, not inside a longer
+word.
+
+The diamond behind the four vertices stays inside its card, however many values
+a vertex has.
+
 The save is stubbed, so these need no MISP, but they drive a real Chromium
 and are opt-in like the other browser checks:
 
@@ -142,6 +148,28 @@ class TheReviewInTheBrowser(unittest.TestCase):
         self.kind("filename").check()
         self.kind("filename").uncheck()
         self.assertFalse(self.ids("a.msi").is_checked() or self.ids("b.msi").is_checked())
+
+    def test_a_value_is_marked_where_it_stands_on_its_own(self):
+        self.state["blocks"][0]["text"] = (
+            "To score victims, the Core (v1.0+) loads core_module and cores from example.com/gate.php. "
+            "The core's C++ loader, \u00e9core, reads 11.2.3.4 and 1.2.3.4. \u65b0\u3057\u3044CORE\u306f")
+        self.state["extraction"]["items"] = [_capability(n, "malware", value) for n, value in enumerate(
+            ("core", "/gate.php", "C++", "1.2.3.4", "(v1.0+)"))]
+        self.page.goto(self.url)
+        self.assertEqual(self.page.locator("#xr-blocks .ent").all_inner_texts(),
+                         ["Core", "(v1.0+)", "/gate.php", "core", "C++", "1.2.3.4", "CORE"])
+        item = self.page.locator("#xr-items .xi").first
+        item.click()
+        self.assertEqual(item.locator(".xi-quote mark").all_inner_texts(), ["Core"])
+
+    def test_the_diamond_stays_inside_its_card_with_a_long_list_of_values(self):
+        self.state["extraction"]["items"] += [_capability(n, "malware", f"module_number_{n}") for n in range(10, 50)]
+        self.page.goto(self.url)
+        frame, card, grid = (self.page.locator(sel).bounding_box() for sel in (".xd-frame", "#xr-diamond", ".xd"))
+        self.assertGreater(grid["height"], grid["width"])
+        self.assertGreaterEqual(frame["x"], card["x"])
+        self.assertLessEqual(frame["x"] + frame["width"], card["x"] + card["width"])
+        self.assertAlmostEqual(frame["height"], grid["height"], delta=1, msg="it reaches the first and last vertex")
 
     def test_an_item_unticked_by_mistake_gets_its_to_ids_back(self):
         tick = self.page.get_by_label("Keep veriffication-redirect.com")

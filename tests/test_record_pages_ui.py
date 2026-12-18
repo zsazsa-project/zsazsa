@@ -6,6 +6,8 @@ left. A status badge in a stakeholder's requirements stays inside the card.
 A form's "As it will appear" card stays where it is when the page scrolls;
 the stakeholder form's side column follows it. "Triage it on the list" opens the record's triage form on the list and
 brings its row into view.
+The title of a background job is cut off in the menu bar rather than widening
+the page, and a long page title leaves the buttons beside it in their bar.
 
 The app is served with the records stubbed, so these need no MISP, but they
 drive a real Chromium and are opt-in like the other browser checks:
@@ -19,9 +21,11 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(__file__))
 
+import config  # noqa: E402
 from test_requirement_pages import _gir, _pir, _rfi, _uuid  # noqa: E402
 from test_stakeholders import UUID, _stakeholder  # noqa: E402
 
@@ -40,12 +44,9 @@ RECORDS = {r.id: r for r in PIRS + GIRS + RFIS}
 class RecordPagesInTheBrowser(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        from unittest import mock
-
         from playwright.sync_api import sync_playwright
         from werkzeug.serving import make_server
 
-        import config
         from webapp import collection_cache, create_app, misp_store
 
         tmp = tempfile.TemporaryDirectory()
@@ -138,6 +139,32 @@ class RecordPagesInTheBrowser(unittest.TestCase):
                     tops.append(self.page.evaluate(
                         "sel => Math.round(document.querySelector(sel).getBoundingClientRect().top + scrollY)", card))
                 self.assertEqual(len(set(tops)) > 1, moves, tops)
+
+    def test_a_long_job_title_does_not_widen_the_page(self):
+        label = "Extract to a MISP event: " + "Espionage Campaign Uses Fake News Pages " * 5
+        job = {"id": "job-1", "label": label, "message": "Two reports.", "age": 60, "stale": False, "with_errors": False}
+        self.page.route("**/pipeline/jobs", lambda r: r.fulfill(json={"ok": True, "jobs": [job]}))
+        for theme, status in (("overmind", "running"), ("overmind", "completed"), ("misp", "failed")):
+            with self.subTest(theme=theme, status=status), mock.patch.object(config, "THEME", theme):
+                job["status"] = status
+                self.open("/pirs")
+                badge = self.page.locator(".job-badge:visible")
+                badge.wait_for()
+                self.assertEqual(self.page.evaluate("document.documentElement.scrollWidth"), 1440)
+                self.assertIn(label, badge.get_attribute("title"))
+                self.assertTrue(badge.evaluate("""badge =>
+                    badge.querySelector('.job-badge-state').getBoundingClientRect().right
+                        < badge.getBoundingClientRect().right"""), "how the job stands is cut off too")
+
+    def test_a_long_page_title_leaves_the_buttons_in_the_bar(self):
+        self.open(f"/pirs/{_uuid(1)}")
+        past_the_bar = self.page.evaluate("""() => {
+            document.querySelector('.page-title').textContent = 'A title that goes on and on '.repeat(12);
+            const bar = document.getElementById('topbar').getBoundingClientRect();
+            return [...document.querySelectorAll('.topbar-right .btn')].filter(b => b.offsetWidth)
+                .map(b => [b.textContent.trim(), b.getBoundingClientRect().right > bar.right - 20]); }""")
+        self.assertTrue(past_the_bar, "the page has no buttons to check")
+        self.assertEqual([text for text, past in past_the_bar if past], [])
 
     def test_triage_on_the_list_opens_the_records_triage_form(self):
         """The pending PIR is under thirty active ones, so the list has to

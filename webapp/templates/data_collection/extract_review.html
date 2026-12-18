@@ -153,16 +153,27 @@
     item.ticked = on;
   }
 
+  /* Where a value stands in a text on its own, so "core" is not found in "score".
+     A side is only checked when the value has a letter or digit there: "/gate.php"
+     does follow on "example.com". Letters without upper and lower case do not
+     count, as Chinese and Japanese have no spaces around a name. */
+  function occurrences(text, value) {
+    var word = '[\\p{Cased}\\p{N}_]', literal = value.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&');
+    var before = new RegExp('^' + word, 'u').test(value) ? '(?<!' + word + ')' : '';
+    var after = new RegExp(word + '$', 'u').test(value) ? '(?!' + word + ')' : '';
+    return Array.from(text.matchAll(new RegExp(before + literal + after, 'giu')), function(m) {
+      return {start: m.index, end: m.index + m[0].length};
+    });
+  }
+
   /* The article, with the values of the items marked in it. */
   function marks(text) {
     var found = [];
     function mark(value, cls, title) {
       if (!value || value.length < 2) return;
-      var low = text.toLowerCase(), want = value.toLowerCase(), at = low.indexOf(want);
-      while (at !== -1) {
-        found.push({start: at, end: at + want.length, cls: cls, title: title});
-        at = low.indexOf(want, at + want.length);
-      }
+      occurrences(text, value).forEach(function(o) {
+        found.push({start: o.start, end: o.end, cls: cls, title: title});
+      });
     }
     ex().items.forEach(function(i) {
       var c = i.candidate ? candidate(i.candidate) : null;
@@ -329,11 +340,11 @@
     if (item.added) q.append(document.createTextNode('Tagged in the event editor, not read from the article.'));
     else q.append(el('span', 'ev me-1', item.block));
     if (b) {
-      var c = item.candidate ? candidate(item.candidate) : null, want = (c ? c.written : item.value).toLowerCase();
-      var at = b.text.toLowerCase().indexOf(want);
-      if (at === -1) q.append(document.createTextNode(b.text));
-      else q.append(document.createTextNode(b.text.slice(0, at)), el('mark', '', b.text.slice(at, at + want.length)),
-                    document.createTextNode(b.text.slice(at + want.length)));
+      var c = item.candidate ? candidate(item.candidate) : null;
+      var at = occurrences(b.text, c ? c.written : item.value)[0];
+      if (!at) q.append(document.createTextNode(b.text));
+      else q.append(document.createTextNode(b.text.slice(0, at.start)), el('mark', '', b.text.slice(at.start, at.end)),
+                    document.createTextNode(b.text.slice(at.end)));
     }
     box.append(q);
     var facts = el('div', 'xi-row');

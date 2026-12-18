@@ -169,7 +169,7 @@
 
   <div class="topnav-right">
     <button type="button" class="job-badge d-none me-2" data-bs-toggle="modal" data-bs-target="#jobs-modal">
-      <span class="job-badge-icon"></span><span class="job-badge-text"></span>
+      <span class="job-badge-icon"></span><span class="job-badge-text"></span><span class="job-badge-state"></span>
     </button>
     <a class="misp-status-badge" title="Checking MISP connection…"
        href="{{ self.misp_object_url() }}" target="_blank" rel="noopener">
@@ -183,7 +183,7 @@
             title="Intelligence Reference">
       <i class="fas fa-star-half-stroke"></i>
     </button>
-    <span class="topbar-user"><i class="fas fa-circle-user fa-fw"></i> {{ current_user_email }}</span>
+    <span class="topbar-user" title="{{ current_user_email }}"><i class="fas fa-circle-user fa-fw"></i> {{ current_user_email }}</span>
   </div>
 </nav>
 
@@ -393,7 +393,7 @@
       </div>
       <div class="topbar-right">
         <button type="button" class="job-badge d-none me-3" data-bs-toggle="modal" data-bs-target="#jobs-modal">
-          <span class="job-badge-icon"></span><span class="job-badge-text"></span>
+          <span class="job-badge-icon"></span><span class="job-badge-text"></span><span class="job-badge-state"></span>
         </button>
         <a class="misp-status-badge me-3" title="Checking MISP connection…"
            href="{% block misp_object_url %}{{ misp_webapp_url }}{% endblock %}" target="_blank" rel="noopener">
@@ -407,7 +407,7 @@
                 title="Intelligence Reference">
           <i class="fas fa-star-half-stroke"></i>
         </button>
-        <span class="topbar-user me-2"><i class="fas fa-circle-user fa-fw"></i> {{ current_user_email }}</span>
+        <span class="topbar-user me-2" title="{{ current_user_email }}"><i class="fas fa-circle-user fa-fw"></i> {{ current_user_email }}</span>
         {% block topbar_actions %}{% endblock %}
       </div>
     </div>
@@ -1024,41 +1024,45 @@
 
       badges.forEach(function(badge) {
         var icon = badge.querySelector('.job-badge-icon');
-        var text = badge.querySelector('.job-badge-text');
+        // A long label is cut off; how the job stands stays readable after it.
+        function say(label, state) {
+          badge.querySelector('.job-badge-text').textContent = label;
+          badge.querySelector('.job-badge-state').textContent = state || '';
+        }
         badge.classList.remove('job-badge-running', 'job-badge-done', 'job-badge-warning', 'job-badge-failed');
         if (active.length) {
           badge.classList.remove('d-none');
           badge.classList.add('job-badge-running');
           icon.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i>';
-          text.textContent = active.length === 1
-            ? active[0].label + ' ' + active[0].status
-            : activeText(active);
+          if (active.length === 1) say(active[0].label, active[0].status);
+          else say(activeText(active));
           badge.title = active.map(function(j) { return j.label + ': ' + j.message; }).join('\n');
         } else if (stalled.length) {
           badge.classList.remove('d-none');
           badge.classList.add('job-badge-failed');
           icon.innerHTML = '<i class="fas fa-triangle-exclamation"></i>';
-          text.textContent = stalled[0].label + ' stalled';
-          badge.title = 'No progress for a while. The app was probably restarted while it ran.';
+          say(stalled[0].label, 'stalled');
+          badge.title = stalled[0].label + ': no progress for a while. The app was probably restarted while it ran.';
         } else if (failed.length) {
           badge.classList.remove('d-none');
           badge.classList.add('job-badge-failed');
           icon.innerHTML = '<i class="fas fa-circle-xmark"></i>';
-          text.textContent = failed.length === 1 ? failed[0].label + ' failed' : failed.length + ' jobs failed';
+          if (failed.length === 1) say(failed[0].label, 'failed');
+          else say(failed.length + ' jobs failed');
           badge.title = failed.map(function(j) { return j.label + ': ' + j.message; }).join('\n');
         } else if (withErrors.length) {
           badge.classList.remove('d-none');
           badge.classList.add('job-badge-warning');
           icon.innerHTML = '<i class="fas fa-triangle-exclamation"></i>';
-          text.textContent = withErrors.length === 1 ? withErrors[0].label + ' done with errors'
-            : withErrors.length + ' jobs done with errors';
+          if (withErrors.length === 1) say(withErrors[0].label, 'done with errors');
+          else say(withErrors.length + ' jobs done with errors');
           badge.title = withErrors.map(function(j) { return j.label + ': ' + j.message; }).join('\n');
         } else if (recent.length) {
           badge.classList.remove('d-none');
           badge.classList.add('job-badge-done');
           icon.innerHTML = '<i class="fas fa-circle-check"></i>';
-          text.textContent = recent[0].label + ' done';
-          badge.title = recent[0].message || '';
+          say(recent[0].label, 'done');
+          badge.title = recent[0].label + ': ' + recent[0].message;
         } else {
           badge.classList.add('d-none');
         }

@@ -554,12 +554,22 @@ body {
   align-items: center;
   gap: 0.5rem;
   flex-shrink: 0;
+  max-width: 100%;
 }
+
+/* A long job title or user name is cut off rather than widening the page. */
+.topbar-right > *, .topnav-right > * { flex-shrink: 0; }
+.topbar-right > .job-badge, .topnav-right > .job-badge,
+.topbar-right > .topbar-user, .topnav-right > .topbar-user { flex-shrink: 1; }
 
 .topbar-user {
   font-size: 0.95rem;
   font-weight: 500;
   color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 1.5rem;
 }
 
 .topbar-user i {
@@ -656,6 +666,7 @@ body {
   align-items: center;
   gap: .5rem;
   margin-left: auto;
+  min-width: 0;
 }
 
 /* UiBeta / Overmind: top nav replaces the sidebar; topbar no longer sticks. */
@@ -713,8 +724,11 @@ body {
 .misp-status-error    { color: var(--accent-red); }
 
 /* ─── Background job indicator ──────────────────────────────────────────── */
+/* The title takes what is left beside the icon and how the job stands. */
 .job-badge {
-  display: inline-flex;
+  display: inline-grid;
+  grid-template-columns: auto minmax(0, auto);
+  grid-auto-flow: column;
   align-items: center;
   gap: 5px;
   padding: 3px 10px;
@@ -728,7 +742,10 @@ body {
   white-space: nowrap;
   cursor: pointer;
   transition: border-color .2s;
+  max-width: 20rem;
 }
+.job-badge-state:empty { display: none; }
+.job-badge-text { overflow: hidden; text-overflow: ellipsis; }
 
 .job-badge:hover { border-color: var(--misp-status-hover-border); }
 .job-badge-running  { color: var(--accent-blue); }
@@ -3679,16 +3696,15 @@ tr:hover .run-decisions-link, .run-decisions-link:focus-visible { text-decoratio
 .xr-fold .zs-pill { margin-left: auto; }
 
 /* The diamond of the open activity: four vertices on the corners of a
-   square stood on its point, each edge in the colours of its two ends. */
+   diamond, each edge in the colours of its two ends. */
 .xd { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 4.5rem minmax(0, 1fr);
   grid-template-rows: auto minmax(4.5rem, auto) auto; gap: .5rem; align-items: center; }
-/* Its height decides its size: turned, its diagonal is the height of the grid. */
-.xd-frame { grid-column: 1 / 4; grid-row: 1 / 4; justify-self: center; align-self: center; height: 70%; width: auto; aspect-ratio: 1;
-  transform: rotate(45deg); border-radius: 10px; pointer-events: none;
-  background: linear-gradient(var(--card-bg), var(--card-bg)) padding-box,
-    conic-gradient(from 225deg, var(--vx-adversary), var(--vx-capability), var(--vx-victim), var(--vx-infrastructure),
-      var(--vx-adversary)) border-box;
-  border: 2px solid transparent; opacity: .55; }
+/* As wide and as high as the grid, however long the lists in it are: only its
+   outline is left of the gradient. */
+.xd-frame { grid-column: 1 / 4; grid-row: 1 / 4; place-self: stretch; pointer-events: none; opacity: .55;
+  background: conic-gradient(var(--vx-adversary), var(--vx-capability), var(--vx-victim), var(--vx-infrastructure), var(--vx-adversary));
+  clip-path: polygon(evenodd, 50% 0, 100% 50%, 50% 100%, 0 50%, 50% 0,
+    50% 3px, calc(100% - 3px) 50%, 50% calc(100% - 3px), 3px 50%, 50% 3px); }
 .xd-node { position: relative; z-index: 1; padding: .45rem .6rem; border: 1px solid color-mix(in srgb, var(--vx) 40%, var(--border-light));
   border-top: 3px solid var(--vx); border-radius: 9px; background: var(--card-bg); box-shadow: var(--card-shadow); font-size: .74rem; }
 .xd-label { margin-bottom: .25rem; color: var(--vx); font-size: .6rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }

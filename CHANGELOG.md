@@ -42,6 +42,7 @@
 - Resend on a daily briefing is disabled for users without publish rights, as on the other products.
 - On Data collection, "From threat report" on an event opens the report again.
 - A link to one event or tag on Data collection is no longer overruled by a loaded filter preset.
+- A background job with a long title no longer widens the page.
 
 ### Security
 
