@@ -75,7 +75,7 @@
     btn.disabled = true;
     btn.title = 'View this rule';
     btn.classList.remove('text-danger');
-    btn.innerHTML = '<i class="fas fa-spinner fa-spin fa-xs"></i>';
+    btn.innerHTML = '<i class="fas fa-circle-notch fa-spin fa-xs"></i>';
     fetch(SCRIPT_ROOT + '/api/rulezet-rule', {
       method: 'POST',
       headers: {

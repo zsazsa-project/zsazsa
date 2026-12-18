@@ -18,6 +18,7 @@
 - Flash intel alerts state their confidence more carefully, and the relevance check no longer matches on a passing mention.
 - Improved relevance check in analyser_relevance.md prompt 
 - The relevance check asks OpenAI for valid JSON, so fewer articles are left open because the model's answer could not be read.
+- Data collection opens with its filters ready and loads the events after that. A refresh updates the list without reloading the page.
 
 ### Fixed
 
@@ -39,6 +40,8 @@
 - A relevance ground in curly quotation marks is recognised as a quote.
 - The source event lookup in the alert and advisory wizards works when zsazsa is served under a path prefix.
 - Resend on a daily briefing is disabled for users without publish rights, as on the other products.
+- On Data collection, "From threat report" on an event opens the report again.
+- A link to one event or tag on Data collection is no longer overruled by a loaded filter preset.
 
 ### Security
 

@@ -55,7 +55,7 @@
           <div class="form-text" id="xr-record-here" hidden>zsazsa's own MISP keeps the record on the event already,
             for your organisation only: zsazsa needs it for the review.</div>
         </div>
-        <div class="wl" id="xr-wl"><i class="fas fa-spinner fa-spin me-1"></i>Asking the server…</div>
+        <div class="wl" id="xr-wl"><i class="fas fa-circle-notch fa-spin me-1"></i>Asking the server…</div>
         <div>
           <div class="chart-label" style="font-size:.7rem;margin-bottom:.35rem;">What is pushed</div>
           <div class="push-sum" id="xr-sum"></div>
@@ -120,7 +120,7 @@
     modal.querySelectorAll('.target').forEach(function(l) { l.classList.toggle('is-picked', l.contains(target)); });
     if (!target) return;
     var wl = document.getElementById('xr-wl');
-    wl.replaceChildren(el('i', 'fas fa-spinner fa-spin me-1'), document.createTextNode('Asking the server…'));
+    wl.replaceChildren(el('i', 'fas fa-circle-notch fa-spin me-1'), document.createTextNode('Asking the server…'));
     fetch(checkUrl + '?target=' + encodeURIComponent(target.value), {headers: {'Accept': 'application/json'}})
       .then(zsazsaReadJson)
       .then(function(r) {

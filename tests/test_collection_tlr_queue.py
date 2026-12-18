@@ -173,18 +173,12 @@ class ThreatLandscapeQueue(unittest.TestCase):
 
 
 class QueueSelection(unittest.TestCase):
-    def test_queuing_clears_selection_before_and_after_the_table_reload(self):
+    def test_queuing_clears_the_selection_before_the_table_reloads(self):
         script = (Path(data_collection.__file__).parents[1] / "templates"
                   / "data_collection" / "_list_js.html").read_text()
         self.assertIn("reloadTable(d.message, d.ok ? 'success' : 'warning', true)", script)
         self.assertIn("if (clearSelection) clearEventSelection();", script)
-        self.assertIn("clearSelection: !!clearSelection", script)
-        # After the reload the selection is the one the note kept: none when cleared.
-        self.assertIn("selected: clearSelection ? [] : getSelectedEvents()", script)
-        self.assertIn("clearEventSelection();\n      (note.selected || []).forEach", script)
-        clear = script.split("function clearEventSelection() {", 1)[1].split(
-            "document.querySelectorAll('.event-row-cb').forEach(function(cb) { cb.addEventListener", 1
-        )[0]
+        clear = script.split("function clearEventSelection() {", 1)[1].split("\n  }\n", 1)[0]
         self.assertIn("cb.checked = false", clear)
         self.assertIn("selectAllCb.checked = false", clear)
         self.assertIn("selectAllCb.indeterminate = false", clear)

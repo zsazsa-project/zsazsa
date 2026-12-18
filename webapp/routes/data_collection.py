@@ -41,7 +41,6 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 bp = Blueprint("data_collection", __name__, url_prefix="/collection")
 
-_DEFAULT_LIMIT = 100
 _SCRAPER_SOURCE_ID = "scraper"
 
 _THREAT_LEVELS = {1: "High", 2: "Medium", 3: "Low", 4: "Undefined"}
@@ -153,99 +152,106 @@ def _extract_event_detail(event) -> dict:
     }
 
 
-def _build_list_context() -> dict:
-    sources = _sources()
-    label_map = {s["id"]: s["label"] for s in sources}
-    all_source_ids = [s["id"] for s in sources]
-
-    events = collection_cache.get_events(all_source_ids, [], None)
-    kind_map = {s["id"]: s["kind"] for s in sources}
+def _cached_events(sources: list) -> list:
+    """Every cached event of these sources, with its source's label and kind."""
+    by_id = {s["id"]: s for s in sources}
+    events = collection_cache.get_events(list(by_id), [], None)
     for ev in events:
-        ev["source_label"] = label_map.get(ev["source_id"], ev["source_id"])
-        ev["source_kind"] = kind_map.get(ev["source_id"], "misp")
+        source = by_id.get(ev["source_id"], {})
+        ev["source_label"] = source.get("label", ev["source_id"])
+        ev["source_kind"] = source.get("kind", "misp")
+    return events
 
-    try:
-        pirs, girs = _matching.get_requirements()
-        req_matches = _matching.match_events(events, pirs, girs)
-        for ev in events:
-            ev["req_matches"] = req_matches.get(ev["uuid"], [])
-    except Exception as exc:
-        logger.warning("PIR/GIR matching error: %s", exc)
-        for ev in events:
-            ev["req_matches"] = []
+
+def _briefing_excluded(events: list) -> tuple[set, set]:
+    """The events the daily briefing analyser would drop on its title filter,
+    and those of them nobody set aside yet, both by uuid."""
+    patterns = analyser_pipeline.daily_briefing_title_exclusions()
+    if not patterns:
+        return set(), set()
+    excluded = [ev for ev in events if analyser_pipeline.title_excluded(ev.get("info") or "", patterns)]
+    return ({ev["uuid"] for ev in excluded},
+            {ev["uuid"] for ev in excluded if not collection_cache.is_set_aside(ev.get("tags", []))})
+
+
+def _hidden_tag_prefixes() -> list:
+    # A threat report's story shows "From threat report" with its provider instead of these.
+    return (getattr(config, "COLLECTION_TAG_HIDE_PREFIXES", []) or []) + [
+        misp_store.REPORT_TAG_PREFIX, misp_store.REPORT_KIND_TAG_PREFIX, misp_store.PROVIDER_TAG_PREFIX]
+
+
+def _page_context() -> dict:
+    """What the page shows around the table: the filters, the sources and the
+    state of the cache. The events come separately, from _rows_context."""
+    sources = _sources()
+    events = _cached_events(sources)
 
     cache_status = collection_cache.get_source_status()
     source_errors = {sid: st["error"] for sid, st in cache_status.items() if st.get("error")}
-    now = time.time()
-    cache_ages = {}
-    last_fetch_ts = 0.0
-    for sid, st in cache_status.items():
-        if st.get("last_fetch"):
-            cache_ages[sid] = int((now - st["last_fetch"]) / 60)
-            if st["last_fetch"] > last_fetch_ts:
-                last_fetch_ts = st["last_fetch"]
-    cache_interval_s = collection_cache.interval_s()
+    last_fetch = max((st["last_fetch"] for st in cache_status.values() if st.get("last_fetch")), default=None)
 
-    counter = Counter()
-    for ev in events:
-        for t in ev["tags"]:
-            if t and t != config.SCRAPER_MARKER_TAG:
-                counter[t] += 1
-    all_tags = sorted(counter.keys(), key=str.casefold)
+    tags = {t for ev in events for t in ev["tags"] if t and t != config.SCRAPER_MARKER_TAG}
 
     org_map: dict[str, dict[str, str]] = {}
     for ev in events:
         org = (ev.get("orgc") or "").strip()
         if org:
-            if org not in org_map:
-                org_map[org] = {}
-            sid = ev["source_id"]
-            org_map[org][sid] = label_map.get(sid, sid)
+            org_map.setdefault(org, {})[ev["source_id"]] = ev["source_label"]
     org_list = sorted(
         [{"name": k, "sources": v} for k, v in org_map.items()],
         key=lambda x: x["name"].lower(),
     )
 
-    # Which events the daily briefing analyser would drop on its title filter.
-    excl_patterns = analyser_pipeline.daily_briefing_title_exclusions()
-    briefing_excluded_uuids: set[str] = set()
-    briefing_pending_reject_uuids: set[str] = set()
-    if excl_patterns:
-        for ev in events:
-            if analyser_pipeline.title_excluded(ev.get("info") or "", excl_patterns):
-                briefing_excluded_uuids.add(ev["uuid"])
-                if not collection_cache.is_set_aside(ev.get("tags", [])):
-                    briefing_pending_reject_uuids.add(ev["uuid"])
-
     return dict(
-        events=events,
-        all_tags=all_tags,
+        all_tags=sorted(tags, key=str.casefold),
         org_list=org_list,
-        limit=_DEFAULT_LIMIT,
-        marker_tag=config.SCRAPER_MARKER_TAG,
-        followup_tag=collection_cache.followup_tag(),
         dismissed_tag=collection_cache.dismissed_tag(),
-        total_reports=sum(ev.get("report_count", 0) for ev in events),
         sources=sources,
         has_manual_sources=any(s.get("kind") == "manual" for s in sources),
         source_errors=source_errors,
-        cache_ages=cache_ages,
         cache_status=cache_status,
-        cache_interval_s=cache_interval_s,
-        cache_last_fetch_ts=last_fetch_ts or None,
+        cache_interval_s=collection_cache.interval_s(),
+        cache_last_fetch_ts=last_fetch,
         tag_briefing=config.TAG_BRIEFING,
         tag_flash_intel=config.TAG_FLASH_INTEL,
         tag_vea=config.TAG_VEA,
-        flagged_uuids=collection_cache.get_flagged_uuids(),
-        briefing_excluded_uuids=briefing_excluded_uuids,
-        briefing_pending_reject_uuids=briefing_pending_reject_uuids,
-        collection_tag_strip_prefixes=getattr(config, "COLLECTION_TAG_STRIP_PREFIXES", []) or [],
-        # A threat report's story shows "From threat report" with its provider instead of these.
-        collection_tag_hide_prefixes=(getattr(config, "COLLECTION_TAG_HIDE_PREFIXES", []) or [])
-        + [misp_store.REPORT_TAG_PREFIX, misp_store.REPORT_KIND_TAG_PREFIX, misp_store.PROVIDER_TAG_PREFIX],
+        pending_reject_count=len(_briefing_excluded(events)[1]),
+        collection_tag_hide_prefixes=_hidden_tag_prefixes(),
         scope_galaxy=misp_store.scope_galaxy_items(),
-        extractions=collection_cache.get_extractions(),
         draft_briefings=_draft_briefings(),
+    )
+
+
+# Shown as a badge of their own or not at all, so they are not among the tags of a row.
+_META_TAG_PREFIXES = ("scraper:data-collection-source", "scraper:primary-data-collection-source",
+                      "admiralty-scale:", "workflow:state", "retention")
+
+
+def _rows_context() -> dict:
+    """What the rows of the table show."""
+    sources = _sources()
+    events = _cached_events(sources)
+    try:
+        pirs, girs = _matching.get_requirements()
+        req_matches = _matching.match_events(events, pirs, girs)
+    except Exception as exc:
+        logger.warning("PIR/GIR matching error: %s", exc)
+        req_matches = {}
+    hidden = _META_TAG_PREFIXES + tuple(_hidden_tag_prefixes())
+    for ev in events:
+        ev["req_matches"] = req_matches.get(ev["uuid"], [])
+        ev["shown_tags"] = [t for t in ev["tags"] if t != config.SCRAPER_MARKER_TAG and not t.startswith(hidden)]
+    excluded, pending_reject = _briefing_excluded(events)
+
+    return dict(
+        events=events,
+        marker_tag=config.SCRAPER_MARKER_TAG,
+        dismissed_tag=collection_cache.dismissed_tag(),
+        flagged_uuids=collection_cache.get_flagged_uuids(),
+        briefing_excluded_uuids=excluded,
+        briefing_pending_reject_uuids=pending_reject,
+        collection_tag_strip_prefixes=getattr(config, "COLLECTION_TAG_STRIP_PREFIXES", []) or [],
+        extractions=collection_cache.get_extractions(),
         events_being_summarised=_events_being_summarised(),
         summarisable_source_ids={s["id"] for s in sources if _may_summarise(s)},
         event_summary_source_ids={s["id"] for s in sources if _may_summarise_event(s)},
@@ -280,7 +286,17 @@ def _draft_briefings():
 
 @bp.route("/")
 def index():
-    return render_template("data_collection/list.html", **_build_list_context())
+    return render_template("data_collection/list.html", **_page_context())
+
+
+@bp.route("/rows")
+def rows():
+    """The rows of the events table, which the page asks for once it is up.
+
+    Sent with the page itself, a few thousand of them kept its filters dead for
+    seconds and showed every event before the filters could hide any.
+    """
+    return render_template("data_collection/_list_rows.html", **_rows_context())
 
 
 @bp.route("/refresh", methods=["POST"])
@@ -292,7 +308,9 @@ def refresh():
     so the page can wait for the sweep instead of guessing how long it takes.
     The countdown's automatic refresh posts auto=1 and stays untracked: it fires
     on every open collection page and would bury the job list in routine runs.
+    It asks /refreshed instead, with the time given here.
     """
+    asked_at = time.time()
     job_id = ""
     if request.form.get("auto") != "1":
         job_id = job_store.create_job("collection-refresh", label="Refresh collection cache")["id"]
@@ -302,7 +320,18 @@ def refresh():
             job_store.update_job(job_id, status="failed", error="Cache worker is not running",
                                  message="Cache worker is not running")
         return jsonify({"ok": False, "error": "Cache worker is not running"}), 503
-    return jsonify({"ok": True, "message": "Refresh triggered", "job_id": job_id})
+    return jsonify({"ok": True, "message": "Refresh triggered", "job_id": job_id, "asked_at": asked_at})
+
+
+@bp.route("/refreshed")
+def refreshed():
+    """Whether every source was fetched since a time that /refresh gave."""
+    since = request.args.get("since", type=float)
+    if since is None:
+        return jsonify({"ok": False, "error": "since is not a time"}), 400
+    status = collection_cache.get_source_status()
+    return jsonify({"ok": True, "done": bool(status) and all(
+        (st.get("last_fetch") or 0) > since for st in status.values())})
 
 
 _PULL_TIMEOUT = 10  # seconds

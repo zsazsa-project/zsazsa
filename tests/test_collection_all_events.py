@@ -69,7 +69,7 @@ class AllCachedEvents(unittest.TestCase):
         self.client = create_app().test_client()
 
     def test_an_open_event_behind_2000_rejected_ones_is_on_the_page(self):
-        html = self.client.get("/collection/").get_data(as_text=True)
+        html = self.client.get("/collection/rows").get_data(as_text=True)
         self.assertTrue(f'data-uuid="{OLD_OPEN}"' in html, "the older open event is not on the page")
 
     def test_reject_excluded_titles_finds_an_event_behind_2000_others(self):

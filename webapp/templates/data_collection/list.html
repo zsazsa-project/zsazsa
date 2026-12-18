@@ -1,23 +1,6 @@
 {% extends "base.html" %}
 
-{% set VALUE_CHIP_CONFIG = {
-  'scraper:data-collection-source': {
-    'icon': 'fa-at', 'cls': 'chip-source',
-    'label': '', 'cloud_hide': false
-  },
-  'scraper:primary-data-collection-source': {
-    'icon': 'fa-globe', 'cls': 'chip-primary-source',
-    'label': '', 'cloud_hide': true
-  },
-  'admiralty-scale:source-reliability': {
-    'icon': 'fa-star-half-stroke', 'cls': 'chip-admiralty-reliability',
-    'label': 'Source reliability', 'cloud_hide': false
-  },
-  'admiralty-scale:information-credibility': {
-    'icon': 'fa-check-double', 'cls': 'chip-admiralty-credibility',
-    'label': 'Information credibility', 'cloud_hide': false
-  },
-} %}
+{% from "data_collection/_chip_config.html" import VALUE_CHIP_CONFIG %}
 
 {% block title %}Data collection | zsazsa CTI{% endblock %}
 {% block page_title %}Data collection{% endblock %}
@@ -58,8 +41,8 @@
     </span>
     <div class="d-flex align-items-center gap-2 flex-wrap justify-content-end">
       <span class="record-kpi panel-count">
-        <b id="visible-count">{{ events | length }}</b>
-        <span><span id="total-count-note">of {{ events | length }} matching</span> events</span>
+        <b id="visible-count">…</b>
+        <span><span id="total-count-note">of … matching</span> events</span>
       </span>
       <button type="button" class="btn btn-xs btn-link p-0" id="clear-filters-btn" style="display:none;">
         <i class="fas fa-xmark me-1"></i>Clear
@@ -244,30 +227,28 @@
           {% if has_err %}
             <span class="source-toggle-badge text-bg-danger"><i class="fas fa-triangle-exclamation"></i></span>
           {% elif st %}
-            <span class="source-toggle-badge text-bg-light text-muted">{{ st.event_count }}</span>
+            <span class="source-toggle-badge text-bg-light text-muted">…</span>
           {% endif %}
         </div>
         {% endfor %}
       </div>
     </div>
 
-    {% if briefing_pending_reject_uuids %}
     <!-- Line 3: only when the briefing exclusions match something -->
-    <div class="toolbar-row">
+    <div class="toolbar-row" id="exclusion-row"{{ ' hidden' if not pending_reject_count }}>
       <span class="exclusion-actions">
         <button type="button" class="action-pill" id="preview-excluded-btn"
-                title="Preview: show only events that would be set aside ({{ briefing_pending_reject_uuids | length }} event{{ 's' if briefing_pending_reject_uuids | length != 1 }})">
+                title="Preview: show only events that would be set aside">
           <i class="fas fa-eye" style="font-size:.75rem;"></i>
         </button>
         <button type="button" class="action-pill action-pill-danger" id="bulk-reject-btn"
                 title="Set aside every event matching a title exclusion pattern, which keeps it out of the alerts and the briefing: workflow:state=rejected on your own MISP, the dismiss tag for events from another MISP server">
           <i class="fas fa-ban" style="font-size:.75rem;"></i>
-          Set aside <span id="bulk-reject-count">{{ briefing_pending_reject_uuids | length }}</span> event{{ 's' if briefing_pending_reject_uuids | length != 1 }} matching exclusions
+          Set aside <span id="bulk-reject-count">…</span> matching exclusions
         </button>
       </span>
       <span id="bulk-reject-result" class="small d-none"></span>
     </div>
-    {% endif %}
 
   </div>
 </div>
@@ -362,7 +343,7 @@
 
     /* Preview button */
     var pBtn = document.getElementById('preview-excluded-btn');
-    if (pBtn) pBtn.classList.toggle('action-pill-preview-active', !!s.pendingRejectUuids);
+    if (pBtn) pBtn.classList.toggle('action-pill-preview-active', s.pendingRejectOnly);
 
     /* Hide-rejected button */
     var hrBtn = document.getElementById('hide-rejected-btn');
@@ -400,101 +381,36 @@
   }
 
   /* Preview button: filter table to events pending rejection */
-  var pendingRejectUuids = new Set({{ briefing_pending_reject_uuids | list | tojson }});
   var previewBtn = document.getElementById('preview-excluded-btn');
-  var bulkRejectCount = document.getElementById('bulk-reject-count');
 
   // Events matching an exclusion that would be set aside, given the current
   // filters but ignoring the row display cap, so the preview tooltip and the
   // reject button always report (and act on) the same set.
   function getMatchingPendingRejectUuids() {
     var out = [];
-    document.querySelectorAll('#events-tbody tr.event-row').forEach(function(row) {
-      if (row.dataset.passesFilter !== '1') return;
-      var uuid = row.dataset.uuid || '';
-      if (uuid && pendingRejectUuids.has(uuid)) out.push(uuid);
+    document.querySelectorAll('#events-tbody tr[data-pending-reject]').forEach(function(row) {
+      if (row.dataset.passesFilter === '1') out.push(row.dataset.uuid);
     });
     return out;
   }
 
   function updateExclusionCounts() {
+    if (tableCount.textContent === '…') return;  // no rows to count yet
     var n = getMatchingPendingRejectUuids().length;
-    if (bulkRejectCount) bulkRejectCount.textContent = String(n);
-    if (previewBtn) {
-      previewBtn.setAttribute('title',
-        'Preview: show only events that would be set aside (' + n + ' event' + (n === 1 ? '' : 's') + ')');
-    }
+    var events = n + ' event' + (n === 1 ? '' : 's');
+    document.getElementById('bulk-reject-count').textContent = events;
+    previewBtn.title = 'Preview: show only events that would be set aside (' + events + ')';
   }
 
-  if (tableCount) {
-    new MutationObserver(updateExclusionCounts)
-      .observe(tableCount, {childList: true, characterData: true, subtree: true});
-  }
+  new MutationObserver(updateExclusionCounts)
+    .observe(tableCount, {childList: true, characterData: true, subtree: true});
 
-  updateExclusionCounts();
-
-  if (previewBtn && pendingRejectUuids.size > 0) {
-    previewBtn.addEventListener('click', function(e) {
-      e.preventDefault();
-      e.stopPropagation();
-      var s = window.zsazsaCollectionState;
-      if (!s) return;
-
-      /* Preview must only toggle the pending-reject subset filter and keep all
-         existing filters (date, tags, sources, orgs, tri-state filters, etc.). */
-      var preserved = {
-        q: s.q,
-        sortCol: s.sortCol,
-        sortDir: s.sortDir,
-        include: new Set(s.include),
-        exclude: new Set(s.exclude),
-        activeSources: new Set(s.activeSources),
-        includeOrgs: new Set(s.includeOrgs),
-        excludeOrgs: new Set(s.excludeOrgs),
-        hideRejected: s.hideRejected,
-        dismissedFilter: s.dismissedFilter,
-        flagFilter: s.flagFilter,
-        dateFilter: s.dateFilter,
-        aiFilter: s.aiFilter,
-        reportsFilter: s.reportsFilter,
-        reqMatchFilter: s.reqMatchFilter,
-        vulnFilter: s.vulnFilter,
-        anyProductFilter: s.anyProductFilter,
-        ctiPredicate: s.ctiPredicate,
-        ctiOperator: s.ctiOperator,
-        ctiValue: s.ctiValue,
-      };
-
-      if (s.pendingRejectUuids) {
-        s.pendingRejectUuids = null;
-      } else {
-        s.pendingRejectUuids = pendingRejectUuids;
-      }
-
-      s.q = preserved.q;
-      s.sortCol = preserved.sortCol;
-      s.sortDir = preserved.sortDir;
-      s.include = preserved.include;
-      s.exclude = preserved.exclude;
-      s.activeSources = preserved.activeSources;
-      s.includeOrgs = preserved.includeOrgs;
-      s.excludeOrgs = preserved.excludeOrgs;
-      s.hideRejected = preserved.hideRejected;
-      s.dismissedFilter = preserved.dismissedFilter;
-      s.flagFilter = preserved.flagFilter;
-      s.dateFilter = preserved.dateFilter;
-      s.aiFilter = preserved.aiFilter;
-      s.reportsFilter = preserved.reportsFilter;
-      s.reqMatchFilter = preserved.reqMatchFilter;
-      s.vulnFilter = preserved.vulnFilter;
-      s.anyProductFilter = preserved.anyProductFilter;
-      s.ctiPredicate = preserved.ctiPredicate;
-      s.ctiOperator = preserved.ctiOperator;
-      s.ctiValue = preserved.ctiValue;
-
-      window.zsazsaCollectionApply();
-    });
-  }
+  /* Only adds to the other filters, which all stay as they are. */
+  previewBtn.addEventListener('click', function() {
+    var s = window.zsazsaCollectionState;
+    s.pendingRejectOnly = !s.pendingRejectOnly;
+    window.zsazsaCollectionApply();
+  });
 
   /* Hide-rejected toggle */
   var hideRejBtn = document.getElementById('hide-rejected-btn');
@@ -528,7 +444,8 @@
       }
       var csrfToken = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
       bulkRejectBtn.disabled = true;
-      bulkRejectBtn.innerHTML = '<i class="fas fa-spinner fa-spin" style="font-size:.75rem;"></i> Working…';
+      var icon = bulkRejectBtn.querySelector('i');
+      icon.className = 'fas fa-circle-notch fa-spin';
       if (bulkRejectResult) { bulkRejectResult.className = 'small d-none'; bulkRejectResult.textContent = ''; }
 
       fetch('{{ url_for("data_collection.bulk_reject_excluded") }}', {
@@ -539,18 +456,17 @@
       .then(zsazsaReadJson)
       .then(function(data) {
         bulkRejectBtn.disabled = false;
-        bulkRejectBtn.innerHTML = '<i class="fas fa-ban" style="font-size:.75rem;"></i> Set aside events matching exclusions';
-        if (bulkRejectResult) {
+        icon.className = 'fas fa-ban';
+        if (data.ok && (data.rejected > 0 || data.dismissed > 0)) {
+          window.zsazsaCollectionReload(data.message, data.errors ? 'warning' : 'success');
+        } else if (bulkRejectResult) {
           bulkRejectResult.textContent = data.message || (data.ok ? 'Done.' : 'Error.');
           bulkRejectResult.className = 'small ms-1 ' + (data.ok ? 'text-success' : 'text-danger');
-        }
-        if (data.ok && (data.rejected > 0 || data.dismissed > 0)) {
-          setTimeout(function() { window.location.reload(); }, 1500);
         }
       })
       .catch(function(err) {
         bulkRejectBtn.disabled = false;
-        bulkRejectBtn.innerHTML = '<i class="fas fa-ban" style="font-size:.75rem;"></i> Set aside events matching exclusions';
+        icon.className = 'fas fa-ban';
         if (bulkRejectResult) {
           bulkRejectResult.textContent = 'Setting aside did not complete: ' + zsazsaErrorText(err);
           bulkRejectResult.className = 'small ms-1 text-danger';
@@ -836,7 +752,7 @@
       var tags = Object.keys(pendingChanges);
       if (!tags.length) return;
       applyBtn.disabled = true;
-      applyBtn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Saving…';
+      applyBtn.innerHTML = '<i class="fas fa-circle-notch fa-spin me-1"></i>Saving…';
 
       var promises = tags.map(function(tag) {
         return fetch(SCRIPT_ROOT + '/collection/' + encodeURIComponent(uuid) + '/scope-tag', {
@@ -940,18 +856,6 @@
     ordered.forEach(function(tag) {
       var badge = buildGalaxyBadge(tag);
       if (badge) galaxyLine.appendChild(badge);
-    });
-
-    /* Re-wire click-to-filter */
-    galaxyLine.querySelectorAll('[data-tag]').forEach(function(badge) {
-      badge.addEventListener('click', function(e) {
-        e.preventDefault();
-        var s = window.zsazsaCollectionState;
-        if (!s) return;
-        var t = badge.dataset.tag;
-        if (s.include.has(t)) { s.include.delete(t); } else { s.include.add(t); s.exclude.delete(t); }
-        if (window.zsazsaCollectionApply) window.zsazsaCollectionApply();
-      });
     });
   }
 

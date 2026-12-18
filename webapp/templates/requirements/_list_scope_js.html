@@ -4,7 +4,7 @@
 <script>
 (function() {
   function loadFragment(body, url) {
-    body.innerHTML = '<div class="text-muted small"><i class="fas fa-spinner fa-spin me-1"></i>Loading matches&hellip;</div>';
+    body.innerHTML = '<div class="text-muted small"><i class="fas fa-circle-notch fa-spin me-1"></i>Loading matches&hellip;</div>';
     fetch(url, {headers: {'X-Requested-With': 'XMLHttpRequest'}, redirect: 'manual'})
       .then(zsazsaReadHtml)
       .then(function(html) { body.innerHTML = html; })

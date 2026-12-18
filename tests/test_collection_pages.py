@@ -125,7 +125,7 @@ class LinkedTag(unittest.TestCase):
                      "No event on Data collection has the tag ", "are all set aside",
                      "tags.indexOf(REJECTED_TAG) !== -1 || tags.indexOf(DISMISSED_TAG) !== -1"):
             self.assertIn(line, linked)
-        self.assertIn("showLinkedTag();\n    showLinkedEvent();", script)
+        self.assertIn("showLinkedTag();\n      showLinkedEvent();", script)
 
 
 class NewsletterImport(Pages):

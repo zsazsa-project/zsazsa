@@ -194,7 +194,7 @@ class BriefingPages(unittest.TestCase):
         take = script.split("function takeParam(name) {", 1)[1].split("\n  }\n", 1)[0]
         self.assertIn("params.delete(name);", take)
         self.assertIn("history.replaceState(", take)
-        self.assertIn("showLinkedEvent();\n    _saveFilterState();", script)
+        self.assertIn("showLinkedEvent();\n    }).catch(", script, "once the rows are there to find it in")
 
     def with_stories(self):
         stories = [SimpleNamespace(title="One", content="x", source_event_uuid=EVENT_A, source_id="scraper"),

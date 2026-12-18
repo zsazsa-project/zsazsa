@@ -486,7 +486,7 @@
   btn.addEventListener('click', function() {
     var origHTML = btn.innerHTML;
     btn.disabled = true;
-    btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Validating…';
+    btn.innerHTML = '<i class="fas fa-circle-notch fa-spin me-1"></i>Validating…';
     status.style.display = 'none';
 
     fetch(SCRIPT_ROOT + '/api/rulezet-validate', {

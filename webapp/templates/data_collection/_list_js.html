@@ -48,7 +48,8 @@
   'use strict';
 
   var allSourceIds = {{ sources | map(attribute='id') | list | tojson }};
-  var followupTag = {{ followup_tag | tojson }};
+  var PAGE_URL = {{ url_for('data_collection.index') | tojson }};
+  var ROWS_URL = {{ url_for('data_collection.rows') | tojson }};
 
   var VALUE_CHIP_CONFIG = {{ VALUE_CHIP_CONFIG | tojson }};
   var CLOUD_HIDDEN_PREFIXES = Object.keys(VALUE_CHIP_CONFIG).filter(function(k) {
@@ -81,7 +82,7 @@
     /* 'without' hides events an analyst dismissed, 'any' shows them */
     dismissedFilter: 'without',
     flagFilter: 'any',
-    pendingRejectUuids: null,
+    pendingRejectOnly: false,
     dateFilter: 'none',
     aiFilter: 'any',
     reportsFilter: 'any',
@@ -165,10 +166,9 @@
     });
   }
 
-  document.querySelectorAll('#style-current .source-toggle').forEach(function(el) {
-    el.addEventListener('click', function() {
-      setSourceActive(el.dataset.sourceId, !state.activeSources.has(el.dataset.sourceId));
-    });
+  document.getElementById('style-current').addEventListener('click', function(e) {
+    var toggle = e.target.closest('.source-toggle');
+    if (toggle) setSourceActive(toggle.dataset.sourceId, !state.activeSources.has(toggle.dataset.sourceId));
   });
   syncAllSourceVisuals();
 
@@ -184,10 +184,9 @@
     return 'next in ' + m + 'm ' + (s < 10 ? '0' : '') + s + 's';
   }
 
-  // An automatic refresh reloads the page ~4s after firing, but the worker may
-  // not have updated last_fetch by then, so the reloaded page can read "due"
-  // again. This grace window (stored across the reload) keeps a single auto
-  // refresh from turning into a reload loop while the worker catches up.
+  // The countdown stays at zero when the worker does not run. This keeps the
+  // automatic refresh from asking again at every tick, also when the page is
+  // opened again.
   var AUTO_REFRESH_GRACE_S = 90;
   function autoRefreshAllowed() {
     try {
@@ -196,8 +195,8 @@
     } catch (e) { return true; }
   }
 
-  // Trigger a cache refresh, reset the countdown and reload. Shared by the
-  // manual button and the automatic refresh when the countdown reaches zero.
+  // Trigger a cache refresh, reset the countdown and reload the table. Shared by
+  // the manual button and the automatic refresh when the countdown reaches zero.
   var refreshInProgress = false;
   function resetRefreshButton() {
     refreshInProgress = false;
@@ -207,13 +206,30 @@
     }
   }
 
+  // An automatic refresh has no job to follow, so ask every five seconds
+  // whether each source was fetched. A request that fails counts as not yet, and
+  // after three minutes the table takes what there is.
+  function waitForSweep(since, tries) {
+    fetch('{{ url_for("data_collection.refreshed") }}?since=' + since)
+      .then(zsazsaReadJson)
+      .catch(function() { return {done: false}; })
+      .then(function(data) {
+        if (!data.done && tries > 1) {
+          setTimeout(function() { waitForSweep(since, tries - 1); }, 5000);
+          return;
+        }
+        resetRefreshButton();
+        reloadTable();
+      });
+  }
+
   function doRefresh(isAuto) {
     if (refreshInProgress) return;
     refreshInProgress = true;
     if (isAuto) { try { sessionStorage.setItem('dcAutoRefreshAt', String(Date.now() / 1000)); } catch (e) {} }
     if (refreshBtn) {
       refreshBtn.disabled = true;
-      refreshBtn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i> Refreshing…';
+      refreshBtn.innerHTML = '<i class="fas fa-circle-notch fa-spin me-1"></i> Refreshing…';
     }
     var csrf = document.querySelector('meta[name="csrf-token"]');
     var headers = {'Content-Type': 'application/x-www-form-urlencoded'};
@@ -230,18 +246,21 @@
         if (!isAuto && window.zsazsaJobsChanged) zsazsaJobsChanged();
         if (refreshCountdown && refreshCountdown._resetTimer) refreshCountdown._resetTimer();
         if (payload.job_id) {
-          // Wait for the sweep to report back, so the page reloads on fresh
+          // Wait for the sweep to report back, so the table reloads with fresh
           // rows. A sweep over several MISP servers easily outlasts a fixed
           // wait, and reloading early just shows the old cache again.
           followedJobs.add(payload.job_id);
           zsazsaFollowJob(payload.job_id,
-            function() { reloadTable('Table updated: the collection refresh finished.'); },
+            function() {
+              resetRefreshButton();
+              reloadTable('Table updated: the collection refresh finished.');
+            },
             function(message) {
               resetRefreshButton();
               alert('The refresh did not complete: ' + message);
             });
         } else {
-          setTimeout(function() { window.location.reload(); }, 4000);
+          waitForSweep(payload.asked_at, 36);
         }
       })
       .catch(function() {
@@ -254,9 +273,12 @@
 
   if (refreshCountdown) {
     var intervalS = parseInt(refreshCountdown.dataset.intervalS, 10) || 0;
-    var lastFetch = parseFloat(refreshCountdown.dataset.lastFetch);
-    var nextAt = (!isNaN(lastFetch) && lastFetch > 0 && intervalS > 0)
-      ? (lastFetch + intervalS) : null;
+    var nextAt = null;
+    refreshCountdown._countFromLastFetch = function() {
+      var lastFetch = parseFloat(refreshCountdown.dataset.lastFetch);
+      nextAt = (!isNaN(lastFetch) && lastFetch > 0 && intervalS > 0) ? (lastFetch + intervalS) : null;
+    };
+    refreshCountdown._countFromLastFetch();
 
     function tickCountdown() {
       if (!nextAt) { refreshCountdown.textContent = ''; return; }
@@ -282,34 +304,34 @@
   }
 
   /* ── Core filter + sort engine ── */
-  var rows = Array.from(document.querySelectorAll('#events-tbody .event-row'));
+  var rows = [];
+  var rowsLoaded = false;
+  var eventsTbody = document.getElementById('events-tbody');
 
-  function bindTagBadgeClick(badge) {
-    if (!badge || badge.dataset.boundTagClick === '1') return;
-    badge.dataset.boundTagClick = '1';
-    badge.addEventListener('click', function(e) {
-      e.preventDefault();
-      var tag = badge.dataset.tag;
-      if (tag && tag.startsWith('zsazsa:product=')) {
-        var row = badge.closest('tr');
-        var uuid = row ? row.dataset.uuid : null;
-        if (uuid) { showUsedInModal(uuid); return; }
-      }
-      if (state.include.has(tag)) { state.include.delete(tag); }
-      else { state.include.add(tag); state.exclude.delete(tag); }
-      var isMeta = CLOUD_HIDDEN_PREFIXES.some(function(pfx) { return tag.startsWith(pfx); });
-      document.querySelectorAll('.tag-pill:not(.org-pill)').forEach(function(pill) {
-        if (pill.dataset.tag !== tag) return;
-        pill.dataset.state = state.include.has(tag) ? 'include' : 'neutral';
-        pill.className = 'tag-pill ' + (state.include.has(tag) ? 'tag-pill-include' : 'tag-pill-neutral') + (isMeta ? ' tag-pill-hidden' : '');
-      });
-      updateTagSummary(); applyAll();
+  /* The rows come after the page and a refresh replaces them, so what a click
+     on one does is bound to the table they go in. */
+  function onRowClick(selector, handler) {
+    eventsTbody.addEventListener('click', function(e) {
+      var el = e.target.closest(selector);
+      if (el && !el.disabled) handler(el, e);
     });
   }
 
+  onRowClick('.tag-row-badge[data-tag]', function(badge, e) {
+    e.preventDefault();
+    var tag = badge.dataset.tag;
+    if (tag.startsWith('zsazsa:product=')) {
+      showUsedInModal(badge.closest('tr').dataset.uuid);
+      return;
+    }
+    if (state.include.has(tag)) { state.include.delete(tag); }
+    else { state.include.add(tag); state.exclude.delete(tag); }
+    syncTagPills(); updateTagSummary(); applyAll();
+  });
+
   function showUsedInModal(uuid) {
     var body = document.getElementById('used-in-modal-body');
-    body.innerHTML = '<div class="text-center text-muted py-3"><i class="fas fa-spinner fa-spin me-1"></i> Loading…</div>';
+    body.innerHTML = '<div class="text-center text-muted py-3"><i class="fas fa-circle-notch fa-spin me-1"></i> Loading…</div>';
     new bootstrap.Modal(document.getElementById('used-in-modal')).show();
     fetch(SCRIPT_ROOT + '/api/collection/' + uuid + '/used-in')
       .then(function(r) { return r.json(); })
@@ -332,39 +354,17 @@
       .catch(function() { body.innerHTML = '<p class="text-danger mb-0">Failed to load product links.</p>'; });
   }
 
-  function bindProductFilterBtnClick(btn) {
-    if (!btn || btn.dataset.boundFilterClick === '1') return;
-    btn.dataset.boundFilterClick = '1';
-    btn.addEventListener('click', function(e) {
-      e.preventDefault(); e.stopPropagation();
-      var tag = btn.dataset.tag;
-      if (!tag) return;
-      var active;
-      if (state.include.has(tag)) { state.include.delete(tag); active = false; }
-      else { state.include.add(tag); state.exclude.delete(tag); active = true; }
-      btn.classList.toggle('active', active);
-      document.querySelectorAll('.tag-pill:not(.org-pill)').forEach(function(pill) {
-        if (pill.dataset.tag !== tag) return;
-        pill.dataset.state = active ? 'include' : 'neutral';
-        pill.className = active ? 'tag-pill tag-pill-include' : 'tag-pill tag-pill-neutral';
-      });
-      updateTagSummary(); applyAll();
-    });
-  }
+  onRowClick('.product-tag-filter-btn', function(btn) {
+    var tag = btn.dataset.tag;
+    if (state.include.has(tag)) { state.include.delete(tag); }
+    else { state.include.add(tag); state.exclude.delete(tag); }
+    btn.classList.toggle('active', state.include.has(tag));
+    syncTagPills(); updateTagSummary(); applyAll();
+  });
 
-  function bindProductMainBtnClick(btn) {
-    if (!btn || btn.dataset.boundMainClick === '1') return;
-    btn.dataset.boundMainClick = '1';
-    btn.addEventListener('click', function(e) {
-      e.preventDefault();
-      var row = btn.closest('tr');
-      var uuid = row ? row.dataset.uuid : null;
-      if (uuid) showUsedInModal(uuid);
-    });
-  }
-
-  document.querySelectorAll('.product-tag-filter-btn').forEach(bindProductFilterBtnClick);
-  document.querySelectorAll('.product-tag-main-btn').forEach(bindProductMainBtnClick);
+  onRowClick('.product-tag-main-btn', function(btn) {
+    showUsedInModal(btn.closest('tr').dataset.uuid);
+  });
 
   function ensureCtiBadgeContainer(row) {
     if (!row) return null;
@@ -391,7 +391,6 @@
     badge.innerHTML = '<i class="fas fa-microscope fa-xs me-1"></i>';
     badge.append(fmt.predicateLabel + ': ' + fmt.valueLabel);
     _applyCtiBadgeClass(badge, tag);
-    bindTagBadgeClick(badge);
     return badge;
   }
 
@@ -439,7 +438,6 @@
       link.textContent = count;
       link.dataset.uuid = row.dataset.uuid;
       link.dataset.sourceId = row.dataset.sourceId;
-      bindReportsCellLink(link);
       reportCell.appendChild(link);
     } else {
       var zero = document.createElement('span');
@@ -616,8 +614,7 @@
     });
   }
 
-  function applyAll() {
-    var q = state.q.toLowerCase().trim();
+  function filterRows(q) {
     var titlesForWords = [];
     var visible = 0;
     var totalMatching = 0;
@@ -655,7 +652,7 @@
         if (state.flagFilter === 'flagged' && !isFlagged) ok = false;
         if (state.flagFilter === 'not-flagged' && isFlagged) ok = false;
       }
-      if (ok && state.pendingRejectUuids && !state.pendingRejectUuids.has(row.dataset.uuid || '')) ok = false;
+      if (ok && state.pendingRejectOnly && !('pendingReject' in row.dataset)) ok = false;
       if (ok && state.aiFilter !== 'any') {
         var hasAi = row.dataset.hasAiSummary === '1';
         if (state.aiFilter === 'with' && !hasAi) ok = false;
@@ -774,12 +771,23 @@
       loadMoreContainer.style.display = remaining > 0 ? '' : 'none';
       if (loadMoreHint) loadMoreHint.textContent = remaining + ' more event' + (remaining !== 1 ? 's' : '') + ' match your current filters';
     }
+  }
+
+  function applyAll() {
+    var q = state.q.toLowerCase().trim();
+    if (rowsLoaded) {
+      filterRows(q);
+    } else {
+      /* Written again although it says this already: the toolbar watches the
+         count to bring its buttons in line with the filters. */
+      document.getElementById('table-count').textContent = '…';
+    }
 
     var hasFilter = q || state.include.size || state.exclude.size ||
       state.activeSources.size < allSourceIds.length ||
       state.includeOrgs.size || state.excludeOrgs.size || !state.hideRejected ||
       state.dismissedFilter !== 'without' ||
-      state.flagFilter !== 'any' || !!state.pendingRejectUuids ||
+      state.flagFilter !== 'any' || state.pendingRejectOnly ||
       state.dateFilter !== 'none' || state.aiFilter !== 'any' || state.reportsFilter !== 'any' ||
       state.reqMatchFilter !== 'any' || state.vulnFilter !== 'any' ||
       state.attrCountMin !== null || state.reportIocMin !== null ||
@@ -799,8 +807,6 @@
   }
 
   function sortRows() {
-    if (!rows.length) return;
-    var tbody = document.getElementById('events-tbody');
     var col = state.sortCol;
     var dir = state.sortDir === 'asc' ? 1 : -1;
     rows.sort(function(a, b) {
@@ -810,7 +816,9 @@
       else { va = a.dataset.title || ''; vb = b.dataset.title || ''; }
       return va < vb ? -dir : va > vb ? dir : 0;
     });
-    rows.forEach(function(r) { tbody.appendChild(r); });
+    var sorted = document.createDocumentFragment();
+    rows.forEach(function(r) { sorted.appendChild(r); });
+    eventsTbody.appendChild(sorted);
     document.querySelectorAll('.sort-btn').forEach(function(btn) {
       var active = btn.dataset.col === col;
       btn.classList.toggle('active', active);
@@ -868,6 +876,28 @@
   var activeSummary = document.getElementById('active-tag-summary');
   var activeChips = document.getElementById('active-tag-chips');
 
+  function isMetaTag(tag) {
+    return CLOUD_HIDDEN_PREFIXES.some(function(prefix) { return tag.startsWith(prefix); });
+  }
+
+  /* Shows on every tag pill whether its tag is included or excluded. */
+  function syncTagPills() {
+    document.querySelectorAll('.tag-pill:not(.org-pill)').forEach(function(pill) {
+      var tag = pill.dataset.tag || '';
+      pill.dataset.state = state.include.has(tag) ? 'include' : state.exclude.has(tag) ? 'exclude' : 'neutral';
+      pill.className = 'tag-pill tag-pill-' + pill.dataset.state + (isMetaTag(tag) ? ' tag-pill-hidden' : '');
+    });
+    searchTagPills();
+  }
+
+  function syncOrgPills() {
+    document.querySelectorAll('.org-pill').forEach(function(pill) {
+      var org = pill.dataset.org || '';
+      pill.dataset.state = state.includeOrgs.has(org) ? 'include' : state.excludeOrgs.has(org) ? 'exclude' : 'neutral';
+      pill.className = 'tag-pill tag-pill-' + pill.dataset.state + ' org-pill';
+    });
+  }
+
   function updateTagSummary() {
     if (!activeChips) return;
     var chips = '';
@@ -889,46 +919,30 @@
         var tag = chip.dataset.removeTag;
         if (chip.dataset.removeType === 'include') state.include.delete(tag);
         else state.exclude.delete(tag);
-        var isMeta = CLOUD_HIDDEN_PREFIXES.some(function(pfx) { return tag.startsWith(pfx); });
-        document.querySelectorAll('.tag-pill:not(.org-pill)').forEach(function(pill) {
-          if (pill.dataset.tag !== tag) return;
-          pill.dataset.state = 'neutral';
-          pill.className = 'tag-pill tag-pill-neutral' + (isMeta ? ' tag-pill-hidden' : '');
-        });
+        syncTagPills();
         updateTagSummary(); applyAll();
       });
     });
   }
 
-  document.querySelectorAll('.tag-pill:not(.org-pill)').forEach(function(pill) {
-    pill.addEventListener('click', function() {
-      var tag = pill.dataset.tag;
-      var cur = pill.dataset.state;
-      if (cur === 'neutral') {
-        state.include.add(tag); state.exclude.delete(tag);
-        pill.dataset.state = 'include'; pill.className = 'tag-pill tag-pill-include';
-      } else if (cur === 'include') {
-        state.include.delete(tag); state.exclude.add(tag);
-        pill.dataset.state = 'exclude'; pill.className = 'tag-pill tag-pill-exclude';
-      } else {
-        state.include.delete(tag); state.exclude.delete(tag);
-        pill.dataset.state = 'neutral'; pill.className = 'tag-pill tag-pill-neutral';
-      }
-      updateTagSummary(); applyAll();
-    });
+  document.getElementById('alt4-tags-panel').addEventListener('click', function(e) {
+    var pill = e.target.closest('.tag-pill');
+    if (!pill) return;
+    var tag = pill.dataset.tag;
+    if (state.include.has(tag)) { state.include.delete(tag); state.exclude.add(tag); }
+    else if (state.exclude.has(tag)) { state.exclude.delete(tag); }
+    else { state.include.add(tag); }
+    syncTagPills(); updateTagSummary(); applyAll();
   });
-
-  document.querySelectorAll('.tag-row-badge').forEach(function(badge) { bindTagBadgeClick(badge); });
 
   /* ── Tag cloud search + count ── */
   var tagSearch = document.getElementById('tag-search');
   var tagCountLabel = document.getElementById('tag-count-label');
-  var totalTagCount = Array.from(document.querySelectorAll('.tag-pill:not(.org-pill)')).filter(function(p) {
-    var tag = p.dataset.tag || '';
-    return !CLOUD_HIDDEN_PREFIXES.some(function(pfx) { return tag.startsWith(pfx); });
-  }).length;
-
   function updateTagCountLabel() {
+    var totalTagCount = 0;
+    document.querySelectorAll('.tag-pill:not(.org-pill)').forEach(function(p) {
+      if (!isMetaTag(p.dataset.tag || '')) totalTagCount++;
+    });
     var vis = document.querySelectorAll('.tag-pill:not(.org-pill):not(.tag-pill-hidden)').length;
     var active = state.include.size + state.exclude.size;
     var text = totalTagCount + ' tags';
@@ -937,24 +951,17 @@
     if (tagCountLabel) tagCountLabel.textContent = text;
   }
 
-  if (tagSearch) {
-    tagSearch.addEventListener('input', function() {
-      var q = tagSearch.value.toLowerCase().trim();
-      document.querySelectorAll('.tag-pill:not(.org-pill)').forEach(function(p) {
-        var tag = p.dataset.tag || '';
-        var isMeta = CLOUD_HIDDEN_PREFIXES.some(function(pfx) { return tag.startsWith(pfx); });
-        if (!q) {
-          /* No query: restore default visibility (meta pills hidden) */
-          p.classList.toggle('tag-pill-hidden', isMeta);
-          return;
-        }
-        /* With a query: substring match decides, even for meta-prefixed tags */
-        var match = tag.toLowerCase().indexOf(q) !== -1;
-        p.classList.toggle('tag-pill-hidden', !match);
-      });
-      updateTagCountLabel();
+  /* Without a query the meta tags are hidden; with one the match decides, also
+     for those. */
+  function searchTagPills() {
+    var q = tagSearch ? tagSearch.value.toLowerCase().trim() : '';
+    document.querySelectorAll('.tag-pill:not(.org-pill)').forEach(function(p) {
+      var tag = p.dataset.tag || '';
+      p.classList.toggle('tag-pill-hidden', q ? tag.toLowerCase().indexOf(q) === -1 : isMetaTag(tag));
     });
+    updateTagCountLabel();
   }
+  if (tagSearch) tagSearch.addEventListener('input', searchTagPills);
 
   /* ── Tag cloud expand/collapse ── */
   var tagCloud = document.getElementById('tag-cloud');
@@ -978,7 +985,7 @@
     state.includeOrgs.clear(); state.excludeOrgs.clear();
     state.activeSources = new Set(allSourceIds);
     state.hideRejected = true; state.dismissedFilter = 'without';
-    state.flagFilter = 'any'; state.pendingRejectUuids = null; state.dateFilter = 'none';
+    state.flagFilter = 'any'; state.pendingRejectOnly = false; state.dateFilter = 'none';
     state.aiFilter = 'any'; state.reportsFilter = 'any';
     state.reqMatchFilter = 'any'; state.vulnFilter = 'any';
     state.attrCountMin = null; state.attrCountIdsOnly = false; state.reportIocMin = null;
@@ -1005,23 +1012,8 @@
     syncAllSourceVisuals();
     if (searchInput) searchInput.value = '';
     if (searchClear) searchClear.style.display = 'none';
-    document.querySelectorAll('.tag-pill:not(.org-pill)').forEach(function(p) {
-      var tag = p.dataset.tag || '';
-      var isMeta = CLOUD_HIDDEN_PREFIXES.some(function(pfx) { return tag.startsWith(pfx); });
-      p.dataset.state = 'neutral';
-      p.className = 'tag-pill tag-pill-neutral' + (isMeta ? ' tag-pill-hidden' : '');
-    });
-    document.querySelectorAll('.org-pill').forEach(function(p) {
-      p.dataset.state = 'neutral'; p.className = 'tag-pill tag-pill-neutral org-pill';
-    });
-    if (tagSearch) {
-      tagSearch.value = '';
-      document.querySelectorAll('.tag-pill:not(.org-pill)').forEach(function(p) {
-        var tag = p.dataset.tag || '';
-        var isMeta = CLOUD_HIDDEN_PREFIXES.some(function(pfx) { return tag.startsWith(pfx); });
-        if (!isMeta) p.classList.remove('tag-pill-hidden');
-      });
-    }
+    if (tagSearch) tagSearch.value = '';
+    syncTagPills(); syncOrgPills();
     document.querySelectorAll('#source-cb-container .source-cb').forEach(function(cb) { cb.checked = true; });
     syncAllSourceVisuals(); updateTagSummary(); updateTagCountLabel();
     updateOrgPillVisibility(); updateOrgSummary(); applyAll();
@@ -1034,12 +1026,7 @@
   if (deselectAllTags) {
     deselectAllTags.addEventListener('click', function() {
       state.include.clear(); state.exclude.clear();
-      document.querySelectorAll('.tag-pill:not(.org-pill)').forEach(function(p) {
-        var tag = p.dataset.tag || '';
-        var isMeta = CLOUD_HIDDEN_PREFIXES.some(function(pfx) { return tag.startsWith(pfx); });
-        p.dataset.state = 'neutral';
-        p.className = 'tag-pill tag-pill-neutral' + (isMeta ? ' tag-pill-hidden' : '');
-      });
+      syncTagPills();
       updateTagSummary(); updateTagCountLabel(); applyAll();
     });
   }
@@ -1112,29 +1099,21 @@
     state.includeOrgs.delete(org); state.excludeOrgs.delete(org);
     if (to === 'include') state.includeOrgs.add(org);
     if (to === 'exclude') state.excludeOrgs.add(org);
-    document.querySelectorAll('.org-pill').forEach(function(p) {
-      if (p.dataset.org === org) { p.dataset.state = to; p.className = 'tag-pill tag-pill-' + to + ' org-pill'; }
-    });
+    syncOrgPills();
     updateOrgSummary(); applyAll();
   }
 
   var NEXT_ORG_STATE = {neutral: 'include', include: 'exclude', exclude: 'neutral'};
-  document.querySelectorAll('.org-pill').forEach(function(pill) {
-    pill.addEventListener('click', function() {
-      setOrgFilter(pill.dataset.org, NEXT_ORG_STATE[pill.dataset.state]);
-    });
+  document.getElementById('org-cloud').addEventListener('click', function(e) {
+    var pill = e.target.closest('.org-pill');
+    if (pill) setOrgFilter(pill.dataset.org, NEXT_ORG_STATE[pill.dataset.state]);
   });
 
   // The organisation in an event's row filters on it, as its pill does.
-  var eventsTbody = document.getElementById('events-tbody');
-  if (eventsTbody) {
-    eventsTbody.addEventListener('click', function(ev) {
-      var link = ev.target.closest('.org-filter-link');
-      if (!link) return;
-      ev.preventDefault();
-      setOrgFilter(link.dataset.org, 'include');
-    });
-  }
+  onRowClick('.org-filter-link', function(link, e) {
+    e.preventDefault();
+    setOrgFilter(link.dataset.org, 'include');
+  });
 
   var deselectAllOrgs = document.getElementById('deselect-all-orgs-btn');
   if (deselectAllOrgs) {
@@ -1276,13 +1255,10 @@
   }
 
   /* ── Initial render ── */
-  document.querySelectorAll('.tag-pill:not(.org-pill)').forEach(function(pill) {
-    var tag = pill.dataset.tag || '';
-    if (CLOUD_HIDDEN_PREFIXES.some(function(p) { return tag.startsWith(p); })) pill.classList.add('tag-pill-hidden');
-  });
-  document.querySelectorAll('.scraper-meta-tooltip').forEach(function(el) { new bootstrap.Tooltip(el); });
+  searchTagPills();
+  new bootstrap.Tooltip(eventsTbody, {selector: '.scraper-meta-tooltip'});
   syncFilterToggleBtns();
-  updateOrgPillVisibility(); sortRows(); applyAll(); updateTagCountLabel(); updateOrgCountLabel();
+  updateOrgPillVisibility(); sortRows(); applyAll(); updateOrgCountLabel();
 
   /* Every row stays in the DOM and the filters hide what they exclude, so a
      tick can outlive the row it is on: left alone it would be counted, and acted
@@ -1331,7 +1307,7 @@
         var originalHtml = btn ? btn.innerHTML : '';
         if (btn) {
           btn.disabled = true;
-          btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Queuing events';
+          btn.innerHTML = '<i class="fas fa-circle-notch fa-spin me-1"></i>Queuing events';
         }
         fetch(SCRIPT_ROOT + '/collection/queue-for-tlr', {
           method: 'POST',
@@ -1471,7 +1447,9 @@
     }
     updateCreateProductBtn();
   }
-  document.querySelectorAll('.event-row-cb').forEach(function(cb) { cb.addEventListener('change', updateCreateProductBtn); });
+  eventsTbody.addEventListener('change', function(e) {
+    if (e.target.matches('.event-row-cb')) updateCreateProductBtn();
+  });
   if (selectAllCb) selectAllCb.addEventListener('change', updateCreateProductBtn);
   updateCreateProductBtn();
 
@@ -1479,68 +1457,72 @@
      A choice in the summary dropdown shows its progress on the icon next to it.
      What was made is no longer offered: the wand goes with the report summary,
      and the dropdown or the robot with the event summary. */
-  document.querySelectorAll('.create-summary-btn').forEach(function(item) {
-    item.addEventListener('click', function() {
-      var uuid = item.dataset.uuid; var sourceId = item.dataset.sourceId;
-      var group = item.closest('.summary-actions');
-      var btn = group ? group.querySelector('.summary-icon-btn') : item;
-      var originalHtml = btn.innerHTML;
-      btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
-      fetch(SCRIPT_ROOT + '/collection/' + uuid + '/summarise', {
-        method:'POST',
-        headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},
-        body:JSON.stringify({source:sourceId, mode:item.dataset.mode}),
-      })
-      .then(zsazsaReadJson)
-      .then(function(data) {
-        if (!data.ok) {
-          btn.disabled = false; btn.innerHTML = originalHtml;
-          btn.title = 'Error: ' + (data.error || 'unknown');
-          alert('Could not create summary: ' + (data.error || 'unknown error'));
+  onRowClick('.create-summary-btn', function(item) {
+    var uuid = item.dataset.uuid; var sourceId = item.dataset.sourceId;
+    var group = item.closest('.summary-actions');
+    var btn = group ? group.querySelector('.summary-icon-btn') : item;
+    var originalHtml = btn.innerHTML;
+    btn.disabled = true; btn.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i>';
+    fetch(SCRIPT_ROOT + '/collection/' + uuid + '/summarise', {
+      method:'POST',
+      headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},
+      body:JSON.stringify({source:sourceId, mode:item.dataset.mode}),
+    })
+    .then(zsazsaReadJson)
+    .then(function(data) {
+      if (!data.ok) {
+        btn.disabled = false; btn.innerHTML = originalHtml;
+        btn.title = 'Error: ' + (data.error || 'unknown');
+        alert('Could not create summary: ' + (data.error || 'unknown error'));
+        return;
+      }
+      /* The summary runs as a job, so the spinner stays until it reports back
+         and the badge in the top bar covers leaving the page meanwhile. */
+      if (window.zsazsaJobsChanged) zsazsaJobsChanged();
+      followedJobs.add(data.job_id);
+      holdRowActions(btn.closest('tr'), data.job_id);
+      zsazsaFollowJob(data.job_id, function(job) {
+        if (!btn.isConnected) {
+          /* The table was refreshed meanwhile, and this is a button of its old rows. */
+          releaseRowActions(data.job_id);
+          jobFinished(job);
           return;
         }
-        /* The summary runs as a job, so the spinner stays until it reports back
-           and the badge in the top bar covers leaving the page meanwhile. */
-        if (window.zsazsaJobsChanged) zsazsaJobsChanged();
-        followedJobs.add(data.job_id);
-        holdRowActions(btn.closest('tr'), data.job_id);
-        zsazsaFollowJob(data.job_id, function(job) {
-          var result = job.result || {};
-          if (result.summarised || result.event_summaries) {
-            var eventSummaryBtn = btn.closest('tr').querySelector('.event-summary-btn');
-            if (result.summarised) {
-              (group || btn).remove();
-            } else if (group) {
-              group.querySelectorAll('.dropdown-toggle, .dropdown-menu').forEach(function(el) { el.remove(); });
-              btn.innerHTML = originalHtml;
-            }
-            if (eventSummaryBtn && result.event_summaries) eventSummaryBtn.remove();
-            else if (eventSummaryBtn) eventSummaryBtn.classList.remove('d-none');
-            releaseRowActions(data.job_id);
-            /* The summary is a new MISP report, and on zsazsa's own MISP the event
-               moved to workflow state 'draft', so pull the row back from the source. */
-            refreshEventRowTags(uuid, sourceId).catch(function() {
-              showFeedback('The summary was created, but the row could not be refreshed. Reload the page to see it.', 'warning');
-            });
-            if (result.errors) {
-              showFeedback('Not every summary was created. The Background jobs panel says why.', 'warning');
-            }
-            return;
+        var result = job.result || {};
+        if (result.summarised || result.event_summaries) {
+          var eventSummaryBtn = btn.closest('tr').querySelector('.event-summary-btn');
+          if (result.summarised) {
+            (group || btn).remove();
+          } else if (group) {
+            group.querySelectorAll('.dropdown-toggle, .dropdown-menu').forEach(function(el) { el.remove(); });
+            btn.innerHTML = originalHtml;
           }
+          if (eventSummaryBtn && result.event_summaries) eventSummaryBtn.remove();
+          else if (eventSummaryBtn) eventSummaryBtn.classList.remove('d-none');
           releaseRowActions(data.job_id);
-          btn.innerHTML = originalHtml;
-          showFeedback('Could not create summary: ' + jobFailureReason(job), 'warning');
-        }, function(reason) {
-          releaseRowActions(data.job_id);
-          btn.innerHTML = originalHtml; btn.title = reason;
-          showFeedback(reason, 'warning');
-        });
-      })
-      .catch(function(err) {
-        var message = 'Summary did not complete: ' + zsazsaErrorText(err);
-        btn.disabled = false; btn.innerHTML = originalHtml; btn.title = message;
-        showFeedback(message, 'warning');
+          /* The summary is a new MISP report, and on zsazsa's own MISP the event
+             moved to workflow state 'draft', so pull the row back from the source. */
+          refreshEventRowTags(uuid, sourceId).catch(function() {
+            showFeedback('The summary was created, but the row could not be refreshed. Reload the page to see it.', 'warning');
+          });
+          if (result.errors) {
+            showFeedback('Not every summary was created. The Background jobs panel says why.', 'warning');
+          }
+          return;
+        }
+        releaseRowActions(data.job_id);
+        btn.innerHTML = originalHtml;
+        showFeedback('Could not create summary: ' + jobFailureReason(job), 'warning');
+      }, function(reason) {
+        releaseRowActions(data.job_id);
+        btn.innerHTML = originalHtml; btn.title = reason;
+        showFeedback(reason, 'warning');
       });
+    })
+    .catch(function(err) {
+      var message = 'Summary did not complete: ' + zsazsaErrorText(err);
+      btn.disabled = false; btn.innerHTML = originalHtml; btn.title = message;
+      showFeedback(message, 'warning');
     });
   });
 
@@ -1720,45 +1702,36 @@
     });
   });
 
-  document.querySelectorAll('.event-preview-link').forEach(function(a) {
-    a.addEventListener('click', function(e) { e.preventDefault(); openPreview(a.dataset.uuid, a.dataset.sourceId); });
+  /* Clicking the report count opens the preview too, which shows the reports as
+     its first section. */
+  onRowClick('.event-preview-link, .reports-cell-link', function(link, e) {
+    e.preventDefault();
+    openPreview(link.dataset.uuid, link.dataset.sourceId);
   });
 
-  /* Clicking the report count opens the preview offcanvas, which already shows
-     the reports as its first section. */
-  function bindReportsCellLink(link) {
-    link.addEventListener('click', function(e) {
-      e.preventDefault();
-      openPreview(link.dataset.uuid, link.dataset.sourceId);
-    });
-  }
-  document.querySelectorAll('.reports-cell-link').forEach(bindReportsCellLink);
-
   /* ── Flag for review ── */
-  document.querySelectorAll('.flag-review-btn').forEach(function(btn) {
-    btn.addEventListener('click', function() {
-      var uuid = btn.dataset.uuid; var sourceId = btn.dataset.sourceId;
-      btn.disabled = true;
-      fetch(SCRIPT_ROOT + '/collection/' + uuid + '/flag', {
-        method:'POST',
-        headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},
-        body:JSON.stringify({source:sourceId}),
-      })
-      .then(function(r) { return r.json(); })
-      .then(function(data) {
-        btn.disabled = false;
-        if (data.ok) {
-          var nowFlagged = data.flagged;
-          var row = btn.closest('tr');
-          if (row) row.dataset.flagged = nowFlagged ? 'true' : 'false';
-          btn.dataset.flagged = nowFlagged ? 'true' : 'false';
-          btn.classList.toggle('btn-warning', nowFlagged); btn.classList.toggle('btn-outline-warning', !nowFlagged);
-          btn.title = nowFlagged ? 'Remove follow-up flag' : 'Flag for follow-up review';
-          applyAll();
-        } else { btn.title = 'Error: ' + (data.error || 'unknown'); }
-      })
-      .catch(function() { btn.disabled = false; btn.title = 'Request failed'; });
-    });
+  onRowClick('.flag-review-btn', function(btn) {
+    var uuid = btn.dataset.uuid; var sourceId = btn.dataset.sourceId;
+    btn.disabled = true;
+    fetch(SCRIPT_ROOT + '/collection/' + uuid + '/flag', {
+      method:'POST',
+      headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},
+      body:JSON.stringify({source:sourceId}),
+    })
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      btn.disabled = false;
+      if (data.ok) {
+        var nowFlagged = data.flagged;
+        var row = btn.closest('tr');
+        if (row) row.dataset.flagged = nowFlagged ? 'true' : 'false';
+        btn.dataset.flagged = nowFlagged ? 'true' : 'false';
+        btn.classList.toggle('btn-warning', nowFlagged); btn.classList.toggle('btn-outline-warning', !nowFlagged);
+        btn.title = nowFlagged ? 'Remove follow-up flag' : 'Flag for follow-up review';
+        applyAll();
+      } else { btn.title = 'Error: ' + (data.error || 'unknown'); }
+    })
+    .catch(function() { btn.disabled = false; btn.title = 'Request failed'; });
   });
 
   /* ── Reject and dismiss ── */
@@ -1788,55 +1761,119 @@
   }
 
   /* ── Keeping the table current ──
-     A summary or a cache refresh changes the rows, and it can finish after the
-     page that started it was reloaded or left. The filters live in session
-     storage, and the reload note keeps the ticked rows, the open filter panels
-     and the scroll position, so a reload brings the table back the way the
-     analyst had it. */
+     A summary or a cache refresh changes the rows, and it can finish long after
+     it was started. The rows are then fetched again and replaced in the page, so
+     the filters, the open panels, the scroll position and the ticked rows stay
+     as the analyst has them. */
   var TABLE_JOBS = ['summarise', 'bulk-summarise', 'collection-refresh'];
   var followedJobs = new Set();
-  var RELOAD_NOTE = 'zsazsa_collection_reload';
 
+  function fetchHtml(url) {
+    return fetch(url, {redirect: 'manual'}).then(zsazsaReadHtml);
+  }
+
+  /* What stands in for the rows: the id of one of the messages under the table,
+     or nothing once there are rows. */
+  function showInstead(id) {
+    ['events-loading', 'events-failed', 'events-empty'].forEach(function(message) {
+      document.getElementById(message).hidden = message !== id;
+    });
+  }
+
+  /* Every ticked row, also one a filter hides, so its tick comes back with it. */
+  function tickedEvents() {
+    return Array.from(document.querySelectorAll('.event-row-cb:checked'), function(cb) {
+      return {uuid: cb.value, sourceId: cb.dataset.sourceId};
+    });
+  }
+
+  function putRows(html, ticked) {
+    var parsed = document.createElement('template');
+    parsed.innerHTML = html;
+    rows = Array.from(parsed.content.querySelectorAll('.event-row'));
+    rowsLoaded = true;
+    var wasTicked = new Set(ticked.map(function(ev) { return previewCacheKey(ev.uuid, ev.sourceId); }));
+    rows.forEach(function(row) {
+      row.querySelector('.event-row-cb').checked = wasTicked.has(previewCacheKey(row.dataset.uuid, row.dataset.sourceId));
+    });
+    /* A tooltip is drawn outside the table and would outlive its row. */
+    document.querySelectorAll('.tooltip').forEach(function(tip) { tip.remove(); });
+    previewCache = {};
+    eventsTbody.replaceChildren();
+    sortRows(); applyAll();
+    document.getElementById('exclusion-row').hidden = !rows.some(function(r) { return 'pendingReject' in r.dataset; });
+    showInstead(rows.length ? '' : 'events-empty');
+    followHeldJobs();
+  }
+
+  /* The tags, organisations and sources around the table, from a page fetched
+     again. False when the sources themselves changed, which takes a real reload. */
+  function adoptPage(html) {
+    var page = new DOMParser().parseFromString(html, 'text/html');
+    var sources = Array.from(page.querySelectorAll('.source-cb'), function(cb) { return cb.value; });
+    if (sources.join('\n') !== allSourceIds.join('\n')) return false;
+    ['style-current', 'tag-cloud', 'org-cloud'].forEach(function(id) {
+      document.getElementById(id).replaceChildren(...page.getElementById(id).childNodes);
+    });
+    syncAllSourceVisuals(); syncTagPills(); syncOrgPills(); updateOrgPillVisibility();
+    refreshCountdown.dataset.lastFetch = page.getElementById('refresh-countdown').dataset.lastFetch;
+    refreshCountdown._countFromLastFetch();
+    return true;
+  }
+
+  /* The fields around the table keep their text and cursor when the rows are
+     replaced, but a long list can hold up the typing. */
+  var TYPING_PAUSE_MS = 2000;
+  var lastTyped = -TYPING_PAUSE_MS;
+  document.addEventListener('input', function() { lastTyped = performance.now(); });
+
+  /* What replacing the rows would disturb: a dialog or the preview open, someone
+     typing, a panel or menu open in a row, or an action on a row that has not
+     been answered yet. */
+  function analystIsBusy() {
+    return document.querySelector('.offcanvas.show, .modal.show, #events-tbody .dropdown-menu.show, '
+                                  + '.cti-eval-panel-row, .scope-panel-row') !== null
+      || performance.now() - lastTyped < TYPING_PAUSE_MS
+      || Array.from(eventsTbody.querySelectorAll('button:disabled'))
+              .some(function(b) { return !b.closest('[data-busy-job]'); });
+  }
+
+  /* A row changed here while its new version was on its way is fetched again. */
+  var rowsTouched = false;
+  new MutationObserver(function() { rowsTouched = true; })
+    .observe(eventsTbody, {subtree: true, attributes: true, attributeFilter: ['data-tags', 'data-flagged', 'data-busy-job']});
+
+  var fetchingRows = false;
+  var waitingReload = null;
+
+  /* Reloads the table now, or once the analyst is done with what is open. */
   function reloadTable(message, category, clearSelection) {
     if (clearSelection) clearEventSelection();
-    try {
-      sessionStorage.setItem(RELOAD_NOTE, JSON.stringify({
-        message: message, category: category || 'success', clearSelection: !!clearSelection, scroll: window.scrollY,
-        selected: clearSelection ? [] : getSelectedEvents(),
-        panels: Array.prototype.map.call(document.querySelectorAll('.collapse.show[id^="alt4-"]'), function(p) { return p.id; }),
-      }));
-    } catch (e) {}
-    window.location.reload();
+    clearTimeout(waitingReload);
+    if (fetchingRows || analystIsBusy()) {
+      waitingReload = setTimeout(function() { reloadTable(message, category); }, 1000);
+      return;
+    }
+    fetchingRows = true;
+    rowsTouched = false;
+    Promise.all([fetchHtml(ROWS_URL), fetchHtml(PAGE_URL)]).then(function(got) {
+      fetchingRows = false;
+      if (rowsTouched || analystIsBusy()) { reloadTable(message, category); return; }
+      var scroll = window.scrollY;
+      if (!adoptPage(got[1])) { window.location.reload(); return; }
+      putRows(got[0], tickedEvents());
+      window.scrollTo(0, scroll);
+      if (message) showFeedback(message, category || 'success');
+    }).catch(function(err) {
+      fetchingRows = false;
+      showFeedback('The table could not be updated: ' + zsazsaErrorText(err), 'warning');
+    });
   }
-
-  /* What a reload would still lose: a dialog or the preview panel open, or a
-     field being typed in. Everything else comes back with the reload note. */
-  function analystIsBusy() {
-    var focused = document.activeElement;
-    return document.querySelector('.offcanvas.show, .modal.show') !== null
-      || !!(focused && /^(INPUT|TEXTAREA|SELECT)$/.test(focused.tagName) && focused.type !== 'checkbox');
-  }
-
-  /* Reloads now, or once the analyst has closed what is open and left the field. */
-  var pendingReload = null;
-  function reloadWhenFree(message) {
-    if (!analystIsBusy()) { reloadTable(message); return; }
-    pendingReload = message;
-  }
-  function retryPendingReload() {
-    // After the focus has moved on, so the field left behind no longer counts.
-    setTimeout(function() {
-      if (pendingReload && !analystIsBusy()) reloadTable(pendingReload);
-    }, 0);
-  }
-  ['hidden.bs.modal', 'hidden.bs.offcanvas', 'focusout'].forEach(function(name) {
-    document.addEventListener(name, retryPendingReload);
-  });
 
   function jobFinished(job) {
     var message = job.label + ' is finished.';
     if (analystIsBusy()) showFeedback(message + ' The table reloads when you are done here.', 'info');
-    reloadWhenFree(message);
+    reloadTable(message);
   }
 
   document.addEventListener('zsazsa:job-completed', function(e) {
@@ -1848,7 +1885,7 @@
   /* ── Rows an AI summary is working on ──
      Their actions wait for the summary to end: a flag or a reject set in the
      meantime would be undone when the summary writes the event back. The server
-     marks the rows of summaries already running when the page loads, and a
+     marks the rows of summaries already running when it sends them, and a
      summary started here marks its own. A completed summary reloads the table as
      any summary does; a failed one frees its rows. */
   function rowFor(uuid, sourceId) {
@@ -1872,20 +1909,18 @@
     });
   }
 
-  var heldJobs = new Set();
-  document.querySelectorAll('.event-actions[data-busy-job]').forEach(function(cell) {
-    heldJobs.add(cell.dataset.busyJob);
-  });
-  heldJobs.forEach(function(jobId) { followedJobs.add(jobId); });
-  /* zsazsaFollowJob comes from a script in base.html that runs after this one. */
-  document.addEventListener('DOMContentLoaded', function() {
-    heldJobs.forEach(function(jobId) {
+  /* The server marks the rows of summaries started elsewhere. */
+  function followHeldJobs() {
+    eventsTbody.querySelectorAll('.event-actions[data-busy-job]').forEach(function(cell) {
+      var jobId = cell.dataset.busyJob;
+      if (followedJobs.has(jobId)) return;
+      followedJobs.add(jobId);
       zsazsaFollowJob(jobId, function(job) {
         releaseRowActions(jobId);
         jobFinished(job);
       }, function() { releaseRowActions(jobId); });
     });
-  });
+  }
 
   function updateRowRejectedState(row, rejected) {
     if (!row) return;
@@ -1938,83 +1973,79 @@
     if (dismissBtn) dismissBtn.remove();
   }
 
-  document.querySelectorAll('.dismiss-event-btn').forEach(function(btn) {
-    btn.addEventListener('click', function() {
-      var uuid = btn.dataset.uuid;
-      var sourceId = btn.dataset.sourceId;
+  onRowClick('.dismiss-event-btn', function(btn) {
+    var uuid = btn.dataset.uuid;
+    var sourceId = btn.dataset.sourceId;
 
-      if (!confirm('Dismiss this event?\n\nThis applies the local tag ' + DISMISSED_TAG + ' on the source MISP server. The event stays in the list but is hidden while "Ignore dismissed events" is on. To bring it back, remove the tag in MISP.')) {
-        return;
-      }
+    if (!confirm('Dismiss this event?\n\nThis applies the local tag ' + DISMISSED_TAG + ' on the source MISP server. The event stays in the list but is hidden while "Ignore dismissed events" is on. To bring it back, remove the tag in MISP.')) {
+      return;
+    }
 
-      btn.disabled = true;
-      var originalHtml = btn.innerHTML;
-      btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+    btn.disabled = true;
+    var originalHtml = btn.innerHTML;
+    btn.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i>';
 
-      fetch(SCRIPT_ROOT + '/collection/' + uuid + '/dismiss', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken},
-        body: JSON.stringify({source: sourceId}),
-      })
-      .then(function(r) { return r.json(); })
-      .then(function(data) {
-        if (!data.ok) {
-          btn.disabled = false;
-          btn.innerHTML = originalHtml;
-          showFeedback(data.error || 'Could not dismiss the event.', 'danger');
-          return;
-        }
-        markRowDismissed(btn.closest('tr.event-row'));
-        showFeedback(data.message || 'Event dismissed.', 'warning');
-        applyAll();
-      })
-      .catch(function() {
+    fetch(SCRIPT_ROOT + '/collection/' + uuid + '/dismiss', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken},
+      body: JSON.stringify({source: sourceId}),
+    })
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      if (!data.ok) {
         btn.disabled = false;
         btn.innerHTML = originalHtml;
-        showFeedback('Request failed. The event was not dismissed.', 'danger');
-      });
+        showFeedback(data.error || 'Could not dismiss the event.', 'danger');
+        return;
+      }
+      markRowDismissed(btn.closest('tr.event-row'));
+      showFeedback(data.message || 'Event dismissed.', 'warning');
+      applyAll();
+    })
+    .catch(function() {
+      btn.disabled = false;
+      btn.innerHTML = originalHtml;
+      showFeedback('Request failed. The event was not dismissed.', 'danger');
     });
   });
 
-  document.querySelectorAll('.reject-event-btn').forEach(function(btn) {
-    btn.addEventListener('click', function() {
-      var uuid = btn.dataset.uuid;
-      var sourceId = btn.dataset.sourceId;
+  onRowClick('.reject-event-btn', function(btn) {
+    var uuid = btn.dataset.uuid;
+    var sourceId = btn.dataset.sourceId;
 
-      if (!confirm('Reject this event?\n\nThis sets workflow:state="rejected" in MISP. The event will be greyed out and excluded from product workflows. To restore it, change the workflow state directly in MISP.')) {
-        return;
-      }
+    if (!confirm('Reject this event?\n\nThis sets workflow:state="rejected" in MISP. The event will be greyed out and excluded from product workflows. To restore it, change the workflow state directly in MISP.')) {
+      return;
+    }
 
-      btn.disabled = true;
-      var originalHtml = btn.innerHTML;
-      btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+    btn.disabled = true;
+    var originalHtml = btn.innerHTML;
+    btn.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i>';
 
-      fetch(SCRIPT_ROOT + '/collection/' + uuid + '/reject', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken},
-        body: JSON.stringify({source: sourceId}),
-      })
-      .then(function(r) { return r.json().then(function(d) { return {status: r.status, body: d}; }); })
-      .then(function(resp) {
-        var data = resp.body || {};
-        if (!data.ok) {
-          btn.disabled = false;
-          btn.innerHTML = originalHtml;
-          showFeedback(data.error || 'Could not update event state.', 'danger');
-          return;
-        }
-        /* Event left the 'incomplete' state, hide the button for this row */
-        var row = btn.closest('tr.event-row');
-        updateRowRejectedState(row, !!data.rejected);
-        btn.remove();
-        showFeedback(data.message || 'Event rejected.', 'warning');
-        applyAll();
-      })
-      .catch(function() {
+    fetch(SCRIPT_ROOT + '/collection/' + uuid + '/reject', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken},
+      body: JSON.stringify({source: sourceId}),
+    })
+    .then(function(r) { return r.json().then(function(d) { return {status: r.status, body: d}; }); })
+    .then(function(resp) {
+      var data = resp.body || {};
+      if (!data.ok) {
         btn.disabled = false;
         btn.innerHTML = originalHtml;
-        showFeedback('Request failed. The event state was not changed.', 'danger');
-      });
+        showFeedback(data.error || 'Could not update event state.', 'danger');
+        return;
+      }
+      /* Event left the 'incomplete' state, hide the button for this row */
+      var row = btn.closest('tr.event-row');
+      updateRowRejectedState(row, !!data.rejected);
+      btn.remove();
+      showFeedback(data.message || 'Event rejected.', 'warning');
+      applyAll();
+    })
+    .catch(function() {
+      btn.disabled = false;
+      btn.innerHTML = originalHtml;
+      showFeedback('Request failed. The event state was not changed.', 'danger');
     });
   });
 
@@ -2025,7 +2056,9 @@
     var anySelected = selectedRowCbs().length > 0;
     if (selectionToolbar) selectionToolbar.style.display = anySelected ? 'inline-flex' : 'none';
   }
-  document.querySelectorAll('.event-row-cb').forEach(function(cb) { cb.addEventListener('change', updateSelectionToolbar); });
+  eventsTbody.addEventListener('change', function(e) {
+    if (e.target.matches('.event-row-cb')) updateSelectionToolbar();
+  });
   if (selectAllCb) selectAllCb.addEventListener('change', updateSelectionToolbar);
   updateSelectionToolbar();
 
@@ -2036,7 +2069,7 @@
 
     btn.disabled = true;
     var originalHtml = btn.innerHTML;
-    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+    btn.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i>';
 
     fetch(url, {
       method: 'POST',
@@ -2132,7 +2165,7 @@
 
       var originalHtml = selectionSummariseBtn.innerHTML;
       selectionSummariseBtn.disabled = true;
-      selectionSummariseBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+      selectionSummariseBtn.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i>';
 
       fetch(SCRIPT_ROOT + '/collection/bulk-summarise', {
         method: 'POST',
@@ -2178,6 +2211,7 @@
   window.zsazsaCollectionState = state;
   window.zsazsaCollectionApply = applyAll;
   window.zsazsaClearAllFilters = clearAllFilters;
+  window.zsazsaCollectionReload = reloadTable;
 
   /* ── Restore a serialised filter preset ── */
   window.zsazsaRestoreFilterState = function(saved) {
@@ -2230,30 +2264,7 @@
     sessionStorage.setItem('zsazsa_active_sources', JSON.stringify(Array.from(state.activeSources)));
     syncAllSourceVisuals();
 
-    /* Sync tag pills */
-    document.querySelectorAll('.tag-pill:not(.org-pill)').forEach(function(pill) {
-      var tag = pill.dataset.tag || '';
-      var isMeta = CLOUD_HIDDEN_PREFIXES.some(function(p) { return tag.startsWith(p); });
-      if (state.include.has(tag)) {
-        pill.dataset.state = 'include'; pill.className = 'tag-pill tag-pill-include' + (isMeta ? ' tag-pill-hidden' : '');
-      } else if (state.exclude.has(tag)) {
-        pill.dataset.state = 'exclude'; pill.className = 'tag-pill tag-pill-exclude' + (isMeta ? ' tag-pill-hidden' : '');
-      } else {
-        pill.dataset.state = 'neutral'; pill.className = 'tag-pill tag-pill-neutral' + (isMeta ? ' tag-pill-hidden' : '');
-      }
-    });
-
-    /* Sync org pills */
-    document.querySelectorAll('.org-pill').forEach(function(pill) {
-      var org = pill.dataset.org || '';
-      if (state.includeOrgs.has(org)) {
-        pill.dataset.state = 'include'; pill.className = 'tag-pill tag-pill-include org-pill';
-      } else if (state.excludeOrgs.has(org)) {
-        pill.dataset.state = 'exclude'; pill.className = 'tag-pill tag-pill-exclude org-pill';
-      } else {
-        pill.dataset.state = 'neutral'; pill.className = 'tag-pill tag-pill-neutral org-pill';
-      }
-    });
+    syncTagPills(); syncOrgPills();
 
     /* Sync tristate and on/off buttons */
     document.querySelectorAll('.tristate-filter-btn').forEach(function(b) {
@@ -2275,7 +2286,7 @@
     syncCtiFilterUi();
 
     sortRows();
-    updateTagSummary(); updateTagCountLabel();
+    updateTagSummary();
     updateOrgSummary(); updateOrgCountLabel(); updateOrgPillVisibility();
     applyAll();
   };
@@ -2353,35 +2364,63 @@
       }
     }
     _filterStatePersistReady = true;
+  })();
 
+  /* ── The first load of the rows ──
+     A reload, or coming back with the browser's Back button, finds the table as
+     it was left: the browser cannot restore the ticks and the scroll position
+     itself, as the rows are not there yet when it tries. */
+  var LEAVE_NOTE = 'zsazsa_collection_left';
+  window.addEventListener('pagehide', function() {
+    if (!rowsLoaded) return;
+    try {
+      sessionStorage.setItem(LEAVE_NOTE, JSON.stringify({
+        scroll: window.scrollY, displayLimit: state.displayLimit, ticked: tickedEvents(),
+        panels: Array.from(document.querySelectorAll('.collapse.show[id^="alt4-"]'), function(p) { return p.id; }),
+      }));
+    } catch (e) {}
+  });
+
+  function takeLeaveNote() {
     var note = null;
     try {
-      note = JSON.parse(sessionStorage.getItem(RELOAD_NOTE) || 'null');
-      sessionStorage.removeItem(RELOAD_NOTE);
+      note = JSON.parse(sessionStorage.getItem(LEAVE_NOTE) || 'null');
+      sessionStorage.removeItem(LEAVE_NOTE);
     } catch (e) {}
-    if (note) {
-      // A browser may restore checked inputs while reloading the table, so
-      // the selection is set from the note either way.
-      clearEventSelection();
-      (note.selected || []).forEach(function(sel) {
-        var row = rowFor(sel.uuid, sel.sourceId);
-        var cb = row && row.querySelector('.event-row-cb');
-        if (cb) cb.checked = true;
-      });
-      updateCreateProductBtn();
-      (note.panels || []).forEach(function(id) {
-        var panel = document.getElementById(id);
-        if (!panel) return;
-        panel.classList.add('show');
-        document.querySelectorAll('[data-bs-target="#' + id + '"]').forEach(function(b) { b.setAttribute('aria-expanded', 'true'); });
-      });
-      window.scrollTo(0, note.scroll || 0);
-      showFeedback(note.message, note.category || 'success');
-    }
-    showLinkedTag();
-    showLinkedEvent();
-    _saveFilterState();
-  })();
+    var visit = performance.getEntriesByType('navigation')[0];
+    return visit && (visit.type === 'reload' || visit.type === 'back_forward') ? note : null;
+  }
+
+  /* zsazsaFollowJob, and the toolbar that watches the counts, are in scripts
+     after this one. */
+  var pageReady = new Promise(function(resolve) { document.addEventListener('DOMContentLoaded', resolve); });
+
+  function loadRows(note) {
+    showInstead('events-loading');
+    fetchingRows = true;
+    Promise.all([fetchHtml(ROWS_URL), pageReady]).then(function(got) {
+      fetchingRows = false;
+      if (note) state.displayLimit = note.displayLimit || state.displayLimit;
+      putRows(got[0], note ? note.ticked || [] : []);
+      if (note) window.scrollTo(0, note.scroll || 0);
+      showLinkedTag();
+      showLinkedEvent();
+    }).catch(function(err) {
+      fetchingRows = false;
+      document.getElementById('events-failed-reason').textContent = zsazsaErrorText(err);
+      showInstead('events-failed');
+    });
+  }
+
+  var leaveNote = takeLeaveNote();
+  ((leaveNote && leaveNote.panels) || []).forEach(function(id) {
+    var panel = document.getElementById(id);
+    if (!panel) return;
+    panel.classList.add('show');
+    document.querySelectorAll('[data-bs-target="#' + id + '"]').forEach(function(b) { b.setAttribute('aria-expanded', 'true'); });
+  });
+  loadRows(leaveNote);
+  document.getElementById('events-retry-btn').addEventListener('click', function() { loadRows(leaveNote); });
 
 })();
 
@@ -2406,7 +2445,7 @@
   btn.addEventListener('click', function() {
     var uuid = uuidInput.value.trim();
     if (!uuid) { uuidInput.focus(); return; }
-    btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Pulling…'; resetResult();
+    btn.disabled = true; btn.innerHTML = '<i class="fas fa-circle-notch fa-spin me-1"></i>Pulling…'; resetResult();
     fetch(SCRIPT_ROOT + '/collection/pull', {
       method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},
       body:JSON.stringify({uuid:uuid, source_id:sourceSelect.value}),
@@ -2417,7 +2456,10 @@
       resultDiv.classList.remove('d-none');
       if (data.ok) {
         okMsg.textContent = data.message || 'Event pulled into cache.'; okDiv.classList.remove('d-none');
-        setTimeout(function() { window.location.reload(); }, 1200);
+        setTimeout(function() {
+          bootstrap.Modal.getOrCreateInstance(modal).hide();
+          zsazsaCollectionReload();
+        }, 1200);
       } else { errMsg.textContent = data.error || 'Unknown error.'; errDiv.classList.remove('d-none'); }
     })
     .catch(function() {
@@ -2501,73 +2543,73 @@
     return tr;
   }
 
-  document.querySelectorAll('.cti-eval-btn').forEach(function(btn) {
-    btn.addEventListener('click', function() {
-      var uuid = btn.dataset.uuid; var sourceId = btn.dataset.sourceId;
-      if (openPanel && openPanel.btn === btn) { closePanel(); return; }
-      closePanel();
-      var eventRow = btn.closest('tr');
-      if (!eventRow) return;
-      var panelRow = buildPanelRow(btn.dataset.title);
-      eventRow.insertAdjacentElement('afterend', panelRow);
-      btn.classList.add('active');
-      openPanel = {btn: btn, panelRow: panelRow, uuid: uuid, sourceId: sourceId};
+  document.getElementById('events-tbody').addEventListener('click', function(e) {
+    var btn = e.target.closest('.cti-eval-btn');
+    if (!btn || btn.disabled) return;
+    var uuid = btn.dataset.uuid; var sourceId = btn.dataset.sourceId;
+    if (openPanel && openPanel.btn === btn) { closePanel(); return; }
+    closePanel();
+    var eventRow = btn.closest('tr');
+    if (!eventRow) return;
+    var panelRow = buildPanelRow(btn.dataset.title);
+    eventRow.insertAdjacentElement('afterend', panelRow);
+    btn.classList.add('active');
+    openPanel = {btn: btn, panelRow: panelRow, uuid: uuid, sourceId: sourceId};
 
-      panelRow.querySelector('.cti-eval-panel-close').addEventListener('click', closePanel);
+    panelRow.querySelector('.cti-eval-panel-close').addEventListener('click', closePanel);
 
-      var submitBtn = panelRow.querySelector('.cti-eval-panel-submit');
-      submitBtn.addEventListener('click', function() {
-        var pairs = [];
-        panelRow.querySelectorAll('.cti-eval-select').forEach(function(s) { if (s.value) pairs.push({predicate:s.dataset.predicate, value:s.value}); });
-        var feedbackEl = panelRow.querySelector('.cti-eval-panel-feedback');
-        var okEl = panelRow.querySelector('.cti-eval-panel-ok');
-        var errEl = panelRow.querySelector('.cti-eval-panel-err');
-        if (!pairs.length) {
+    var submitBtn = panelRow.querySelector('.cti-eval-panel-submit');
+    submitBtn.addEventListener('click', function() {
+      var pairs = [];
+      panelRow.querySelectorAll('.cti-eval-select').forEach(function(s) { if (s.value) pairs.push({predicate:s.dataset.predicate, value:s.value}); });
+      var feedbackEl = panelRow.querySelector('.cti-eval-panel-feedback');
+      var okEl = panelRow.querySelector('.cti-eval-panel-ok');
+      var errEl = panelRow.querySelector('.cti-eval-panel-err');
+      if (!pairs.length) {
+        feedbackEl.classList.remove('d-none');
+        errEl.textContent = 'Select at least one predicate value before applying.';
+        errEl.classList.remove('d-none'); okEl.classList.add('d-none'); return;
+      }
+      submitBtn.disabled = true; submitBtn.innerHTML = '<i class="fas fa-circle-notch fa-spin me-1"></i>Applying…';
+      feedbackEl.classList.add('d-none');
+      var index = 0; var errors = []; var warnings = [];
+      function next() {
+        if (index >= pairs.length) {
+          submitBtn.disabled = false; submitBtn.innerHTML = '<i class="fas fa-tag me-1"></i>Apply tags to MISP';
           feedbackEl.classList.remove('d-none');
-          errEl.textContent = 'Select at least one predicate value before applying.';
-          errEl.classList.remove('d-none'); okEl.classList.add('d-none'); return;
-        }
-        submitBtn.disabled = true; submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Applying…';
-        feedbackEl.classList.add('d-none');
-        var index = 0; var errors = []; var warnings = [];
-        function next() {
-          if (index >= pairs.length) {
-            submitBtn.disabled = false; submitBtn.innerHTML = '<i class="fas fa-tag me-1"></i>Apply tags to MISP';
-            feedbackEl.classList.remove('d-none');
-            if (errors.length) {
-              errEl.textContent = 'Some tags failed: ' + errors.join('; ');
-              errEl.classList.remove('d-none'); okEl.classList.add('d-none');
-            } else {
-              okEl.textContent = pairs.length + ' tag' + (pairs.length !== 1 ? 's' : '') + ' applied to MISP.';
-              okEl.classList.remove('d-none'); errEl.classList.add('d-none');
-              if (warnings.length) {
-                // The tags are set; what else went wrong stays on screen.
-                errEl.textContent = warnings.join(' ');
-                errEl.classList.remove('d-none');
-                return;
-              }
-              var refreshPromise = Promise.resolve();
-              if (window.zsazsaRefreshCollectionEventRow && uuid && sourceId)
-                refreshPromise = window.zsazsaRefreshCollectionEventRow(uuid, sourceId);
-              refreshPromise.catch(function(){}).finally(closePanel);
+          if (errors.length) {
+            errEl.textContent = 'Some tags failed: ' + errors.join('; ');
+            errEl.classList.remove('d-none'); okEl.classList.add('d-none');
+          } else {
+            okEl.textContent = pairs.length + ' tag' + (pairs.length !== 1 ? 's' : '') + ' applied to MISP.';
+            okEl.classList.remove('d-none'); errEl.classList.add('d-none');
+            if (warnings.length) {
+              // The tags are set; what else went wrong stays on screen.
+              errEl.textContent = warnings.join(' ');
+              errEl.classList.remove('d-none');
+              return;
             }
-            return;
+            var refreshPromise = Promise.resolve();
+            if (window.zsazsaRefreshCollectionEventRow && uuid && sourceId)
+              refreshPromise = window.zsazsaRefreshCollectionEventRow(uuid, sourceId);
+            refreshPromise.catch(function(){}).finally(closePanel);
           }
-          var pair = pairs[index++];
-          fetch(SCRIPT_ROOT + '/collection/' + uuid + '/cti-tag', {
-            method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},
-            body:JSON.stringify({predicate:pair.predicate, value:pair.value, source:sourceId}),
-          })
-          .then(function(r) { return r.json(); })
-          .then(function(data) {
-            if (!data.ok) errors.push(pair.predicate + ': ' + (data.error||'failed'));
-            else if (data.warning) warnings.push(data.warning);
-            next();
-          })
-          .catch(function() { errors.push(pair.predicate + ': request failed'); next(); });
+          return;
         }
-        next();
-      });
+        var pair = pairs[index++];
+        fetch(SCRIPT_ROOT + '/collection/' + uuid + '/cti-tag', {
+          method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':csrfToken},
+          body:JSON.stringify({predicate:pair.predicate, value:pair.value, source:sourceId}),
+        })
+        .then(function(r) { return r.json(); })
+        .then(function(data) {
+          if (!data.ok) errors.push(pair.predicate + ': ' + (data.error||'failed'));
+          else if (data.warning) warnings.push(data.warning);
+          next();
+        })
+        .catch(function() { errors.push(pair.predicate + ': request failed'); next(); });
+      }
+      next();
     });
   });
 })();

@@ -355,7 +355,7 @@ document.addEventListener('DOMContentLoaded', function() {
     var resultEl = document.getElementById('count-total-result');
     var shown = parseInt(btn.dataset.shown, 10) || 0;
     btn.disabled = true;
-    btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Counting…';
+    btn.innerHTML = '<i class="fas fa-circle-notch fa-spin me-1"></i>Counting…';
     fetch(btn.dataset.url)
       .then(function(r) { return r.json(); })
       .then(function(d) {

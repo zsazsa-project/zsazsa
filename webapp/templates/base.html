@@ -891,7 +891,7 @@
       form.querySelectorAll('button').forEach((b) => { b.disabled = true; });
       if (!button) return;
       const spinner = document.createElement('i');
-      spinner.className = 'fas fa-spinner fa-spin me-1';
+      spinner.className = 'fas fa-circle-notch fa-spin me-1';
       spinner.setAttribute('aria-hidden', 'true');
       button.replaceChildren(spinner, document.createTextNode(busy));
     });

@@ -12,8 +12,7 @@ a TLP tag has the colour of its level, and
 that the Filters and actions card has the look of the stakeholder banner
 without cutting off its menus, that a filter button stays white and readable
 while its panel is open or a filter is set and shows a green check for the
-latter, and that a finished summary reloads the table keeping what the
-analyst had, and that Threat report has an arrow with a menu to all imported
+latter, and that Threat report has an arrow with a menu to all imported
 threat reports, also when no manual source allows a new one, that the
 preview pane of an event has the button that extracts its article into a MISP
 event, and an article that was has the MISP icon linking to the event, that
@@ -80,16 +79,18 @@ class TheToolbar(unittest.TestCase):
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
-        self.html = create_app().test_client().get("/collection/").get_data(as_text=True)
+        client = create_app().test_client()
+        self.html = client.get("/collection/").get_data(as_text=True)
         self.page = BeautifulSoup(self.html, "html.parser")
+        self.rows = BeautifulSoup(client.get("/collection/rows").get_data(as_text=True), "html.parser")
 
     def test_an_extracted_article_has_the_misp_icon_linking_to_its_event(self):
         """Nothing on the row said an article had been made into a MISP event."""
-        pushed = self.page.select_one('tr[data-uuid="' + "a" * 36 + '"] .chip-misp-event')
+        pushed = self.rows.select_one('tr[data-uuid="' + "a" * 36 + '"] .chip-misp-event')
         self.assertEqual(pushed["href"], "https://community-misp.example/events/view/" + "d" * 36)
         self.assertIn("Community MISP", pushed["title"])
         self.assertEqual(pushed.img["src"], "/static/misp-logo.png")
-        draft = self.page.select_one('tr[data-uuid="' + "b" * 36 + '"] .chip-misp-event')
+        draft = self.rows.select_one('tr[data-uuid="' + "b" * 36 + '"] .chip-misp-event')
         self.assertEqual(draft["href"], "/collection/extract/" + "e" * 36, "a draft in review opens its review")
 
     def test_the_preview_can_extract_the_event_into_a_misp_event(self):
@@ -114,7 +115,7 @@ class TheToolbar(unittest.TestCase):
     def test_a_selected_article_says_where_its_misp_event_is(self):
         """An article extracted before opens its review rather than a second
         extraction; the others are extracted under their own title."""
-        boxes = {cb["value"]: cb for cb in self.page.select("input.event-row-cb")}
+        boxes = {cb["value"]: cb for cb in self.rows.select("input.event-row-cb")}
         self.assertEqual(boxes["a" * 36]["data-xr-url"], "/collection/extract/" + "d" * 36)
         self.assertEqual(boxes["b" * 36]["data-xr-url"], "/collection/extract/" + "e" * 36)
         self.assertNotIn("data-xr-url", boxes["c" * 36].attrs)
@@ -170,8 +171,9 @@ class TheToolbar(unittest.TestCase):
         self.assertFalse(chart.has_attr("hidden"))
         self.assertIn("is-empty", chart["class"])
 
-    def test_the_count_note_is_there_before_the_script_runs(self):
-        self.assertEqual(self.page.select_one("#total-count-note").get_text(strip=True), "of 3 matching")
+    def test_the_count_note_is_there_before_the_events_are(self):
+        """It takes its place in the card, without a number the filters change."""
+        self.assertEqual(self.page.select_one("#total-count-note").get_text(strip=True), "of … matching")
 
     def test_the_actions_column_has_no_gear(self):
         actions = self.page.select("thead th")[-1]
@@ -196,7 +198,7 @@ class TheToolbar(unittest.TestCase):
 
     def test_every_row_has_its_counts(self):
         """A row cached before the counts existed has none, which reads as 0."""
-        rows = {row["data-uuid"]: row for row in self.page.select("tr.event-row")}
+        rows = {row["data-uuid"]: row for row in self.rows.select("tr.event-row")}
         self.assertEqual((rows["a" * 36]["data-attribute-count"], rows["a" * 36]["data-ids-attribute-count"]),
                          ("12", "5"))
         self.assertEqual((rows["b" * 36]["data-attribute-count"], rows["b" * 36]["data-ids-attribute-count"]),
@@ -205,14 +207,14 @@ class TheToolbar(unittest.TestCase):
                          ("3", "0"))
 
     def test_an_events_organisation_filters_on_it(self):
-        rows = {row["data-uuid"]: row for row in self.page.select("tr.event-row")}
+        rows = {row["data-uuid"]: row for row in self.rows.select("tr.event-row")}
         link = rows["a" * 36].select_one(".org-filter-link")
         self.assertEqual((link["data-org"], link.get_text(strip=True)), ("CIRCL", "CIRCL"))
         self.assertIsNone(rows["b" * 36].select_one(".org-filter-link"))
 
     def test_a_tlp_tag_has_the_colour_of_its_level(self):
         """AMBER+STRICT lost its "+strict" and was coloured as AMBER."""
-        badge = self.page.select_one('tr.event-row .tlp-badge[data-tag="tlp:amber+strict"]')
+        badge = self.rows.select_one('tr.event-row .tlp-badge[data-tag="tlp:amber+strict"]')
         self.assertIn("tlp-amber-strict", badge["class"])
         self.assertEqual(badge.get_text(strip=True), "TLP:AMBER+STRICT")
 
@@ -243,8 +245,8 @@ class TheToolbar(unittest.TestCase):
         self.assertIsNotNone(card.select_one(".panel-decor"))
         self.assertIsNotNone(card.select_one(".action-panel-head .hero-icon"))
         count = card.select_one(".panel-count")
-        self.assertEqual(count.select_one("b#visible-count").get_text(strip=True), "3")
-        self.assertEqual(count.get_text(" ", strip=True), "3 of 3 matching events")
+        self.assertEqual(count.select_one("b#visible-count").get_text(strip=True), "…")
+        self.assertEqual(count.get_text(" ", strip=True), "… of … matching events")
         self.assertRegex(self.styles(), r"\.collection-panel \{[^}]*background: var\(--brand-gradient\)")
 
     def test_the_sources_are_in_a_panel_the_cards_colour_shows_through(self):
@@ -290,12 +292,3 @@ class TheToolbar(unittest.TestCase):
         for button in ("date-dd-btn", "tags-toggle-btn", "org-toggle-btn", "more-toggle-btn", "cti-toggle-btn"):
             self.assertIsNotNone(self.page.select_one(f"#{button} .filter-check"), button)
         self.assertIn(".collection-panel .has-filter .filter-check { display: inline-block; }", self.styles())
-
-    def test_a_finished_summary_reloads_and_keeps_what_the_analyst_had(self):
-        """It offered a Reload button whenever a row was ticked, and the reload
-        dropped the ticked rows and the open panels."""
-        script = "".join(s.get_text() for s in self.page.select("script"))
-        self.assertNotIn("Reload the table to see the result", script)
-        self.assertIn("job.label + ' is finished.'", script)
-        self.assertIn("selected: clearSelection ? [] : getSelectedEvents()", script)
-        self.assertIn("document.querySelectorAll('.collapse.show[id^=\"alt4-\"]')", script)

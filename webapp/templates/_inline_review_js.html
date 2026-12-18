@@ -167,7 +167,7 @@
     var button = form.querySelector('button[type="submit"]');
     var label = Array.from(button.childNodes);
     var spinner = document.createElement('i');
-    spinner.className = 'fas fa-spinner fa-spin me-1';
+    spinner.className = 'fas fa-circle-notch fa-spin me-1';
     spinner.setAttribute('aria-hidden', 'true');
     button.replaceChildren(spinner, document.createTextNode(approving ? 'Publishing…' : 'Rejecting…'));
     form.querySelectorAll('button').forEach(function(b) { b.disabled = true; });

@@ -374,7 +374,7 @@ class BusyRowsInTheTable(unittest.TestCase):
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
-        page = BeautifulSoup(create_app().test_client().get("/collection/").data, "html.parser")
+        page = BeautifulSoup(create_app().test_client().get("/collection/rows").data, "html.parser")
         self.cells = {row["data-uuid"]: row.select_one(".event-actions")
                       for row in page.select("tr.event-row")}
 
@@ -711,7 +711,7 @@ class SummaryButton(unittest.TestCase):
              mock.patch.object(collection_cache, "start_worker"):
             app = create_app()
             with app.test_request_context():
-                html = render_template("data_collection/_list_table.html", events=list(events),
+                html = render_template("data_collection/_list_rows.html", events=list(events),
                                        flagged_uuids=set(), events_being_summarised={},
                                        summarisable_source_ids={"community-misp"}, event_summary_source_ids=set())
         return [b["data-uuid"] for b in BeautifulSoup(html, "html.parser").select(".create-summary-btn")]

@@ -103,7 +103,7 @@
 {% if busy %}
 <div class="alert alert-primary d-flex align-items-center gap-2 rise" role="status" id="report-busy"
      data-status-url="{{ url_for('dashboard.pipeline_job_status', job_id=busy.id) }}">
-  <i class="fas fa-spinner fa-spin"></i>
+  <i class="fas fa-circle-notch fa-spin"></i>
   <span id="report-busy-message">{{ busy.message }}</span>
   <span class="ms-auto small text-muted">The page reloads when it is done.</span>
 </div>

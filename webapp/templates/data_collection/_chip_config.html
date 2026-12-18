@@ -1,0 +1,19 @@
+{# How the tags with a value of their own are shown, in the rows and in the tag cloud. #}
+{% set VALUE_CHIP_CONFIG = {
+  'scraper:data-collection-source': {
+    'icon': 'fa-at', 'cls': 'chip-source',
+    'label': '', 'cloud_hide': false
+  },
+  'scraper:primary-data-collection-source': {
+    'icon': 'fa-globe', 'cls': 'chip-primary-source',
+    'label': '', 'cloud_hide': true
+  },
+  'admiralty-scale:source-reliability': {
+    'icon': 'fa-star-half-stroke', 'cls': 'chip-admiralty-reliability',
+    'label': 'Source reliability', 'cloud_hide': false
+  },
+  'admiralty-scale:information-credibility': {
+    'icon': 'fa-check-double', 'cls': 'chip-admiralty-credibility',
+    'label': 'Information credibility', 'cloud_hide': false
+  },
+} %}

@@ -101,7 +101,7 @@
                data-update-url="{{ url_for('detection_eng.status_update', id=d.uuid) }}">
             <div class="d-flex justify-content-between align-items-center">
               <a href="{{ url_for('detection_eng.detail', id=d.uuid) }}" class="req-id-badge text-decoration-none">{{ d.der_id }}</a>
-              <span class="kanban-card-spin" style="display:none;"><i class="fas fa-spinner fa-spin fa-xs"></i></span>
+              <span class="kanban-card-spin" style="display:none;"><i class="fas fa-circle-notch fa-spin fa-xs"></i></span>
               <span class="kanban-card-icon">
                 {% if d.review_state == 'draft' %}<i class="fas fa-pencil fa-xs" style="color:var(--neutral-600);" title="Review: draft"></i>
                 {% elif d.review_state == 'pending-review' %}<i class="fas fa-inbox fa-xs" style="color:var(--accent-orange);" title="Review: pending review"></i>
