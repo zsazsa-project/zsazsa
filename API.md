@@ -12,7 +12,7 @@ The API is off until a site admin switches it on, under Settings > Connections >
 
 A tool sends the MISP API key of its own user in the `Authorization` header. zsazsa asks MISP who the key belongs to on every call, and makes each MISP call for it with that key: MISP decides what the tool may see and change, and the audit log names its user. That user has to be in the organisation of the key zsazsa stores its records with (`MISP_WEBAPP_KEY`).
 
-Give the tool a MISP user of its own. To create and update, its role needs **Add**, **Modify Org** and **Tagger**, and the key must not be read-only. Modify Org is there because the records made on zsazsa's pages were saved by the user of `MISP_WEBAPP_KEY`, and Tagger because zsazsa finds its records by their tags. The tool needs neither site admin nor publish rights. A role without those three permissions can still list and read.
+Give the tool a MISP user of its own. To create, change and delete, its role needs **Add**, **Modify Org** and **Tagger**, and the key must not be read-only. Modify Org is there because the records made on zsazsa's pages were saved by the user of `MISP_WEBAPP_KEY`, and Tagger because zsazsa finds its records by their tags. The tool needs neither site admin nor publish rights. A role without those three permissions can still list and read.
 
 ## Errors
 
@@ -28,7 +28,7 @@ An error comes back as JSON, with a code and a message that names the field when
 | `401` | No key, or one MISP refuses |
 | `403` | The key's user is in another organisation, its role lacks a permission above, or the key is read-only |
 | `404` | The record is not there, or the key cannot see it |
-| `409` | The record cannot be changed any more |
+| `409` | The record cannot be changed as asked, such as a published request or a PIR that is rejected |
 | `422` | A field that cannot be set, or a value that is not valid, in the body or in a filter |
 | `500` | Something went wrong in zsazsa; its log has the details |
 | `502` | MISP did not take the change, or not all of it, with its reason |
@@ -51,6 +51,54 @@ A technique is given as its ATT&CK ID, `T1190`, or as the galaxy value, `Exploit
 
 A request also returns `uuid`, `der_id`, `status`, `rejection_reason`, `creator`, `approved_by`, `published`, `published_at`, `created_at`, `misp_url`, `source_event_uuids` and `linked_pir_uuid`, which a tool cannot set. Approving, publishing and delivering a request, its engineering status, its source events and its linked PIR stay with zsazsa's pages.
 
+## PIRs and GIRs
+
+Everything the PIR and GIR pages do. The calls are the same for both, except for triage.
+
+| Call | Does |
+|---|---|
+| `POST /pirs`, `POST /girs` | Creates one, `201` with its `Location`. It is always Pending. If MISP cannot read it back straight away, the reply has only `uuid` and `pir_id` or `gir_id` |
+| `GET /pirs`, `GET /girs` | Lists them. Filters: `status`, `intel_level`, and `priority` for PIRs or `review_cycle` for GIRs. Rejected PIRs and retired GIRs are left out unless you ask for that status, or add `rejected=1` or `retired=1`. `sort` is `id`, `text`, `status` or `next_review`, `dir` is `asc` or `desc`. Pages: `page` and `limit`, 100 at most |
+| `GET /pirs/<uuid>` | Returns one |
+| `PATCH /pirs/<uuid>` | Changes the fields given and keeps the others. A list replaces the stored one, and an empty string or list clears a field |
+| `DELETE /pirs/<uuid>` | Deletes it, `204`. MISP cannot bring it back |
+| `POST /pirs/<uuid>/triage` | PIRs only: takes a `decision`, with a `reason` to reject or defer, a `linked_pir_uuid` to merge, and the `triage_checklist`. The owner and the distribution are told in their chat channels |
+| `GET /pirs/markdown`, `GET /pirs/<uuid>/markdown` | Exports them, with the filters of the list, or one of them |
+| `POST /pirs/markdown` | Creates those in a Markdown text |
+| `POST /pirs/<uuid>/scope-items` | Adds one scope item, a `category` and a `value` |
+| `DELETE /pirs/<uuid>/scope-items/<uuid>` | Removes one, by its `uuid` in `scope_items` |
+| `GET /pirs/<uuid>/scope-matches` | The collected events the scope matches, 50 at most, each with its `tlp`. `timeframe` is `all`, `24h`, `48h` or `7d` |
+| `GET /pirs/<uuid>/notification` | The notification to its distribution and who would get it |
+| `POST /pirs/<uuid>/notification` | Sends it in the background, `202`. The body is `{}`, or has a `markdown` to replace the text |
+| `GET /requirements/options` | What the fields can be given, with the UUIDs of the stakeholders |
+| `GET /requirements/scope-values` | The galaxy values of a scope `field`, with a `search` to narrow them |
+
+A PIR needs a `question` and a GIR a `topic`, and both need at least one `intel_level`. `/api/v1/docs` has the other fields. `geographic_scope`, `sectors` and `threat_actors` take values of their MISP galaxy in any case, `mitre_attack_techniques` takes the ATT&CK ID or the galaxy value, and the rest of the scope is free text. An owner is a registered stakeholder, `owner_uuid`, or only a name, `owner_name`. `distribution` has the UUIDs of registered stakeholders, and `linked_gir_uuids` those of active GIRs. For `output_format` a few words are enough when they fit one product type: "flash alerts" is Flash intel alert. It records which products are wanted; whether the analyser makes them is in `analyser` under `/requirements/options`, with the lowest priority of a PIR that gives an alert. A value that does not exist is a `422`, unless the requirement already has it.
+
+Only active requirements are matched against events. A GIR becomes active with `PATCH` and `{"status": "Active"}`. A PIR leaves Pending through triage, where `approved` makes it active; after that `PATCH` changes its `status`, but not back to Pending. A rejected PIR is listed with the status `Rejected` and cannot be changed, only deleted.
+
+### Markdown
+
+The export is the one of the PIR and GIR pages. The import takes that format, as `{"markdown": "..."}`, and text written by hand that looks like it:
+
+```markdown
+## PIR
+
+**Question:** Which new ransomware gangs target critical infrastructure in Belgium?
+**Intelligence level:** Operational, Tactical
+**Priority:** Must have
+
+- Threat types: Ransomware, Extortion
+- Geography: Belgium
+- Sectors: Energy, Water, "Government, Administration"
+- Format: flash alerts, threat briefings
+- Distribution: SOC lead
+```
+
+A label can be bold, plain, a bullet or a heading, and a list can be on one line or in bullets, with quotes around an entry that has a comma in it. The question or topic needs no label when it comes first. Stakeholders, GIRs, sources and galaxy values go by name.
+
+Each requirement gets a new id and is Pending, whatever the text says. It needs a question or topic and an intelligence level: when one of them has none, nothing is created. A text with GIRs in it is refused for `/pirs/markdown`, and the other way round. One whose question or topic zsazsa has already is skipped, so the same text can be sent again. The reply has a `result` for each, `created`, `exists` or `read`, the `fields` as they were read and `notes` on what was left out, such as a sector that is not in the galaxy. Add `"dry_run": true` to see that without creating anything.
+
 ## Alerts, advisories and briefings
 
 These can be listed, for now. Each list is newest first, filters as its page in zsazsa does, and pages with `page` and `limit`, 100 at most. A key that cannot write can list.
@@ -72,7 +120,7 @@ ZSAZSA=https://misp.example.org/zsazsa
 KEY='<MISP API key>'
 ```
 
-The first and the last example create a real request, which then shows on zsazsa's list of detection engineering requests. Delete it there when you are done.
+The examples that create something create a real record, which then shows on its page in zsazsa. Delete it when you are done.
 
 Create a request, as a draft:
 
@@ -92,6 +140,29 @@ List the requests waiting for a review, showing their ID and title (with `jq`):
 curl -s -H "Authorization: $KEY" \
      "$ZSAZSA/api/v1/detection-engineering/requests?review_state=pending-review" \
   | jq -r '.requests[] | "\(.der_id)  \(.title)"'
+```
+
+Create a PIR and approve it, which makes it active:
+
+```sh
+PIR=$(curl -s -X POST "$ZSAZSA/api/v1/pirs" \
+     -H "Authorization: $KEY" -H "Content-Type: application/json" \
+     -d '{"question": "Which ransomware groups are most active, and how do they get in?",
+          "intel_level": ["Operational", "Tactical"],
+          "threat_types": ["Ransomware", "Extortion"]}' | jq -r .uuid)
+
+curl -s -X POST "$ZSAZSA/api/v1/pirs/$PIR/triage" \
+     -H "Authorization: $KEY" -H "Content-Type: application/json" \
+     -d '{"decision": "approved"}' | jq '{pir_id, status}'
+```
+
+Export the PIRs, and import them in another zsazsa:
+
+```sh
+curl -s -H "Authorization: $KEY" "$ZSAZSA/api/v1/pirs/markdown" > pirs.md
+
+jq -Rs '{markdown: .}' pirs.md | curl -s -X POST "$OTHER_ZSAZSA/api/v1/pirs/markdown" \
+     -H "Authorization: $OTHER_KEY" -H "Content-Type: application/json" -d @-
 ```
 
 Create a request in Python, then send it for review:

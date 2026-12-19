@@ -23,12 +23,16 @@ counted once, however often it comes up. A failing source is named in the
 coverage, and the audit entry of a call has its arguments and number of
 results, not its content.
 
+The tools for PIRs and GIRs call zsazsa's API on this host with the caller's
+key, and only those that change one are not marked read-only.
+
 MISP is an autospec of PyMISP, the database is temporary, and nothing is sent
 over the network.
 
     python -m unittest tests.test_mcp_server
 """
 
+import asyncio
 import json
 import os
 import tempfile
@@ -612,13 +616,89 @@ class Tools(unittest.TestCase):
         self.assertIn("cve must look like CVE-2026-12345", str(raised.exception))
         self.record.assert_not_called()
 
-    def test_every_tool_is_registered_read_only(self):
-        import asyncio
+    def test_only_the_tools_that_change_a_requirement_are_not_read_only(self):
+        """A client asks before a tool that is not read-only, going by these hints."""
+        tools = {t.name: t.annotations for t in asyncio.run(self.build().list_tools())}
+        self.assertEqual({name for name, hints in tools.items() if hints.read_only_hint},
+                         {"get_record", "period_overview", "resolve_entity", "search_products", "search_stories",
+                          "requirement_options", "find_scope_values", "list_requirements", "get_requirement",
+                          "requirement_matches", "export_requirements"})
+        self.assertEqual({name for name, hints in tools.items() if not hints.read_only_hint},
+                         {"create_pir", "create_gir", "import_requirements", "update_pir", "update_gir", "triage_pir", "delete_requirement"})
+        self.assertEqual({name for name, hints in tools.items() if hints.destructive_hint},
+                         {"update_pir", "update_gir", "triage_pir", "delete_requirement"})
+
+    def build(self):
         with mock.patch("mcp.server.mcpserver.server.configure_logging"):
-            tools = asyncio.run(server.build_server().list_tools())
-        self.assertEqual(sorted(t.name for t in tools),
-                         ["get_record", "period_overview", "resolve_entity", "search_products", "search_stories"])
-        self.assertTrue(all(t.annotations.read_only_hint for t in tools))
+            return server.build_server()
+
+    def test_a_field_a_requirement_does_not_have_is_refused_and_not_left_out(self):
+        mcp = self.build()
+        pir = {"question": "Who?", "intel_level": ["Tactical"], "context": "x"}
+        with mock.patch.object(server.access, "caller_email", return_value="analyst@example.org"), \
+                mock.patch.object(server.api, "call", return_value={"uuid": STORY}) as call:
+            asyncio.run(mcp.call_tool("create_pir", {"pir": pir}))
+            call.assert_called_once_with("POST", "/pirs", pir)
+            for wrong in ({"sector": ["Energy"]}, {"sub_questions": [{"text": "x", "owner": "Ann"}]}):
+                with self.subTest(wrong), self.assertRaises(Exception) as raised:
+                    asyncio.run(mcp.call_tool("create_pir", {"pir": {**pir, **wrong}}))
+                self.assertIn("not permitted", str(raised.exception))
+            call.assert_called_once()
+
+
+class RequirementCalls(unittest.TestCase):
+    """What a requirement tool needs before the API is called, and how it is
+    called. The calls themselves are in tests/test_api_v1_requirements.py."""
+
+    def setUp(self):
+        self.enterContext(mock.patch.object(server.audit, "record"))
+        self.enterContext(mock.patch.object(access.importlib, "reload"))
+        self.enterContext(mock.patch.object(server.access, "caller_email", return_value="analyst@example.org"))
+        self.enterContext(mock.patch.dict(os.environ, {access.AUTHKEY_ENV: "key", "ZSAZSA_BIND": "", "ZSAZSA_PORT": ""}))
+        self.enterContext(mock.patch.multiple(config, create=True, MCP_ENABLED=True, MCP_MAX_TLP="amber",
+                                              API_ENABLED=True, PORT=5000, SSL_ENABLED=False))
+        self.request = self.enterContext(mock.patch.object(requests.Session, "request"))
+        self.answer(200, b'{"uuid": "x"}')
+
+    def answer(self, status, content):
+        reply = requests.Response()
+        reply.status_code, reply._content = status, content
+        self.request.return_value = reply
+
+    def refused(self, text, call=None):
+        with self.assertRaisesRegex(ToolError, text):
+            (call or server.requirement_options)()
+
+    def test_it_calls_the_web_application_on_this_host_with_the_analysts_key(self):
+        for settings, env, address in (({}, {}, "http://127.0.0.1:5000"),
+                                       ({"PORT": 5055, "SSL_ENABLED": True}, {}, "https://127.0.0.1:5055"),
+                                       ({}, {"ZSAZSA_BIND": "0.0.0.0", "ZSAZSA_PORT": "5001"}, "http://127.0.0.1:5001"),
+                                       ({}, {"ZSAZSA_BIND": "172.17.0.1"}, "http://172.17.0.1:5000")):
+            with self.subTest(address), mock.patch.multiple(config, **{"PORT": 5000, **settings}), mock.patch.dict(os.environ, env):
+                server.requirement_options()
+                self.assertEqual(self.request.call_args.args, ("GET", f"{address}/api/v1/requirements/options"))
+        kwargs = self.request.call_args.kwargs
+        self.assertEqual((kwargs["headers"], kwargs["allow_redirects"]), ({"Authorization": "key"}, False))
+
+    def test_nothing_is_called_while_the_api_is_off_or_amber_may_not_leave(self):
+        with mock.patch.object(config, "API_ENABLED", False):
+            self.refused("API is switched off")
+        with mock.patch.object(config, "MCP_MAX_TLP", "green"):
+            self.refused("TLP:AMBER")
+        self.refused("is not a UUID", lambda: server.delete_requirement("pir", "../girs"))
+        self.refused("PIRs only", lambda: server.list_requirements("gir", priority="Must have"))
+        self.request.assert_not_called()
+
+    def test_an_answer_that_is_not_the_apis_is_a_plain_error(self):
+        self.answer(502, b"<html>Bad gateway</html>")
+        self.refused("answered 502")
+        self.answer(302, b"")
+        self.refused("answered 302")
+        for failure, text in ((requests.ConnectionError("refused"), "Is it running"),
+                              (requests.ReadTimeout("slow"), "look before trying again")):
+            with self.subTest(text), self.assertLogs("mcp_server.api", "WARNING"):
+                self.request.side_effect = failure
+                self.refused(text)
 
 
 class Links(unittest.TestCase):

@@ -155,7 +155,7 @@ class FocusPointsSurviveAnEdit(unittest.TestCase):
         """The add form on the detail page offers FOCUS_CATEGORIES; each one has
         to round-trip through the edit form or it is lost on the next save."""
         from webapp.models import FOCUS_CATEGORIES
-        self.assertEqual(sorted(FOCUS_CATEGORIES), sorted(requirements._SCOPE_FP_FIELDS))
+        self.assertEqual(sorted(FOCUS_CATEGORIES), sorted(requirements.SCOPE_FP_FIELDS))
 
 
 class ScopeItemsSurviveAStatusChange(unittest.TestCase):

@@ -12,7 +12,8 @@ nothing but the description. API.md documents it.
 It has detection engineering requests (create, list, read and update) and
 lists of the flash intel alerts, vulnerability advisories and daily threat
 briefings. Approval, publishing, delivery, the engineering status, source
-events and the linked PIR stay with the web pages.
+events and the linked PIR stay with the web pages. The PIRs and GIRs are in
+api_v1_requirements.py, on the same blueprint.
 """
 
 import json
@@ -219,16 +220,21 @@ _BRIEFING_FILTERS = {
 }
 
 
-def _fields(creating):
-    """The fields of the JSON body, read as create_der() and change_der() take them."""
+def _read_body(readers, create_only=()):
+    """The fields of the JSON body, each read by its reader in ``readers``. A
+    refusal of a field in ``create_only`` says when it can be set."""
     body = request.get_json(silent=True)
     if not isinstance(body, dict):
         abort(400, "The body has to be a JSON object.")
-    readers = {**_FIELDS, **_CREATE_ONLY_FIELDS} if creating else _FIELDS
     for name in body:
         if name not in readers:
-            abort(422, f"{name} cannot be set{' after creation' if name in _CREATE_ONLY_FIELDS else ''}.")
-    fields = {name: readers[name](name, value) for name, value in body.items()}
+            abort(422, f"{name} cannot be set{' after creation' if name in create_only else ''}.")
+    return {name: readers[name](name, value) for name, value in body.items()}
+
+
+def _fields(creating):
+    """The fields of the JSON body, read as create_der() and change_der() take them."""
+    fields = _read_body({**_FIELDS, **_CREATE_ONLY_FIELDS} if creating else _FIELDS, _CREATE_ONLY_FIELDS)
     errors = misp_store.der_field_errors(fields)
     if errors:
         abort(422, " ".join(errors))
@@ -285,17 +291,30 @@ def _as_stored(uuid, der_id):
 
 def _listed(name, list_products, filters, as_json):
     """A page of a list, filtered as its page in zsazsa filters it."""
-    chosen = {f: _one_of(choices)(f, request.args[f]) for f, choices in filters.items() if request.args.get(f)}
-    page = _positive_int("page", 1)
-    limit = min(_positive_int("limit", _PAGE_LIMIT), _PAGE_LIMIT)
+    chosen = _chosen(filters)
+    return _page(name, matching(_every(name, list_products), misp_store.product_filters(**chosen)), as_json)
+
+
+def _chosen(filters):
+    """The filters the query gives, each one of the values it can have."""
+    return {f: _one_of(choices)(f, request.args[f]) for f, choices in filters.items() if request.args.get(f)}
+
+
+def _every(name, list_records):
+    """Every record of a type, or a 503 when MISP could not list them."""
     try:
-        products = matching(list_products(strict=True), misp_store.product_filters(**chosen))
+        return list_records(strict=True)
     except RuntimeError as exc:
         logger.warning("API: could not list the %s: %s", name, exc)
         abort(503, f"MISP could not list the {name}. Try again shortly.")
+
+
+def _page(name, records, as_json):
+    page = _positive_int("page", 1)
+    limit = min(_positive_int("limit", _PAGE_LIMIT), _PAGE_LIMIT)
     start = (page - 1) * limit
-    return jsonify({name: [as_json(p) for p in products[start:start + limit]],
-                    "page": page, "limit": limit, "total": len(products)})
+    return jsonify({name: [as_json(r) for r in records[start:start + limit]],
+                    "page": page, "limit": limit, "total": len(records)})
 
 
 def _positive_int(name, default):

@@ -3,7 +3,7 @@ from urllib.parse import quote
 
 from flask import Blueprint, Response
 
-from webapp import audit, misp_store, org_store
+from webapp import audit, misp_store, org_store, requirement_markdown
 
 bp = Blueprint("export", __name__)
 
@@ -12,85 +12,10 @@ def _fmt_date(d):
     return d.strftime("%Y-%m-%d") if d else "-"
 
 
-def _distribution_labels(values, stakeholders):
-    by_uuid = {s.uuid: s.name for s in stakeholders if getattr(s, "uuid", None)}
-    by_name = {s.name: s.name for s in stakeholders if getattr(s, "name", None)}
-    labels = []
-    seen = set()
-    for raw_value in values or []:
-        value = (raw_value or "").strip()
-        if not value:
-            continue
-        label = by_uuid.get(value) or by_name.get(value) or value
-        if label in seen:
-            continue
-        seen.add(label)
-        labels.append(label)
-    return labels
-
-
 def _pirs_markdown():
     pirs = misp_store.list_pirs()
-    stakeholders = misp_store.list_stakeholders()
-    lines = [
-        "# Priority Intelligence Requirements",
-        f"Exported: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}",
-        "",
-    ]
-    for pir in pirs:
-        lines += [f"## {pir.pir_id}", "", f"**Question:** {pir.question}", ""]
-        if pir.context:
-            lines += [f"**Context:** {pir.context}", ""]
-        lines += [
-            f"**Priority:** {pir.priority}",
-            f"**Status:** {pir.status}",
-            f"**Time sensitivity:** {pir.time_sensitivity or '-'}",
-            f"**Owner:** {pir.owner_display or '-'}",
-            f"**Next review:** {_fmt_date(pir.next_review)}",
-        ]
-        if any([pir.geographic_scope, pir.time_frame, pir.threat_types, pir.threat_actors, pir.sectors, pir.out_of_scope]):
-            lines += ["", "**Scope:**"]
-            if pir.geographic_scope:
-                lines.append(f"- Geography: {', '.join(pir.geographic_scope)}")
-            if pir.sectors:
-                lines.append(f"- Sectors: {', '.join(pir.sectors)}")
-            if pir.threat_actors:
-                lines.append(f"- Threat actors: {', '.join(pir.threat_actors)}")
-            if pir.threat_types:
-                lines.append(f"- Threat types: {', '.join(pir.threat_types)}")
-            if pir.time_frame:
-                lines.append(f"- Time frame: {pir.time_frame}")
-            if pir.out_of_scope:
-                lines.append(f"- Out of scope: {', '.join(pir.out_of_scope)}")
-        if any([pir.decision_supported, pir.decision_maker, pir.consequence]):
-            lines += ["", "**Decision support:**"]
-            if pir.decision_supported:
-                lines.append(f"- Decision: {pir.decision_supported}")
-            if pir.decision_maker:
-                lines.append(f"- Decision maker: {pir.decision_maker}")
-            if pir.consequence:
-                lines.append(f"- Consequence if unanswered: {pir.consequence}")
-        if pir.collection_sources:
-            lines += ["", f"**Collection sources:** {', '.join(pir.collection_sources)}"]
-        if pir.focus_points:
-            lines += ["", "**Focus points:**"]
-            for fp in pir.focus_points:
-                lines.append(f"- [{fp.category}] {fp.value}")
-        if any([pir.output_format, pir.distribution]):
-            lines += ["", "**Deliverable:**"]
-            if pir.output_format:
-                fmts = pir.output_format if isinstance(pir.output_format, list) else [pir.output_format]
-                lines.append(f"- Format: {', '.join(fmts)}")
-            if pir.distribution:
-                dist = _distribution_labels(
-                    pir.distribution if isinstance(pir.distribution, list) else [pir.distribution],
-                    stakeholders,
-                )
-                lines.append(f"- Distribution: {', '.join(dist)}")
-        if pir.resolution_note:
-            lines += ["", f"**Resolution:** {pir.resolution_note}"]
-        lines += ["", "---", ""]
-    return "\n".join(lines)
+    girs = misp_store.list_girs() if any(p.linked_gir_uuids for p in pirs) else []
+    return requirement_markdown.export("pir", pirs, misp_store.list_stakeholders(), girs)
 
 
 def _taps_markdown():
@@ -161,45 +86,7 @@ def _taps_markdown():
 
 
 def _girs_markdown():
-    girs = misp_store.list_girs()
-    stakeholders = misp_store.list_stakeholders()
-    lines = [
-        "# General Intelligence Requirements",
-        f"Exported: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}",
-        "",
-    ]
-    for gir in girs:
-        lines += [f"## {gir.gir_id}: {gir.topic}", ""]
-        if gir.description:
-            lines += [gir.description, ""]
-        lines += [
-            f"**Status:** {gir.status}",
-            f"**Review cycle:** {gir.review_cycle or '-'}",
-            f"**Owner:** {gir.owner_display or '-'}",
-            f"**Next review:** {_fmt_date(gir.next_review)}",
-        ]
-        if any([gir.geographic_scope, gir.sectors, gir.threat_actors, gir.threat_types, gir.out_of_scope]):
-            lines += ["", "**Scope:**"]
-            if gir.geographic_scope:
-                lines.append(f"- Geography: {', '.join(gir.geographic_scope)}")
-            if gir.sectors:
-                lines.append(f"- Sectors: {', '.join(gir.sectors)}")
-            if gir.threat_actors:
-                lines.append(f"- Threat actors: {', '.join(gir.threat_actors)}")
-            if gir.threat_types:
-                lines.append(f"- Threat types: {', '.join(gir.threat_types)}")
-            if gir.out_of_scope:
-                lines.append(f"- Out of scope: {', '.join(gir.out_of_scope)}")
-        if gir.collection_sources:
-            lines += ["", f"**Collection sources:** {', '.join(gir.collection_sources)}"]
-        if gir.distribution:
-            lines += ["", f"**Distribution:** {', '.join(_distribution_labels(gir.distribution, stakeholders))}"]
-        if gir.focus_points:
-            lines += ["", "**Focus points:**"]
-            for fp in gir.focus_points:
-                lines.append(f"- [{fp.category}] {fp.value}")
-        lines += ["", "---", ""]
-    return "\n".join(lines)
+    return requirement_markdown.export("gir", misp_store.list_girs(), misp_store.list_stakeholders())
 
 
 def _rfis_markdown():

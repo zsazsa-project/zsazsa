@@ -5,7 +5,9 @@ MISP about it on every tool call, as the API does, so a revoked key or a
 disabled account stops working at once, and the answer gives the email address
 for the audit log. Its user has to be in the organisation of MISP_WEBAPP_KEY.
 The key does not narrow what the analyst sees: the records are read with
-zsazsa's own keys, so the server shows what the web interface shows.
+zsazsa's own keys, so the server shows what the web interface shows. PIRs and
+GIRs go through zsazsa's API with the analyst's key (mcp_server.api), so what
+may be changed there is up to the key's role in MISP.
 
 MCP_ENABLED switches the server on, and MCP_MAX_TLP caps what leaves it,
 because anything it returns can reach the model the analyst's client uses.

@@ -238,7 +238,7 @@ The AI summarises reports, judges relevance for the analyser, writes briefing st
 
 ### Asking zsazsa from an AI client
 
-zsazsa has an **MCP server** that an AI client such as Claude Desktop, Claude Code or VS Code can use to search what zsazsa holds. An analyst can ask whether there are products on a threat actor, a malware family or a CVE, which stories were collected about it, including the ones that were rejected or dismissed and why, and what was collected and produced in a given month. The client's own model writes the answer; zsazsa only retrieves. The server is read-only and hands out nothing above the TLP set for it. See [MCP server](#mcp-server).
+zsazsa has an **MCP server** that an AI client such as Claude Desktop, Claude Code or VS Code can use to search what zsazsa holds. An analyst can ask whether there are products on a threat actor, a malware family or a CVE, which stories were collected about it, including the ones that were rejected or dismissed and why, and what was collected and produced in a given month. The client's own model writes the answer; zsazsa only retrieves. With the API on, the client can also create and manage PIRs and GIRs. The server hands out nothing above the TLP set for it. See [MCP server](#mcp-server).
 
 ### Detection rules from Rulezet
 
@@ -467,7 +467,7 @@ Add a source in the same way, with the parser `Kraven Security`. Kraven Security
 
 ## MCP server
 
-`run_mcp.py` is an [MCP](https://modelcontextprotocol.io) server over stdio. An analyst's AI client starts it and asks it questions; the server answers with records from zsazsa and the client's model writes the answer. zsazsa makes no LLM call for this.
+`run_mcp.py` is an [MCP](https://modelcontextprotocol.io) server over stdio. An analyst's AI client starts it and asks it questions; the server answers with records from zsazsa and the client's model writes the answer. It can also create and manage PIRs and GIRs. zsazsa makes no LLM call for this.
 
 It runs on the zsazsa host, because it reads the zsazsa configuration with the keys of every MISP server. A client on another machine starts it over ssh.
 
@@ -485,15 +485,34 @@ A threat actor or malware name is matched on its galaxy tag, and on its name and
 
 Every answer has a coverage block: the sources searched and the ones that failed, the period covered, whether the list was cut short, and how many records were left out because of their TLP. An empty answer with a failed source is not proof that zsazsa has nothing.
 
+### PIRs and GIRs
+
+With the [API](API.md) switched on, under Settings, Connections, API, the client can also work on the intelligence requirements.
+
+| Tool | What it does |
+|---|---|
+| `requirement_options`, `find_scope_values` | What the fields can be given: levels, priorities, sources, stakeholders, and the countries, sectors, threat actors and techniques in the MISP galaxies |
+| `list_requirements`, `get_requirement` | The PIRs or GIRs, with the filters of their pages, or one of them in full |
+| `requirement_matches` | The collected events the scope of one matches |
+| `export_requirements`, `import_requirements` | PIRs or GIRs as Markdown, and creating them from a Markdown text, see [Markdown](API.md#markdown) |
+| `create_pir`, `create_gir` | Creates one, as Pending |
+| `update_pir`, `update_gir` | Changes the fields given, the status included |
+| `triage_pir` | Takes the triage decision on a Pending PIR, which its owner and distribution are told of in their chat channels |
+| `delete_requirement` | Deletes one for good |
+
+The server makes these calls to zsazsa's API on the same host, with the analyst's own key. The checks are those of the API, and the key's role needs **Add**, **Modify Org** and **Tagger** to change anything. It finds the API at `ZSAZSA_BIND` and `ZSAZSA_PORT`, or else at 127.0.0.1 and `PORT`, so set those two variables for the server as well when the web app runs with them. Sending a notification to the stakeholders stays with zsazsa's pages and the API.
+
+A requirement has no TLP and counts as TLP:AMBER, so these tools refuse when `MCP_MAX_TLP` is lower. `requirement_matches` leaves out the events above `MCP_MAX_TLP` and those of MISP servers whose "Analyse its events" is off.
+
 ### Who may ask, and what they see
 
-The analyst puts their own MISP authkey in the client configuration as `ZSAZSA_MISP_AUTHKEY`. On every tool call the server asks the MISP in `MISP_WEBAPP_URL` whose key it is, so a revoked key or a disabled account stops working at once. Without a key MISP accepts, the server answers nothing. The key's user has to be in the organisation of `MISP_WEBAPP_KEY`, which zsazsa's records belong to, as for the [API](API.md). It sees what the web interface shows: the records are read with zsazsa's own keys. Each call is in the audit log under the analyst's email, with its arguments and the number of results, not the content.
+The analyst puts their own MISP authkey in the client configuration as `ZSAZSA_MISP_AUTHKEY`. On every tool call the server asks the MISP in `MISP_WEBAPP_URL` whose key it is, so a revoked key or a disabled account stops working at once. Without a key MISP accepts, the server answers nothing. The key's user has to be in the organisation of `MISP_WEBAPP_KEY`, which zsazsa's records belong to, as for the [API](API.md). It sees what the web interface shows: products and stories are read with zsazsa's own keys. Each call is in the audit log under the analyst's email, with its arguments and the number of results, not the content.
 
 **`MCP_MAX_TLP`**, under Settings, System, MCP server, is the most restrictive TLP the server hands out, TLP:AMBER by default. A product counts at the strictest of its TLP tags and its TLP field, a story at its strictest TLP tag, and an event without one as TLP:AMBER. Records above the ceiling are left out and only counted. Whatever the server does return can reach the model the analyst's client uses, so set it to what your organisation allows to go to that model.
 
 Another MISP server is only searched when its "Analyse its events" is on under Collection sources, as that is where you agree to its text going to a model; the coverage block names the servers left out.
 
-Article text is written by others and an article can contain text meant to steer a model. The server returns it as data and tells the client so, and it has no tool that changes anything.
+Article text is written by others and an article can contain text meant to steer a model. The server returns it as data and tells the client so. The tools that change a requirement are marked as such, so a client can ask you before it uses one. Leave that question on: a requirement decides what zsazsa makes alerts and briefings about. Without the API, or with a key whose role lacks the permissions above, the server changes nothing.
 
 ### Setting up a client
 
@@ -548,6 +567,9 @@ Once the client lists the zsazsa tools, ask it in plain language. These exercise
 - 'Find collected stories that mention "Pawn Storm" as a phrase.' (a phrase in double quotes must be there as written)
 - "What are the other names of Sofacy in MISP?" (`resolve_entity`)
 - "Show me the full text of the first advisory you found." (`get_record`)
+- "Create a PIR that tracks new ransomware gangs targeting critical infrastructure in Belgium. Send the updates via threat briefings and flash alerts." (`create_pir`; the client looks up which sectors that covers, and says when alerts or briefings are switched off)
+- "Create these GIRs: ..." with a Markdown text (`import_requirements`)
+- "Which PIRs are still Pending? Approve the one on ransomware." (`list_requirements`, `triage_pir`)
 
 Ask the client to show the coverage block when an answer looks thin: it says which sources were searched and how many records were left out because of their TLP.
 
