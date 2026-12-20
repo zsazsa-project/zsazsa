@@ -1,0 +1,122 @@
+{# The collection of a campaign on one MISP server, as campaign_collections.check()
+   found it. Loaded on its own, and again after a box or a sync. #}
+{% import "campaigns/_parts.html" as cp with context %}
+{% import "campaigns/_boxes.html" as bx with context %}
+{% set made = card.collection is not none %}
+{% set columns = {'event': ['Event', 'TLP'], 'context': ['Element', 'Kind', 'Named by source'], 'indicator': ['Value', 'Type', 'Source', 'Context']} %}
+{% if card.trouble == 'down' %}{% set state = ('bad', 'plug-circle-xmark', 'No answer from the server') %}
+{% elif card.trouble == 'red' %}{% set state = ('bad', 'lock', 'TLP:RED, its collection is still there' if made else 'Not sent, TLP:RED') %}
+{% elif card.trouble == 'read' %}{% set state = ('bad', 'lock', 'The key may only read') %}
+{% elif card.trouble == 'gone' %}{% set state = ('bad', 'link-slash', 'No longer on the server') %}
+{% elif not made %}{% set state = ('none', 'circle', 'Not on the server yet') %}
+{% elif card.steps %}{% set state = ('diff', 'arrows-rotate', card.steps | length ~ ' difference' ~ ('s' if card.steps | length != 1)) %}
+{% else %}{% set state = ('ok', 'check', 'In sync') %}{% endif %}
+
+<div class="card content-card cp-col mb-4 cp-s{{ server.colour }}" id="cp-col-{{ server.key }}" data-live data-card="{{ server.key }}"
+     {% if state[0] != 'ok' and not (card.trouble == 'red' and not made) %}data-off{% endif %}{% if job %} data-job="{{ job.id }}"{% endif %}>
+  <div class="card-header d-flex flex-wrap gap-2 align-items-center justify-content-between">
+    <div class="d-flex flex-wrap gap-2 align-items-center">
+      <h3><span class="cp-swatch"></span>{{ server.name }}</h3>
+      <span class="cp-note">{{ 'MISP ' ~ server.version ~ ' · ' if server.version }}{{ 'where zsazsa keeps its records' if server.own else 'collection source' }}</span>
+      <span class="cp-col-state {{ state[0] }}"><i class="fas fa-{{ state[1] }}" aria-hidden="true"></i>{{ state[2] }}</span>
+    </div>
+    <div class="d-flex flex-wrap gap-2 align-items-center">
+      {% if made and not server.old %}<a class="btn btn-xs btn-outline-secondary" href="{{ card.url }}#tab-pivot-explorer" target="_blank" rel="noopener noreferrer"><i class="fas fa-diagram-project me-1"></i>Pivot explorer</a>{% endif %}
+      {% if made %}<a class="btn btn-xs btn-outline-secondary" href="{{ card.url }}" target="_blank" rel="noopener noreferrer"><i class="fas fa-arrow-up-right-from-square me-1"></i>Open in MISP</a>{% endif %}
+      {% if card.trouble != 'red' %}<button type="button" class="btn btn-xs btn-outline-secondary" data-cp-ask><i class="fas fa-rotate me-1"></i>Ask again</button>{% endif %}
+      {% if card.trouble != 'down' %}
+      <button type="button" class="btn btn-xs btn-primary" data-cp-sync="{{ url_for('campaigns.sync_collection', id=campaign.uuid, server_key=server.key) }}"
+              {%- if job or card.trouble in ('red', 'read') or (made and not card.steps) %} disabled{% endif %}{% if card.trouble == 'red' %} title="A TLP:RED campaign gets no collection outside zsazsa MISP"{% endif %}>
+        <i class="fas fa-{{ 'lock' if card.trouble == 'red' else 'arrows-rotate' if made else 'plus' }} me-1"></i>{{ 'Sync' if made else 'Create it again' if card.trouble == 'gone' else 'Create collection' }}</button>
+      {% endif %}
+    </div>
+  </div>
+  <div class="card-body">
+    <p class="cp-col-said" role="status" hidden></p>
+    {% if card.trouble == 'down' %}
+    <p class="cp-col-why">{{ server.name }} could not be asked, so zsazsa cannot say whether the collection is there. Nothing was changed.{% if card.why %} <span class="text-break">The reason: {{ card.why }}</span>{% endif %}</p>
+    {% elif card.trouble == 'red' and made %}
+    <p class="cp-col-why">The campaign became TLP:RED after zsazsa made this collection. zsazsa no longer changes it, but its name and members can still be read on this server. Delete it there in MISP, or lower the TLP on the Profile tab to sync again.</p>
+    {% elif card.trouble == 'red' %}
+    <p class="cp-col-why">A TLP:RED campaign stays on zsazsa MISP. A collection here would show its name to the administrators of this server.</p>
+    {% elif card.trouble == 'read' %}
+    <p class="cp-col-why">The API key zsazsa has for this server may not change anything there. Its user needs the MISP permission to modify (perm_modify), and the key itself may not be read only.</p>
+    {% elif card.trouble == 'gone' %}
+    <p class="cp-col-why">zsazsa made a collection here, and MISP no longer has it, or no longer shows it to this key.</p>
+    {% endif %}
+
+    <div class="accordion accordion-flush cp-inv">
+      {% for part in card.inventory %}
+      {% set panel = 'cp-inv-' ~ server.key ~ '-' ~ part.kind %}
+      <div class="accordion-item">
+        <h4 class="accordion-header">
+          <button type="button" class="accordion-button collapsed" data-bs-toggle="collapse" data-bs-target="#{{ panel }}" aria-expanded="false" aria-controls="{{ panel }}">
+            <span class="what"><i class="fas fa-{{ part.icon }}" aria-hidden="true"></i>{{ part.label }}</span>
+            <span class="bar">
+              {% if part.rows | length <= 60 %}{% for m in part.rows %}<i class="{{ m.state }}" data-at="{{ loop.index0 }}" title="{{ m.label }}: {{ states[m.state][1] }}"></i>{% endfor %}
+              {% else %}{% for name, n in part.counts %}<i class="{{ name }} share" style="flex-grow: {{ n }};" title="{{ n }} {{ states[name][1] }}"></i>{% endfor %}{% endif %}
+            </span>
+            <span class="n"><b>{{ '?' if card.trouble == 'down' else part.inside }}</b> of {{ part.total }}</span>
+          </button>
+        </h4>
+        <div id="{{ panel }}" class="accordion-collapse collapse">
+          <div class="accordion-body">
+            {% if part.rows | length > 20 %}
+            <div class="cp-inv-find"><input type="search" class="form-control form-control-sm" placeholder="Search" aria-label="Search the {{ part.label | lower }}">
+              {% if part.rows | length > limit %}<span class="cp-note">The first {{ limit }} of {{ part.rows | length }}. The others are on <a href="{{ url_for('campaigns.evidence', id=campaign.uuid) }}">Context and indicators</a>.</span>{% endif %}</div>
+            {% endif %}
+            <table>
+              <thead><tr><th></th>{% for c in columns[part.kind] %}<th>{{ c }}</th>{% endfor %}<th>In MISP</th></tr></thead>
+              <tbody>
+                {% for m in part.rows[:limit] %}
+                <tr class="{{ 'is-off' if m.state == 'off' }}">
+                  <td>{% if m.ticked is defined %}{{ bx.box({'server': server, 'key': m.key, 'ticked': m.ticked}, m.kind, m.label, locked) }}{% endif %}</td>
+                  {% if part.kind == 'event' %}
+                  <td>{{ cp.cites(m.cites) }}
+                    {% if m.source_id %}<a class="t fw-semibold text-decoration-none" href="{{ url_for('data_collection.detail', uuid=m.key, source=m.source_id) }}">{{ m.label }}</a>{% else %}<span class="t fw-semibold">{{ m.label }}</span>{% endif %}
+                    <div class="cp-note">{{ m.note }}</div></td>
+                  <td>{% if m.tlp %}{{ cp.tlp(m.tlp) }}{% endif %}</td>
+                  {% elif part.kind == 'context' %}
+                  <td class="t">{{ m.label }}</td><td>{{ m.group or m.note }}</td>
+                  <td>{{ cp.cites(m.cites) }}{% if m.group and not m.cites %}<span class="cp-note">added to the campaign</span>{% endif %}</td>
+                  {% else %}
+                  <td class="t cp-value">{{ m.label }}</td><td>{% if m.type %}<span class="badge text-bg-light">{{ m.type }}</span>{% endif %}</td>
+                  <td>{{ cp.cites(m.cites) }}</td><td class="cp-note">{{ m.note | truncate(120) }}</td>
+                  {% endif %}
+                  <td class="cp-inv-state {{ m.state }}"><i class="fas fa-{{ states[m.state][0] }}" aria-hidden="true"></i>{{ states[m.state][1] }}</td>
+                </tr>
+                {% else %}<tr><td></td><td colspan="5" class="text-muted">None on this server.</td></tr>{% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+
+    {% if card.steps and not card.trouble %}
+    <div class="chart-label mt-3 mb-1">What Sync will do on {{ server.name }}</div>
+    <ul class="cp-steps">
+      {% for what, label, why in card.steps[:12] %}
+      <li><i class="fas fa-{{ {'add': 'plus text-success', 'out': 'minus text-danger', 'change': 'pen text-warning'}[what] }}" aria-hidden="true"></i><span class="text-break">{{ {'add': 'Add ', 'out': 'Take out ', 'change': ''}[what] }}{{ label }}</span><span class="cp-note">{{ why }}</span></li>
+      {% endfor %}
+    </ul>
+    {% if card.steps | length > 12 %}<p class="cp-note mb-0">And {{ card.steps | length - 12 }} more, in the lists above.</p>{% endif %}
+    {% endif %}
+
+    {% if server.old and card.trouble != 'red' %}
+    <p class="cp-note mt-3 mb-0">MISP 2.5 keeps events and galaxy clusters in a collection. The indicators can be added once this server runs MISP 3{{ '. Until then the event of the campaign itself brings in the kept ones, once it is approved.' if server.own else ', and can be reached through the events until then.' }}</p>
+    {% endif %}
+    {% if card.result.members | selectattr('state', 'equalto', 'unread') | list %}
+    <p class="cp-note mt-3 mb-0">zsazsa does not know the galaxy cluster of some context elements. Reading the sources again, on the Sources tab, may find it.</p>
+    {% endif %}
+    {% if card.result.others and card.trouble != 'red' %}
+    <p class="cp-note mt-3 mb-0">{{ card.result.others | length }} member{{ 's were' if card.result.others | length != 1 else ' was' }} put there by others in MISP. Sync leaves {{ 'them' if card.result.others | length != 1 else 'it' }} alone.</p>
+    {% endif %}
+    {% if made %}
+    <p class="cp-note mt-3 mb-0">{% if card.synced %}Last synced {{ card.synced.timestamp[:16] | replace('T', ' ') }} UTC by {{ card.synced.user }}. {% endif %}Shared with: {{ card.shared or 'not known' }}.</p>
+    {% elif not card.trouble or card.trouble == 'gone' %}
+    <p class="cp-note mt-3 mb-0">Create makes a collection for your organisation only, with the ticked members in it. Who else sees it is decided in MISP.</p>
+    {% endif %}
+  </div>
+</div>

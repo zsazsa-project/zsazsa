@@ -89,6 +89,16 @@ FEATURES = {
         "description": "Reads an article on Data collection along the Diamond Model, its adversary, capability, infrastructure and victim, each value with the block of the article that states it, for the analyst to review before it becomes a MISP event. One call per extraction.",
         "default_prompt": "extract_article_event.md",
     },
+    "draft_campaign": {
+        "label": "Draft campaign profile",
+        "description": "Drafts the empty parts of a Campaign profile from the text of its sources, each statement with the source it comes from. One call per draft.",
+        "default_prompt": "campaign_draft.md",
+    },
+    "propose_campaign_context": {
+        "label": "Propose campaign context",
+        "description": "Names the malware, tools, techniques, actors, targets and dated moments in the sources of a Campaign profile that are in no tag, each with the sentence that says it, for the analyst to add or dismiss. One call per reading.",
+        "default_prompt": "campaign_context.md",
+    },
     "review_product_draft": {
         "label": "QA review a product draft",
         "description": "Audits a product draft against its source material before publication and reports unsupported claims, invented identifiers and overstated confidence.",

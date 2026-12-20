@@ -1,0 +1,151 @@
+{% extends "campaigns/_layout.html" %}
+{% macro choice(name, label, options, value, empty=none) %}
+<div class="mb-3">
+  <label class="form-label small fw-semibold mb-1" for="cp-{{ name }}">{{ label }}</label>
+  <select id="cp-{{ name }}" name="{{ name }}" class="form-select form-select-sm">
+    {% if empty is not none %}<option value="">{{ empty }}</option>{% endif %}
+    {% for v in options %}<option value="{{ v }}"{{ ' selected' if v == value }}>{{ v | capitalize }}</option>{% endfor %}
+  </select>
+</div>
+{% endmacro %}
+{% block tab %}
+{% set hints = {'executive_summary': 'What happens, to whom, and why it matters, in a few sentences.',
+                'scope_scale': 'How many victims, where and since when.',
+                'primary_threat': 'What this means for us. The sources do not know the organisation, so a draft starts from your PIRs and focus points.',
+                'current_status': 'Still going on, slowing down or over, and what that is based on.',
+                'recommendations': 'What to do first.',
+                'targeting': 'Which sectors and countries, and how the targets are chosen.'} %}
+{% if not locked %}{{ cp.picker_data(groups) }}{% endif %}
+<form method="post" id="cp-form" data-busy="Saving…">{{ cp.token() }}
+<fieldset {% if locked %}disabled{% endif %}>
+{# Enter in a field presses the first button of a form, which has to be Save. #}
+<button class="visually-hidden" tabindex="-1" aria-hidden="true">Save</button>
+<div class="row g-4">
+  <div class="col-lg-8">
+      {% if not locked %}
+      <div class="d-flex flex-wrap align-items-center justify-content-end gap-2 mb-3">
+        <span class="cp-note" id="cp-build-note"></span>
+        <span class="zs-toolbar-label">AI assistance</span>
+        <div class="zs-pill-group" role="group">
+          <button class="zs-pill" id="cp-build" name="build" value="1" data-busy="Saving…" data-ai-targets="" {% if job or not campaign.sources %}disabled data-off{% endif %}>
+            <i class="fas fa-wand-magic-sparkles"></i>Build with AI</button>
+          <button type="button" class="zs-pill dropdown-toggle" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" {% if not campaign.sources %}disabled{% endif %}>
+            <span id="cp-build-count"></span><span class="visually-hidden">Which sources to use</span></button>
+          <div class="dropdown-menu dropdown-menu-end p-2 cp-build-menu">
+            <div class="chart-label px-1 mb-1">Build from</div>
+            {% for s in campaign.sources %}
+            <label class="cp-use"><input type="checkbox" class="form-check-input" name="source" value="{{ s.number }}" checked>
+              <span><span class="cp-cite">{{ s.number }}</span> {{ s.title or 'No title' }}<span class="cp-note d-block">{{ cp.from_where(s) }} · {{ s.relevance | replace('-', ' ') ~ ' relevance' if s.relevance else 'not rated' }} · TLP:{{ s.tlp | upper }}</span></span></label>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+      {% endif %}
+      {% for field in campaign.ai_sections %}<input type="hidden" name="draft_shown" value="{{ field }}">{% endfor %}
+      {% for field, label in parts %}
+      {% set drafted = field in campaign.ai_sections and values[field] == campaign[field] %}
+      <section class="cp-part{{ ' drafted' if drafted }}" id="{{ field }}">
+        <header><label for="cp-{{ field }}">{{ label }}</label>
+          {% if drafted %}<span class="cp-ai">AI draft</span>{% endif %}
+        </header>
+        <div><textarea id="cp-{{ field }}" name="{{ field }}" data-markdown class="form-control" rows="{{ 6 if field == 'executive_summary' else 4 }}" placeholder="{{ hints[field] }}">{{ values[field] }}</textarea></div>
+      </section>
+      {% endfor %}
+      <section class="cp-part">
+        <header><label for="cp-notes">Analyst notes</label><span class="cp-note">not in the PDF or the mail</span></header>
+        <div><textarea id="cp-notes" name="notes" class="form-control" rows="3" placeholder="Open questions and gaps">{{ values.notes }}</textarea></div>
+      </section>
+  </div>
+
+  <div class="col-lg-4">
+    <div class="card content-card mb-4 rise rise-1">
+      <div class="card-header"><i class="fas fa-chess-knight me-2"></i>Campaign</div>
+      <div class="card-body">
+        <div class="mb-3"><label class="form-label small fw-semibold mb-1" for="cp-title">Name</label>
+          <input id="cp-title" name="title" class="form-control form-control-sm" maxlength="200" required value="{{ values.title }}"></div>
+        {{ choice('status', 'What the campaign is doing', statuses, values.status) }}
+        {{ choice('analysis', 'Analysis', analysis_states, values.analysis) }}
+        <div class="mb-3"><div class="form-label small fw-semibold mb-1">Attributed to</div>
+          {{ cp.picker('actor', 'attribution', 'Attributed to', values.attribution) }}</div>
+        {{ choice('attribution_confidence', 'Attribution confidence', confidences, values.attribution_confidence, 'not given') }}
+        <div class="mb-3"><label class="form-label small fw-semibold mb-1" for="cp-linked_pir_uuid">Answers a PIR</label>
+          <select id="cp-linked_pir_uuid" name="linked_pir_uuid" class="form-select form-select-sm"><option value="">none</option>
+            {% for p in pirs %}<option value="{{ p.uuid }}"{{ ' selected' if p.uuid == values.linked_pir_uuid }}>{{ p.pir_id }} {{ p.question | truncate(80) }}</option>{% endfor %}</select></div>
+        <div><label class="form-label small fw-semibold mb-1" for="cp-author">Author</label>
+          <input id="cp-author" name="author" class="form-control form-control-sm" maxlength="200" value="{{ values.author }}"></div>
+      </div>
+    </div>
+
+    <div class="card content-card mb-4 rise rise-2">
+      <div class="card-header"><i class="fas fa-sliders me-2"></i>Classification</div>
+      <div class="card-body">
+        <div class="mb-3"><div class="form-label small fw-semibold mb-1">Audience</div>
+          {% set chosen = values.audience.split(', ') %}
+          <div class="choice-group" role="group" aria-label="Audience">
+            {% for a in audiences %}
+            <input class="btn-check" type="checkbox" name="audience" value="{{ a }}" id="cp-aud-{{ loop.index }}"{{ ' checked' if a in chosen }}>
+            <label class="choice" for="cp-aud-{{ loop.index }}">{{ a }}</label>
+            {% endfor %}
+          </div>
+          <div class="form-text">Corresponds to the stakeholder <strong>role</strong>. Select at least one audience, which is required before this can be approved and published.</div></div>
+        <div><div class="form-label small fw-semibold mb-1">TLP</div>
+          <div class="ed-tlp" role="radiogroup" aria-label="TLP of the campaign">
+            {% for level in tlp_levels %}
+            {% set below = loop.index0 < tlp_levels.index(tlp_floor) %}
+            <label class="tlp-{{ level | slug }}"{% if below %} title="A source is TLP:{{ tlp_floor | upper }}; the campaign cannot be less strict."{% endif %}><input type="radio" name="tlp" value="{{ level }}"{{ ' checked' if level == values.tlp }}{{ ' disabled' if below }}>{{ level | upper }}</label>
+            {% endfor %}
+          </div>
+          {% if tlp_floor != 'clear' %}<div class="cp-note mt-1">At least {{ tlp_floor | upper }}, because of its sources.</div>{% endif %}
+          {% set elsewhere = made_on | rejectattr('own') | map(attribute='name') | list %}
+          {% if elsewhere %}<div class="alert alert-warning py-2 mt-2 mb-0 small" id="cp-red-note" role="status"{{ ' hidden' if values.tlp != 'red' }}>{{ elsewhere | join(', ') }} {{ 'have' if elsewhere | length != 1 else 'has' }} a MISP collection of this campaign. It stays there when the campaign is TLP:RED, where others can read its name and members. Delete it in MISP.</div>{% endif %}</div>
+        {% if not locked %}<button class="btn btn-primary w-100 mt-3"><i class="fas fa-floppy-disk me-1"></i>Save</button>{% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+</fieldset>
+</form>
+{% endblock %}
+
+{% block tab_scripts %}
+{% include "_markdown_field_js.html" %}
+{% include "campaigns/_picker_js.html" %}
+{% include "_ai_targets_js.html" %}
+<script>
+(function() {
+  // Recipients shows who gets the campaign with what the form has now.
+  var recipients = document.querySelector('[data-recipients-url]'), url = recipients.dataset.recipientsUrl;
+  function follow() {
+    var query = new URLSearchParams();
+    document.querySelectorAll('#cp-form input[name="tlp"]:checked, #cp-form input[name="audience"]:checked')
+      .forEach(function(i) { query.append(i.name, i.value); });
+    recipients.dataset.recipientsUrl = url + '?' + query;
+    var note = document.getElementById('cp-red-note');
+    if (note) note.hidden = query.get('tlp') !== 'red';
+  }
+  document.getElementById('cp-form').addEventListener('change', follow);
+  follow();
+})();
+(function() {
+  // Build with AI writes the parts without text. The outline shown on hover
+  // follows what is in the fields, as the form is saved before it starts.
+  var button = document.getElementById('cp-build');
+  if (!button) return;
+  var parts = Array.from(document.querySelectorAll('.cp-part textarea[data-markdown]'));
+  var boxes = Array.from(document.querySelectorAll('#cp-form input[name="source"]'));
+  var off = button.hasAttribute('data-off');
+  function update() {
+    var empty = parts.filter(function(t) { return !t.value.trim(); });
+    var ticked = boxes.filter(function(b) { return b.checked; }).length;
+    button.dataset.aiTargets = empty.map(function(t) { return '#' + t.name; }).join(', ');
+    button.disabled = off || !empty.length || !ticked;
+    document.getElementById('cp-build-count').textContent = ticked === boxes.length ? '' : ticked + ' of ' + boxes.length + ' ';
+    document.getElementById('cp-build-note').textContent = off ? '' : !empty.length
+      ? 'Every part has text. Empty the one you want written again.' : !ticked ? 'Tick at least one source.' : '';
+  }
+  document.getElementById('cp-form').addEventListener('input', update);
+  update();
+  {% if job and job.action == 'campaign-draft' %}zsazsaAiTargets(button, true);{% endif %}
+})();
+</script>
+{% endblock %}

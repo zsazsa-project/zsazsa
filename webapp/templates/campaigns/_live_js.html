@@ -1,0 +1,55 @@
+{# Removing a context element without loading the page again, and what the
+   fragments of a campaign need: an element with data-live is replaced by the
+   one with the same id in a fragment. #}
+<script>
+var cpSwap = function(html) {
+  new DOMParser().parseFromString(html, 'text/html').querySelectorAll('[data-live]').forEach(function(fresh) {
+    var old = document.getElementById(fresh.id);
+    if (old) old.replaceWith(fresh);
+  });
+  document.dispatchEvent(new Event('cp:swapped'));
+};
+(function() {
+  // The element goes at once and MISP is told in the background, one at a time.
+  // What else shows the elements is drawn when the last one is done.
+  var queue = [], busy = false, fresh = '';
+
+  function next() {
+    var job = queue.shift();
+    if (!job) {
+      busy = false;
+      if (fresh) cpSwap(fresh);
+      fresh = '';
+      return;
+    }
+    busy = true;
+    fetch(job.form.action, {method: 'POST', redirect: 'manual', body: job.data, headers: {'X-Requested-With': 'XMLHttpRequest'}})
+      .then(zsazsaReadJson).then(function(data) {
+        if (!data.ok) throw new Error(data.error);
+        fresh = data.html;
+        job.item.remove();
+        // The page has "none yet" for a kind without elements.
+        if (job.group && !job.group.querySelector(':scope > .cp-el')) {
+          var none = document.createElement('span');
+          none.className = 'cp-note';
+          none.textContent = 'none yet';
+          job.group.prepend(none);
+        }
+      }).catch(function(err) {
+        job.item.hidden = false;
+        zsazsaWarn(job.name + ' is still in the campaign: ' + zsazsaErrorText(err));
+      }).then(next);
+  }
+  document.addEventListener('submit', function(e) {
+    var form = e.target;
+    if (!form.matches('[data-cp-remove]')) return;
+    e.preventDefault();
+    var item = form.closest('tr, .cp-el');
+    queue.push({form: form, data: new FormData(form), item: item, group: item.closest('.cp-els'),
+                name: form.querySelector('button').dataset.name});
+    item.hidden = true;
+    if (!busy) next();
+  });
+  window.addEventListener('beforeunload', function(e) { if (busy) e.preventDefault(); });
+})();
+</script>

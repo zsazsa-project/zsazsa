@@ -1,0 +1,29 @@
+{# Who names which context element. Redrawn after one is removed. #}
+{% import "campaigns/_boxes.html" as bx with context %}
+<div id="cp-matrix" data-live>
+  {% if box_states.context %}{{ bx.legend(servers, box_states, 'context', 'One box for each server whose sources name the element.', locked) }}{% endif %}
+  <div class="table-responsive">
+    <table class="cp-matrix">
+      {# Only the numbers: the legend above says which source each one is. #}
+      <thead><tr><th>Element</th>{% for s in campaign.sources %}<th class="x" title="{{ s.title }}"><span class="cp-cite me-0">{{ s.number }}</span></th>{% endfor %}<th>Collection</th><th>Origin</th><th></th></tr></thead>
+      <tbody>
+        {% for kind, label, icon in kinds if groups[kind] %}
+        <tr class="h"><td colspan="{{ campaign.sources | length + 4 }}">{{ label }}</td></tr>
+        {% for e in groups[kind] %}
+        <tr>
+          <td>{{ cp.element_name(e) }}</td>
+          {% for s in campaign.sources %}<td class="x">{% if s.number in e.sources %}<span title="In the tags of source {{ s.number }}"></span>{% elif s.number == e.read_from %}<span class="ai" title="Read by the AI in the text of source {{ s.number }}"></span>{% else %}<em></em>{% endif %}</td>{% endfor %}
+          <td>{{ bx.slots_of(slots('context', e), 'context', e.value, locked, 'its server is not in the settings' if e.tag else 'in no galaxy') }}</td>
+          <td class="cp-note">{{ cp.came_from(e) }}</td>
+          <td class="cp-el-btn">{% if not locked %}{{ cp.remove_element(e, campaign) }}{% endif %}</td>
+        </tr>
+        {% endfor %}
+        {% endfor %}
+        {% if not groups.values() | select | list %}<tr><td colspan="{{ campaign.sources | length + 4 }}" class="text-muted">No context elements yet.</td></tr>{% endif %}
+      </tbody>
+    </table>
+  </div>
+  {% if groups.values() | select | list %}
+  <div class="cp-key cp-matrix px-3 py-2"><span class="x"><span></span> in the tags of the source</span><span class="x"><span class="ai"></span> read by the AI in its text</span><span class="x"><em></em> not named</span></div>
+  {% endif %}
+</div>

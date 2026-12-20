@@ -667,7 +667,7 @@ class RecordPages(_PageClient):
         items = {i.select_one("span").get_text(): i for i in page.select(".sub-item")}
         self.assertEqual(list(items), ["Flash intel alert", "Hunt support", "Campaign profile"])
         self.assertEqual({name: i.i["class"][1] for name, i in items.items()},
-                         {"Flash intel alert": "fa-bolt", "Hunt support": "fa-binoculars", "Campaign profile": "fa-flag"})
+                         {"Flash intel alert": "fa-bolt", "Hunt support": "fa-binoculars", "Campaign profile": "fa-chess-knight"})
         self.assertEqual([name for name, i in items.items() if "off" not in i["class"]], ["Hunt support"])
         self.assertIn("automated", items["Hunt support"].get_text())
         self.assertIn("1 / 3 product types subscribed", page.select_one(".record-kpis").get_text(" ", strip=True))

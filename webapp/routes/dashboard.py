@@ -291,6 +291,8 @@ _AI_FEATURE_BY_ACTION = {
     "report-ai": "analyse_report_story",
     "report-story-context": "analyse_report_story",
     "article-extract": "extract_article_event",
+    "campaign-draft": "draft_campaign",
+    "campaign-propose": "propose_campaign_context",
 }
 
 

@@ -13,6 +13,8 @@
 - A newsletter parser for the Kraven Security weekly post, *Triaging the Week*.
 - An MCP server, `run_mcp.py`, to search zsazsa's products and collected stories (#98). It is read-only, requires the MISP authkey of a user in zsazsa's organisation, and is switched on and limited to a TLP under Settings, System, MCP server.
 - The Docker setup can install a second zsazsa on the same host, under a project name of its own.
+- Campaign profiles: articles and MISP events about the same activity brought together from Data collection, with context, indicators, vulnerabilities and a timeline. Includes an assessment with AI.
+- A campaign profile can be kept as a MISP collection on each MISP server its sources come from. You choose what goes in, and the MISP collections tab creates it and shows whether it is in sync.
 
 ### Changed
 
@@ -65,6 +67,10 @@
 - The Kraven Security parser changes no database and no stored record. Nothing needs doing.
 - The collection cache gets two columns on start. Nothing needs doing; the new filters see an event once its source has been refreshed.
 - The MCP server needs the new dependency `mcp`: run `venv/bin/pip install -r requirements.txt`. The new setting `MCP_MAX_TLP` defaults to `amber` when it is not in your configuration. The MCP server is off until you switch it on (`MCP_ENABLED`).
+- Campaign profiles are MISP events with the new objects `zsazsa-campaign` and `zsazsa-campaign-source` and the tag `zsazsa:ctiproduct="campaign-profile"`. The new setting `TAG_CAMPAIGN` has that value when it is not in your configuration. The collection cache gets four tables on start. Nothing needs doing.
+- For the MISP collections of a campaign on another MISP server, the user of that source's API key needs the MISP permission to modify (`perm_modify`). A key without it keeps working for everything else.
+- "Campaign profile" was already a product type stakeholders could subscribe to, without a product behind it. Those who did receive the campaign profiles you approve from now on, so check who is subscribed.
+- The new prompts `campaign_draft.md` and `campaign_context.md` are copied into a Docker installation's `docker/volumes/prompts` when it starts.
 
 ## 1.0.11
 

@@ -1,0 +1,4 @@
+{% import "campaigns/_indicators.html" as ind with context %}
+{{ ind.types(listing) }}
+{{ ind.views(campaign, listing) }}
+{{ ind.rows(campaign, listing, locked) }}

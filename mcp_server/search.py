@@ -208,6 +208,7 @@ def _url_app():
     """A bare Flask app with the pages links point at, to build their paths
     without running the web app."""
     from flask import Flask
+    from webapp.routes.campaigns import bp as campaigns_bp
     from webapp.routes.daily_briefing import bp as daily_briefing_bp
     from webapp.routes.data_collection import bp as data_collection_bp
     from webapp.routes.detection_eng import bp as detection_eng_bp
@@ -219,7 +220,7 @@ def _url_app():
 
     app = Flask("zsazsa-mcp")
     for bp in (data_collection_bp, flash_intel_bp, vea_bp, daily_briefing_bp, threat_landscape_bp,
-               indicator_feed_bp, threat_actor_profile_bp, detection_eng_bp):
+               indicator_feed_bp, threat_actor_profile_bp, detection_eng_bp, campaigns_bp):
         app.register_blueprint(bp)
     return app
 
@@ -562,9 +563,15 @@ def _product_events(dates: dict, cov: dict) -> list:
     return result
 
 
+# A source of a campaign profile is an object of its own, beside the profile's.
+_CAMPAIGN_SOURCE = "zsazsa-campaign-source"
+# Fields that name events which are not a source of the product.
+_NOT_SOURCES = ("dismissed-events", "linked-products")
+
+
 def _product_object(event):
     return next((o for o in getattr(event, "objects", []) or []
-                 if (getattr(o, "name", "") or "").startswith("zsazsa-")), None)
+                 if (getattr(o, "name", "") or "").startswith("zsazsa-") and o.name != _CAMPAIGN_SOURCE), None)
 
 
 def _product_fields(event) -> dict:
@@ -626,7 +633,10 @@ def _referenced_uuids(event) -> dict:
     briefing's stories, and the events a briefing lists under Also seen."""
     found = {}
     obj = _product_object(event)
-    for attr in getattr(obj, "attributes", []) or []:
+    attributes = [a for a in getattr(obj, "attributes", []) or [] if a.object_relation not in _NOT_SOURCES]
+    attributes += [a for o in getattr(event, "objects", []) or [] if o.name == _CAMPAIGN_SOURCE
+                   for a in o.attributes if a.object_relation == "event-uuid"]
+    for attr in attributes:
         role = "also seen" if attr.object_relation == "also-seen" else "source"
         for uuid in misp_store._UUID_RE.findall(str(attr.value)):
             found.setdefault(uuid.lower(), role)

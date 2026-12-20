@@ -1,0 +1,107 @@
+{# "Start new campaign" and "Add to existing campaign" of Data collection. A
+   .campaign-item opens the dialog, in the mode of its data-campaign-mode. The
+   page says which events it is about with window.zsazsaCampaignEvents(). Adding
+   them reloads the list, and from any other page opens the campaign. #}
+<div class="modal fade" id="campaign-modal" tabindex="-1" aria-labelledby="campaign-modal-title" aria-hidden="true">
+  <div class="modal-dialog">
+    <form class="modal-content" id="campaign-form">
+      <div class="modal-header">
+        <h5 class="modal-title" id="campaign-modal-title"><i class="fas fa-chess-knight me-2"></i><span></span></h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <div data-mode="new">
+          <label class="form-label small fw-semibold" for="campaign-title">Name of the campaign</label>
+          <input id="campaign-title" class="form-control" maxlength="200" autocomplete="off">
+          <div class="form-text">It starts as a draft with the TLP of its strictest source, and opens when it is made.</div>
+        </div>
+        <div data-mode="existing">
+          <label class="form-label small fw-semibold" for="campaign-select">Campaign</label>
+          <select id="campaign-select" class="form-select"></select>
+          <div class="form-text">An approved campaign is not listed: reopen it first.</div>
+        </div>
+        <div class="text-danger small mt-2" id="campaign-error" role="alert"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button type="submit" class="btn btn-sm btn-primary" id="campaign-save"></button>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  var el = document.getElementById('campaign-modal'), modal = bootstrap.Modal.getOrCreateInstance(el);
+  var title = document.getElementById('campaign-title'), select = document.getElementById('campaign-select');
+  var save = document.getElementById('campaign-save'), error = document.getElementById('campaign-error');
+  var mode = 'new', events = [];
+
+  function option(value, text) {
+    var o = document.createElement('option');
+    o.value = value;
+    o.textContent = text;
+    return o;
+  }
+
+  function loadCampaigns() {
+    save.disabled = true;
+    select.replaceChildren(option('', 'Loading…'));
+    fetch({{ url_for('campaigns.open_campaigns') | tojson }}, {redirect: 'manual'}).then(zsazsaReadJson).then(function(data) {
+      // The dialog may be open for a new campaign by now.
+      if (mode !== 'existing') return;
+      select.replaceChildren();
+      data.campaigns.forEach(function(c) {
+        select.appendChild(option(c.uuid, c.title + ' (' + c.state.replace('-', ' ') + ', TLP:' + c.tlp.toUpperCase() + ', '
+                                          + c.sources + (c.sources === 1 ? ' source)' : ' sources)')));
+      });
+      if (!data.campaigns.length) select.appendChild(option('', 'No open campaigns. Start a new one instead.'));
+      save.disabled = !data.campaigns.length;
+    }).catch(function(err) {
+      if (mode !== 'existing') return;
+      select.replaceChildren();
+      error.textContent = 'Could not list the campaigns: ' + zsazsaErrorText(err);
+    });
+  }
+
+  document.querySelectorAll('.campaign-item').forEach(function(item) {
+    item.addEventListener('click', function() {
+      events = window.zsazsaCampaignEvents();
+      if (!events.length) { alert('Select at least one event using the checkboxes.'); return; }
+      mode = item.dataset.campaignMode;
+      el.querySelector('.modal-title span').textContent = mode === 'new' ? 'Start new campaign' : 'Add to existing campaign';
+      el.querySelectorAll('[data-mode]').forEach(function(part) { part.hidden = part.dataset.mode !== mode; });
+      error.textContent = '';
+      title.value = '';
+      save.disabled = false;
+      save.textContent = (mode === 'new' ? 'Start with ' : 'Add ') + events.length + (events.length === 1 ? ' event' : ' events');
+      if (mode === 'existing') loadCampaigns();
+      modal.show();
+    });
+  });
+  el.addEventListener('shown.bs.modal', function() { (mode === 'new' ? title : select).focus(); });
+
+  document.getElementById('campaign-form').addEventListener('submit', function(e) {
+    e.preventDefault();
+    var name = title.value.trim();
+    if (mode === 'new' && !name) { error.textContent = 'Give the campaign a name.'; return; }
+    if (mode === 'existing' && !select.value) return;
+    error.textContent = '';
+    save.disabled = true;
+    fetch({{ url_for('campaigns.add') | tojson }}, {
+      method: 'POST', redirect: 'manual',
+      headers: {'Content-Type': 'application/json', 'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content},
+      body: JSON.stringify(mode === 'new' ? {events: events, title: name} : {events: events, campaign: select.value})
+    }).then(zsazsaReadJson).then(function(data) {
+      if (!data.ok) throw new Error(data.error || 'unknown error');
+      if (mode === 'new' || !window.zsazsaCollectionReload) { location.href = data.url; return; }
+      modal.hide();
+      save.disabled = false;
+      zsazsaJobsChanged();
+      window.zsazsaCollectionReload(data.message, 'success', true);
+    }).catch(function(err) {
+      save.disabled = false;
+      error.textContent = 'Could not add: ' + zsazsaErrorText(err);
+    });
+  });
+});
+</script>

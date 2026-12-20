@@ -110,6 +110,7 @@ class UsedIn(unittest.TestCase):
         with mock.patch.object(misp_store, "list_briefings", return_value=[]), \
              mock.patch.object(misp_store, "list_fias", return_value=[]), \
              mock.patch.object(misp_store, "list_veas", return_value=[]), \
+             mock.patch("webapp.campaigns.list_campaigns", return_value=[]), \
              mock.patch.object(misp_store, "list_tlrs", return_value=[report]):
             self.assertEqual([p["uuid"] for p in misp_store.find_products_using_source("e1")], [UUID])
             self.assertEqual(misp_store.find_products_using_source("e2"), [])

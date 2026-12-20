@@ -78,7 +78,7 @@ GALAXY_MITRE_MALWARE = "d752161c-78f6-11e7-a0ea-bfa79b407ce4"
 GALAXY_MITRE_TOOL = "d5cbd1a2-78f6-11e7-a833-7b9bccca9649"
 GALAXY_INTRUSION_SET = "1023f364-7831-11e7-8318-43b5531983ab"
 GALAXY_REGION = "d151a79a-e029-11e9-9409-f3e0cf3d93aa"
-_CHECKED_AGAINST = {
+CHECKED_AGAINST = {
     "actors": (misp_store.GALAXY_THREAT_ACTOR, GALAXY_INTRUSION_SET),
     "malware": (GALAXY_MALPEDIA, GALAXY_MITRE_MALWARE, GALAXY_MITRE_TOOL),
     "sectors": (misp_store.GALAXY_SECTOR,),
@@ -169,7 +169,7 @@ def state_tag(event) -> str:
 def known() -> dict:
     """What a value is checked against, as core.article_extract takes it."""
     found = {}
-    for key, galaxies in _CHECKED_AGAINST.items():
+    for key, galaxies in CHECKED_AGAINST.items():
         tags = {}
         for galaxy in galaxies:
             for value, tag in misp_store._galaxy_tag_map(galaxy).items():

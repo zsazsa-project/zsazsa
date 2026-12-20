@@ -207,6 +207,13 @@ def send_detection_eng_request_notification(der, markdown: str, channel_ids: lis
     return send_email(_recipients(channel_ids), subject, markdown, f"DER {der_id}", html_body=html)
 
 
+def send_campaign_profile_notification(campaign, markdown: str, channel_ids: list[str] | None = None) -> bool:
+    update = f" (update {campaign.update_number})" if campaign.update_number else ""
+    subject = _subject(campaign.tlp, f"{campaign.cp_id}: {campaign.title}{update}")
+    html = product_email.markdown_html(markdown, "Campaign Profile", campaign.tlp)
+    return send_email(_recipients(channel_ids), subject, markdown, f"campaign profile {campaign.cp_id}", html_body=html)
+
+
 def send_threat_landscape_report_notification(tlr, markdown: str, channel_ids: list[str] | None = None) -> bool:
     tlr_id = getattr(tlr, "tlr_id", "")
     title = getattr(tlr, "title", "")

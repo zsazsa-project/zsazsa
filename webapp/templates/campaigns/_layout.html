@@ -1,0 +1,137 @@
+{% extends "base.html" %}
+{% from "_product_actions.html" import hero_resend %}
+{% from "_macros.html" import review_state_badge %}
+{% import "campaigns/_parts.html" as cp with context %}
+
+{% block title %}{{ campaign.title }} | Campaign profiles{% endblock %}
+{% block page_title %}{{ campaign.title }}{% endblock %}
+{% block misp_object_url %}{{ campaign.misp_url }}{% endblock %}
+{% block topbar_actions %}
+<a href="{{ url_for('campaigns.review') }}" class="btn btn-sm btn-light border shadow-sm">
+  <i class="fas fa-arrow-left me-1"></i> Back to list
+</a>
+{% endblock %}
+
+{% block content %}
+{% set state = campaign.review_state %}
+<section class="record-hero record-hero-compact record-hero-detail rise mb-3">
+  <div class="hero-body">
+    <div class="hero-main">
+      <div class="d-flex align-items-center gap-3" style="min-width:0;">
+        <span class="monogram hero-tile" aria-hidden="true"><i class="fas fa-chess-knight"></i></span>
+        <div style="min-width:0;">
+          <div class="eyebrow">Campaign profile · {{ campaign.cp_id }} · {{ review_state_badge(state) }}
+            <span class="badge bg-{{ 'success' if campaign.status == 'active' else 'secondary' }}">{{ campaign.status }}</span></div>
+          <h1>{{ campaign.title }}</h1>
+          <div class="record-facts">
+            <div><span>First observed</span>{{ activity.first or '-' }}</div>
+            <div><span>Latest activity</span>{{ activity.latest or '-' }}</div>
+            <div><span>Last reported</span>{{ activity.reported_last or '-' }}</div>
+            <div><span>Attribution</span>{{ campaign.attributed_to or '-' }}</div>
+          </div>
+        </div>
+      </div>
+      <div class="record-kpis">
+        <div class="record-kpi"><b>{{ campaign.sources | length }}</b><span>source{{ 's' if campaign.sources | length != 1 }}</span></div>
+        {{ cp.elements_kpi(groups) }}
+        <div class="record-kpi"><b>{{ kept | length }}</b><span>indicator{{ 's' if kept | length != 1 }}</span></div>
+        <div class="record-kpi"><b>{{ cves | length }}</b><span>CVE{{ 's' if cves | length != 1 }}</span></div>
+      </div>
+    </div>
+    <div class="hero-actions">
+      {% if locked %}
+      {{ hero_resend(url_for('campaigns.resend', id=campaign.uuid), can_publish) }}
+      <form method="post" action="{{ url_for('campaigns.reopen', id=campaign.uuid) }}" class="d-inline"
+            data-submit-confirm="Reopen {{ campaign.cp_id }}? It goes back to a draft, and approving it again sends it as an update.">{{ cp.token() }}
+        <button class="btn btn-sm btn-hero-ghost" {% if not can_publish %}disabled title="Only users with MISP publish rights can reopen an approved campaign."{% endif %}><i class="fas fa-lock-open me-1"></i> Reopen</button>
+      </form>
+      {% else %}
+      <a href="{{ url_for('campaigns.profile', id=campaign.uuid) }}" class="btn btn-sm btn-hero"><i class="fas fa-pen me-1"></i> Edit profile</a>
+      <a href="{{ url_for('data_collection.index') }}" class="btn btn-sm btn-hero" title="Tick articles or events there and choose Create product, Add to existing campaign"><i class="fas fa-plus me-1"></i> Add sources</a>
+      {% set next = ('submit', 'paper-plane', 'Submit for review') if state in ('draft', 'rejected') else ('to_draft', 'pencil', 'Back to draft') %}
+      <form method="post" action="{{ url_for('campaigns.' ~ next[0], id=campaign.uuid) }}" class="d-inline">{{ cp.token() }}
+        <button class="btn btn-sm btn-hero-ghost"><i class="fas fa-{{ next[1] }} me-1"></i> {{ next[2] }}</button>
+      </form>
+      {% endif %}
+      <button type="button" class="btn btn-sm btn-hero-ghost" data-recipients-url="{{ url_for('campaigns.recipients_fragment', id=campaign.uuid) }}"><i class="fas fa-users me-1"></i> Recipients</button>
+      <a href="{{ url_for('campaigns.pdf', id=campaign.uuid) }}" class="btn btn-sm btn-hero-ghost"><i class="fas fa-file-pdf me-1"></i> PDF</a>
+      <a href="{{ campaign.history_url }}" target="_blank" rel="noopener" class="btn btn-sm btn-hero-ghost"><i class="fas fa-clock-rotate-left me-1"></i> MISP event history</a>
+      {% if not locked %}
+      <form method="post" action="{{ url_for('campaigns.delete', id=campaign.uuid) }}" class="d-inline"
+            data-submit-confirm="Delete {{ campaign.cp_id }}? Its sources stay on Data collection, the profile cannot be brought back.{% if made_on %} Its MISP collection on {{ made_on | map(attribute='name') | join(', ') }} stays, to be deleted in MISP.{% endif %}">{{ cp.token() }}
+        <button class="btn btn-sm btn-hero-ghost"><i class="fas fa-trash me-1"></i> Delete</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="hero-tlp">
+    <span>Shared as</span>
+    {{ cp.tlp(campaign.tlp) }}
+  </div>
+
+  <div class="record-panel delivery" aria-label="From draft to the audience">
+    <span class="chart-label">{{ 'Delivery' if locked else 'Review' }}</span>
+    <div class="leg done"><i></i>Drafted<small>{{ campaign.creator or '-' }}</small></div>
+    {% if state == 'rejected' %}
+    <div class="leg off"><i></i>Rejected<small>not sent</small></div>
+    {% else %}
+    <div class="leg{{ ' done' if state != 'draft' }}"><i></i>Submitted for review<small>{{ 'waiting' if state == 'pending-review' else '-' }}</small></div>
+    <div class="leg{{ ' done' if locked }}"><i></i>Approved<small>{{ campaign.approved_by or '-' }}</small></div>
+    <div class="leg{{ ' done' if notify_status }}"><i></i>Notified<small>{% if notify_status %}<span class="badge bg-{{ notify_status.tone }}">{{ notify_status.label }}</span> {{ notify_status.timestamp }}{% else %}-{% endif %}</small></div>
+    {% endif %}
+    {% if campaign.update_number %}<div class="details">Update {{ campaign.update_number }}</div>{% endif %}
+  </div>
+</section>
+
+<nav class="cp-tabs" aria-label="Campaign">
+  {% for name, label, n in [('overview', 'Overview', none), ('sources', 'Sources', campaign.sources | length),
+                            ('evidence', 'Context and indicators', none), ('profile', 'Profile', none),
+                            ('collections', 'MISP collections', none)] %}
+  <a href="{{ url_for('campaigns.' ~ ('detail' if name == 'overview' else name), id=campaign.uuid) }}"{% if tab == name %} class="on" aria-current="page"{% endif %}>{{ label }}{% if name == 'evidence' %}{{ cp.evidence_count(groups, kept) }}{% elif n is not none %}<span class="n">{{ n }}</span>{% elif name == 'collections' %}<span class="n" id="cp-col-count" hidden></span>{% endif %}</a>
+  {% endfor %}
+</nav>
+
+{% if job %}
+<div class="alert alert-info py-2" id="cp-job" data-job="{{ job.id }}" role="status"><i class="fas fa-circle-notch fa-spin me-2"></i><span>{{ job.message or 'Working on this campaign' }}</span></div>
+{% elif unread and not locked %}
+<div class="alert alert-warning py-2 d-flex flex-wrap align-items-center gap-2">
+  <span>{{ unread | length }} source{{ 's have' if unread | length != 1 else ' has' }} not been read, so {{ 'their' if unread | length != 1 else 'its' }} indicators are not in here.</span>
+  <form method="post" action="{{ url_for('campaigns.read', id=campaign.uuid) }}" data-busy="Starting…">{{ cp.token() }}<button class="btn btn-xs btn-outline-secondary">Read sources again</button></form>
+</div>
+{% endif %}
+{% if campaign.rejection_reason and state == 'rejected' %}
+<div class="alert alert-danger py-2" style="white-space:pre-wrap;"><strong>Rejected:</strong> {{ campaign.rejection_reason }}</div>
+{% endif %}
+
+{% block tab %}{% endblock %}
+{% include "_recipients_modal.html" %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function() {
+  // A job is working on this campaign: show how far it is, and what it made
+  // once it is done. A form with unsaved text is never reloaded away.
+  var box = document.getElementById('cp-job');
+  if (!box) return;
+  var text = box.querySelector('span'), edited = false;
+  document.addEventListener('input', function(e) { if (e.target.closest('form')) edited = true; });
+  function finish(kind, message) {
+    box.className = 'alert py-2 alert-' + kind;
+    box.querySelector('i').className = 'fas me-2 fa-' + (kind === 'success' ? 'check' : 'triangle-exclamation');
+    text.textContent = message;
+  }
+  document.addEventListener('DOMContentLoaded', function() {
+    zsazsaFollowJob(box.dataset.job, function(job) {
+      zsazsaJobsChanged();
+      var message = (job.result && job.result.message) || job.message || 'Done.';
+      if (edited) return finish('success', message + ' Save your changes, then reload the page to see it.');
+      finish('success', message);
+      setTimeout(function() { location.reload(); }, 1200);
+    }, function(why) { finish('warning', why); }, function(job) { if (job.message) text.textContent = job.message; });
+  });
+})();
+</script>
+{% block tab_scripts %}{% endblock %}
+{% endblock %}

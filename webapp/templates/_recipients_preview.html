@@ -2,6 +2,7 @@
    `product_label`, and `tlp_label` and `audience_label` for the heading.
    Rendered inside a detail modal, on demand by a form's live preview endpoint,
    and by the recipients button on the review pages. #}
+{% if unsaved %}<div class="alert alert-info py-2 small">This follows the TLP and audience on the form, which are not saved yet. Save before you approve: what is saved decides who gets it.</div>{% endif %}
 <p class="text-muted small mb-3">
   Delivery eligibility based on subscription to <strong>{{ product_label }}</strong>, TLP clearance and audience role.
   TLP: <strong>{{ tlp_label | upper }}</strong> &middot; Audience: <strong>{{ audience_label or '(none)' }}</strong>
