@@ -79,6 +79,11 @@ class Pages(unittest.TestCase):
         self.assertTrue(page.find("a", href=f"/collection/extract/{DRAFT}"))
         self.assertIsNone(self.article_page({"job": "", "has_article": False}).find(id="xr-start"))
 
+    def test_the_article_page_offers_a_campaign(self):
+        page = self.article_page({"job": "", "has_article": True})
+        self.assertEqual([i["data-campaign-mode"] for i in page.select(".campaign-item")], ["new", "existing"])
+        self.assertTrue(page.find(id="campaign-modal"))
+
     def preview(self, reports, listed=None):
         event = MISPEvent()
         event.from_dict(uuid=SOURCE, id="10562", info="ROMULUS ClickFix Attacks", date="2026-11-20")

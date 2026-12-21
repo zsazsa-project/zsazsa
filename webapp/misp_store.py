@@ -40,7 +40,8 @@ from core.db import next_sequence_value
 from core.vuln_lookup import CVE_RE
 from pymisp import MISPAttribute, MISPEvent, MISPObject, PyMISP
 from webapp import misp_session
-from webapp.collection_cache import AI_SUMMARY_PREFIX, LOOKUP_REPORT_PREFIX, event_tlp, source_slug
+from webapp.collection_cache import (AI_SUMMARY_PREFIX, LOOKUP_REPORT_PREFIX, event_tlp, set_misp_version,
+                                     source_slug)
 from webapp.models import STAKEHOLDER_ROLES, TLP_LEVELS
 from webapp.utils import (PRODUCT_TAG_PREFIX, human_size, markdown_list, nest_headings, ordered_counts,
                           scraper_enabled, tlp_of)
@@ -85,6 +86,7 @@ _SCOPE_TAG_PREFIXES = (
 )
 
 _galaxy_cache: dict = {}  # galaxy_uuid -> (timestamp, values_list, tag_map)
+_cluster_uuids: dict = {}  # tag of a cluster -> its uuid, of the galaxies fetched
 _GALAXY_TTL = 600  # seconds
 
 
@@ -186,6 +188,19 @@ def _scraper_misp():
         )
 
 
+def misp_address(url: str) -> str:
+    """The address of a MISP server, written one way, to tell servers apart."""
+    return (url or "").strip().rstrip("/").lower()
+
+
+def note_misp_version(address: str, misp) -> str:
+    """Keep the version a MISP server gave when it was connected to, and return it."""
+    version = str(misp.misp_instance_version.get("version") or "")
+    if version:
+        set_misp_version(address, version)
+    return version
+
+
 # ── Galaxy cluster fetching ───────────────────────────────────────────────────
 
 def _fetch_galaxy_clusters(galaxy_uuid: str) -> list:
@@ -224,6 +239,7 @@ def _fetch_galaxy_clusters(galaxy_uuid: str) -> list:
                     tag_name = f'{prefix}="{c.value}"'
                 if tag_name:
                     tag_map[c.value] = tag_name
+                    _cluster_uuids[tag_name] = getattr(c, "uuid", "") or ""
             values = sorted(value_set)
         _galaxy_cache[galaxy_uuid] = (now, values, tag_map)
         return values
@@ -306,13 +322,18 @@ def _apply_scope_tags(misp, event_uuid: str, data: dict, new_info: str = None, _
     # lookup misses it: with MISP unable to list a galaxy, wanted is empty.
     values = {v.strip().lower() for key in ("geographic_scope", "sectors", "threat_actors")
               for v in data.get(key) or []}
-    for name in current_scope - wanted:
-        if name.split("=", 1)[1].strip('"').strip().lower() in values:
-            continue
+    gone = {name for name in current_scope - wanted if name.split("=", 1)[1].strip('"').strip().lower() not in values}
+    _change_tags(misp, event_uuid, gone, wanted - current_scope, local=local)
+
+
+def _change_tags(misp, event_uuid: str, remove, add, local=False):
+    """Take tags off an event and put others on, creating the ones MISP does
+    not have. One it refuses is logged."""
+    for name in sorted(remove):
         r = misp.untag(event_uuid, name)
         if isinstance(r, dict) and "errors" in r:
             logger.warning("untag %s from %s: %s", name, event_uuid, r["errors"])
-    for name in wanted - current_scope:
+    for name in sorted(add):
         r = misp.tag(event_uuid, name, local=local)
         if isinstance(r, dict) and "errors" in r:
             logger.warning("tag %s on %s failed, trying to create: %s", name, event_uuid, r["errors"])
@@ -3892,6 +3913,8 @@ def products_to_review(fias=None, veas=None):
     ``fias`` and ``veas`` are every alert and advisory, for a caller that has
     them already.
     """
+    from webapp import campaigns
+
     in_review = {FIA_REVIEW_PENDING, VEA_REVIEW_PENDING, DER_REVIEW_PENDING,
                  TLR_REVIEW_INTERNAL, TLR_REVIEW_STAKEHOLDER}
     kinds = (
@@ -3901,6 +3924,7 @@ def products_to_review(fias=None, veas=None):
         ("vea", [v.review_state for v in (list_veas() if veas is None else veas)]),
         # A profile has a status, Draft or Published, rather than a review state.
         ("threat-actor-profile", [t.status.lower() for t in list_threat_actor_profiles()]),
+        ("campaign", [c.review_state for c in campaigns.list_campaigns()]),
         ("detection-eng", [d.review_state for d in list_ders()]),
     )
     counts = []
@@ -8645,7 +8669,7 @@ def update_tlr_entries(uuid, changes):
 
 
 def find_products_using_source(src_uuid: str) -> list:
-    """Return all products (briefings, FIAs, VEAs, landscape reports) that reference src_uuid as a source event."""
+    """Return all products (briefings, FIAs, VEAs, landscape reports, campaigns) that reference src_uuid as a source event."""
     results = []
     try:
         for b in list_briefings():
@@ -8698,4 +8722,17 @@ def find_products_using_source(src_uuid: str) -> list:
                 })
     except Exception as exc:
         logger.warning("find_products_using_source TLRs failed: %s", exc)
+    try:
+        from webapp import campaigns
+
+        for c in campaigns.list_campaigns():
+            if any(s.event_uuid == src_uuid for s in c.sources):
+                results.append({
+                    "type": "campaign",
+                    "uuid": c.uuid,
+                    "title": c.title or f"Campaign {c.cp_id}",
+                    "date": (c.created_at.strftime("%Y-%m-%d") if c.created_at else ""),
+                })
+    except Exception as exc:
+        logger.warning("find_products_using_source campaigns failed: %s", exc)
     return results

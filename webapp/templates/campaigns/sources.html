@@ -1,0 +1,203 @@
+{% extends "campaigns/_layout.html" %}
+{% block tab %}
+{% import "campaigns/_boxes.html" as bx with context %}
+<div class="row g-4 mb-4">
+  <div class="col-lg-7">
+    <div class="card content-card h-100 rise rise-1">
+      <div class="card-header d-flex justify-content-between align-items-center gap-2 flex-wrap">
+        <span><i class="fas fa-scale-balanced me-2"></i>Which sources contribute most</span>
+        <div class="btn-group btn-group-sm" role="group" aria-label="Count by">
+          <a href="{{ url_for('campaigns.sources', id=campaign.uuid) }}" class="btn btn-{{ 'primary' if by == 'collection' else 'outline-primary' }}">Collection source</a>
+          <a href="{{ url_for('campaigns.sources', id=campaign.uuid, by='publisher') }}" class="btn btn-{{ 'primary' if by == 'publisher' else 'outline-primary' }}">Publisher</a>
+        </div>
+      </div>
+      <div class="card-body">{% if campaign.sources %}{{ cp.contribution_chart(contribution) }}{% else %}<p class="text-muted mb-0"><em>No sources yet.</em></p>{% endif %}</div>
+    </div>
+  </div>
+  <div class="col-lg-5">
+    <div class="card content-card h-100 rise rise-1">
+      <div class="card-header"><i class="fas fa-star-half-stroke me-2"></i>Relevance to this campaign</div>
+      <div class="card-body">
+        <div class="cp-bars">
+          {% for level in relevance_levels | reverse %}
+          {% set n = campaign.sources | selectattr('relevance', 'equalto', level) | list | length %}
+          <span>{{ level | replace('-', ' ') }}</span><div class="bar cp-level" data-level="{{ level }}">{% if n %}<span class="cp-c1" style="flex:0 0 {{ [(n / campaign.sources | length * 100) | round, 8] | max }}%;">{{ n }}</span>{% endif %}</div>
+          {% endfor %}
+        </div>
+        <p class="cp-note mt-3 mb-0">On the scale of cti-evaluation:relevance. A source starts at the relevance its own event has. What you give it here is for this campaign only, the source event is not changed.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% set strictest = campaign.sources | selectattr('tlp', 'equalto', tlp_floor) | map(attribute='number') | list %}
+{% if strictest and tlp_floor != 'clear' %}
+<p class="cp-note"><i class="fas fa-traffic-light me-1"></i>Source{{ 's' if strictest | length != 1 }} {{ strictest | join(', ') }} {{ 'are' if strictest | length != 1 else 'is' }} TLP:{{ tlp_floor | upper }}, so the campaign can be stricter than that, not lower.</p>
+{% endif %}
+
+<div class="card content-card mb-4 rise rise-2">
+  <div class="card-header d-flex justify-content-between align-items-center gap-2 flex-wrap">
+    <span><i class="fas fa-newspaper me-2"></i>Sources</span>
+    {% if not locked %}
+    <span class="d-flex gap-1 align-items-center">
+      {# Shown once a source is ticked. The boxes are in the table, so they name this form. #}
+      <form method="post" id="cp-remove-selected" action="{{ url_for('campaigns.remove_sources', id=campaign.uuid) }}" data-busy="Deleting…" class="align-items-center gap-1 me-1" style="display:none;">{{ cp.token() }}
+        <span class="badge text-bg-secondary"><span id="cp-selected-count">0</span> selected</span>
+        <button class="btn btn-xs btn-outline-danger" title="Remove the selected sources from the campaign" aria-label="Remove the selected sources from the campaign"><i class="fas fa-trash"></i></button>
+      </form>
+      <form method="post" action="{{ url_for('campaigns.read', id=campaign.uuid) }}" data-busy="Starting…">{{ cp.token() }}<button class="btn btn-xs btn-outline-secondary" {% if job or not campaign.sources %}disabled{% endif %}><i class="fas fa-rotate me-1"></i>Read sources again</button></form>
+      <a class="btn btn-xs btn-primary" href="{{ url_for('data_collection.index') }}"><i class="fas fa-plus me-1"></i>Add sources</a>
+    </span>
+    {% endif %}
+  </div>
+  {% if box_states.event %}{{ bx.legend(servers, box_states, 'event', 'Ticks all of a server at once. A source goes in the collection of the server its event is on.', locked, 'no source is on it') }}{% endif %}
+  <div class="table-responsive">
+    <table class="table zsazsa-table mb-0" style="font-size:.82rem;">
+      <thead><tr>{% if not locked and campaign.sources %}<th style="width:2rem;"><input type="checkbox" class="form-check-input" id="cp-select-all" aria-label="Select all sources"></th>{% endif %}<th></th><th>Title</th><th>Came from</th><th>Collection</th><th>TLP</th><th title="Admiralty scale">Reliability</th><th>Published</th><th class="text-end">Context</th><th class="text-end">Indicators</th><th>Relevance to this campaign</th><th></th></tr></thead>
+      <tbody>
+        {% for s in campaign.sources %}
+        <tr>
+          {% if not locked %}<td><input type="checkbox" class="form-check-input cp-source-cb" name="event_uuid" value="{{ s.event_uuid }}" form="cp-remove-selected" aria-label="Select source {{ s.number }}"></td>{% endif %}
+          <td><span class="cp-cite">{{ s.number }}</span></td>
+          <td style="min-width:16rem;">
+            <a class="fw-semibold text-decoration-none" href="{{ url_for('data_collection.detail', uuid=s.event_uuid, source=s.source_id or None) }}">{{ s.title or 'No title' }}</a>
+            {% if s.url %}<div class="cp-note text-break"><a href="{{ s.url }}" target="_blank" rel="noopener noreferrer">{{ s.publisher or s.url }}</a></div>{% endif %}
+            {% if s.read_error %}<div class="text-danger small">Could not be read: {{ s.read_error }}</div>{% elif not s.read_at %}<div class="cp-note">not read yet</div>{% endif %}
+            <div class="cp-note">Added{{ ' by ' ~ s.added_by if s.added_by }}{{ ' on ' ~ s.added_at[:10] if s.added_at }}</div>
+          </td>
+          <td>{{ s.source_label or s.source_id }}{% if s.publisher and not s.url %}<div class="cp-note">{{ s.publisher }}</div>{% endif %}</td>
+          <td>{% for slot in slots('event', s) if slot %}{{ bx.box(slot, 'event', s.title or 'No title', locked) }}{% else %}<span class="cp-note">its server is not in the settings</span>{% endfor %}</td>
+          <td>{{ cp.tlp(s.tlp) }}</td>
+          <td>{{ (s.source_reliability ~ s.information_credibility) or '-' }}</td>
+          <td class="text-nowrap">
+            {% if locked %}{{ s.published_date or 'not known' }}
+            {% else %}
+            <details class="cp-add">
+              <summary title="{{ {'text': 'Read from the article', 'event': 'The date of the MISP event', 'analyst': 'Filled in by an analyst'}.get(s.published_origin, 'Fill in when it was published') }}">{{ s.published_date or 'not known' }} <i class="fas fa-pen fa-xs text-muted" aria-hidden="true"></i></summary>
+              <form method="post" action="{{ url_for('campaigns.set_published', id=campaign.uuid, event_uuid=s.event_uuid) }}" class="input-group input-group-sm">{{ cp.token() }}
+                <input type="date" name="published_date" value="{{ s.published_date }}" class="form-control" aria-label="Publication date">
+                <button class="btn btn-outline-primary">Save</button>
+              </form>
+            </details>
+            {% endif %}
+            <div class="cp-note">event {{ s.event_date or '-' }}</div>
+          </td>
+          <td class="text-end">{{ s.context | length }}</td>
+          <td class="text-end">{{ s.indicator_count }}{% if s.capped %}<span title="More than a campaign takes from one source: only the first are in it">+</span>{% endif %}</td>
+          <td>
+            {% if locked %}{{ cp.rating(s.relevance, relevance_levels) }}
+            {% else %}
+            <select class="form-select form-select-sm cp-relevance" aria-label="Relevance of source {{ s.number }}" style="min-width:8rem;"
+                    data-url="{{ url_for('campaigns.rate', id=campaign.uuid, event_uuid=s.event_uuid) }}" data-now="{{ s.relevance }}">
+              <option value="">not rated</option>
+              {% for level in relevance_levels | reverse %}<option value="{{ level }}"{{ ' selected' if level == s.relevance }}>{{ level | replace('-', ' ') }}</option>{% endfor %}
+            </select>
+            <span class="cp-note" role="status"></span>
+            {% endif %}
+          </td>
+          <td class="text-end">
+            {% if not locked %}
+            <form method="post" action="{{ url_for('campaigns.remove_sources', id=campaign.uuid) }}" data-busy="Deleting…" class="d-inline"
+                  data-submit-confirm="Remove source {{ s.number }} from the campaign? Its context and indicators go with it, unless another source has them.">{{ cp.token() }}
+              <input type="hidden" name="event_uuid" value="{{ s.event_uuid }}">
+              <button class="btn btn-xs btn-outline-danger" title="Remove from the campaign" aria-label="Remove source {{ s.number }} from the campaign"><i class="fas fa-trash"></i></button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="11" class="text-muted p-4">No sources yet. Tick articles or events on <a href="{{ url_for('data_collection.index') }}">Data collection</a> and choose Create product, Add to existing campaign.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% if not locked %}
+<div class="card content-card mb-4 rise rise-3">
+  <div class="card-header"><i class="fas fa-lightbulb me-2"></i>May belong here too</div>
+  <div class="card-body">
+    {% for s in suggestions %}
+    <div class="cp-link">
+      <div style="min-width:0;">
+        <a class="fw-semibold text-decoration-none" href="{{ url_for('data_collection.detail', uuid=s.uuid, source=s.source_id or None) }}">{{ s.title or 'No title' }}</a> {{ cp.tlp(s.tlp) }}
+        <div class="cp-note">{{ s.date }} · shares {{ s.why }}</div>
+      </div>
+      <span class="d-flex gap-1">
+        {% for action, label, style in [('add', 'Add', 'primary'), ('dismiss', 'Dismiss', 'secondary')] %}
+        <form method="post" action="{{ url_for('campaigns.suggestion', id=campaign.uuid, event_uuid=s.uuid, action=action) }}">{{ cp.token() }}
+          <input type="hidden" name="source_id" value="{{ s.source_id }}">
+          <button class="btn btn-xs btn-outline-{{ style }}" aria-label="{{ label }}: {{ s.title }}">{{ label }}</button>
+        </form>
+        {% endfor %}
+      </span>
+    </div>
+    {% else %}
+    <p class="cp-note mb-0">Events on Data collection that share a name, an indicator or a CVE with this campaign are listed here until you add or dismiss them. Nothing at the moment.</p>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block tab_scripts %}
+{% include "campaigns/_boxes_js.html" %}
+<script>
+/* ── Select sources to remove, as on Data collection ── */
+(function() {
+  var selectAll = document.getElementById('cp-select-all'), toolbar = document.getElementById('cp-remove-selected');
+  if (!selectAll) return;
+  var boxes = Array.from(document.querySelectorAll('.cp-source-cb'));
+
+  function updateSelectionToolbar() {
+    var count = boxes.filter(function(cb) { return cb.checked; }).length;
+    toolbar.style.display = count ? 'inline-flex' : 'none';
+    document.getElementById('cp-selected-count').textContent = count;
+    toolbar.dataset.submitConfirm = 'Remove ' + (count === 1 ? '1 source' : count + ' sources')
+      + ' from the campaign? Context and indicators that no other source has go too.';
+    selectAll.checked = count === boxes.length;
+  }
+  selectAll.addEventListener('change', function() {
+    boxes.forEach(function(cb) { cb.checked = selectAll.checked; });
+    updateSelectionToolbar();
+  });
+  boxes.forEach(function(cb) { cb.addEventListener('change', updateSelectionToolbar); });
+  updateSelectionToolbar();
+})();
+
+// The card counts what the selects of the list say, so it follows a rating.
+function drawRelevance() {
+  var selects = Array.from(document.querySelectorAll('.cp-relevance'));
+  document.querySelectorAll('.cp-level').forEach(function(bar) {
+    var n = selects.filter(function(s) { return s.dataset.now === bar.dataset.level; }).length;
+    bar.replaceChildren();
+    if (!n) return;
+    var part = document.createElement('span');
+    part.className = 'cp-c1';
+    part.style.flex = '0 0 ' + Math.max(Math.round(n / selects.length * 100), 8) + '%';
+    part.textContent = n;
+    bar.append(part);
+  });
+}
+document.querySelectorAll('.cp-relevance').forEach(function(select) {
+  select.addEventListener('change', function() {
+    var note = select.parentElement.querySelector('[role=status]');
+    select.disabled = true;
+    note.textContent = 'Saving…';
+    fetch(select.dataset.url, {
+      method: 'POST', redirect: 'manual',
+      headers: {'Content-Type': 'application/json', 'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content},
+      body: JSON.stringify({relevance: select.value})
+    }).then(zsazsaReadJson).then(function(data) {
+      if (!data.ok) throw new Error(data.error);
+      select.dataset.now = select.value;
+      drawRelevance();
+      note.textContent = 'Saved';
+    }).catch(function(err) {
+      select.value = select.dataset.now;
+      note.textContent = 'Not saved: ' + zsazsaErrorText(err);
+    }).finally(function() { select.disabled = false; });
+  });
+});
+</script>
+{% endblock %}

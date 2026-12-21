@@ -795,6 +795,31 @@ def extract_article_event(text: str) -> dict | None:
     return _json_object(answer, "extract_article_event")
 
 
+def draft_campaign(title: str, fields: list, elements: dict, organisation: str, material: str) -> dict:
+    """Draft the named parts of a campaign profile from the text of its
+    sources, each statement with the number of the source it comes from."""
+    fc = _feature_cfg("draft_campaign")
+    system = _build_system_prompt(_resolve_prompt(fc.get("prompt") or "campaign_draft.md"))
+    context = "\n".join(f"{label}: {', '.join(values)}" for label, values in elements.items())
+    user_message = (f"Campaign: {title}\n\nFields to write: {', '.join(fields)}\n\n"
+                    f"Context elements on the campaign:\n{context or '(none)'}\n\n"
+                    f"What the organisation cares about:\n{organisation or '(nothing recorded)'}\n\n"
+                    f"Sources:\n{_untrusted_block(material)}")
+    text = _call(system, user_message, 4000, feature="draft_campaign", cfg=fc, json_object=True)
+    return _json_object(text, "draft_campaign") or {}
+
+
+def propose_campaign_context(title: str, material: str) -> dict | None:
+    """The context elements and dated moments the sources of a campaign name,
+    each with its source and the sentence. None when the answer could not be
+    read. The caller checks every one against the text."""
+    fc = _feature_cfg("propose_campaign_context")
+    system = _build_system_prompt(_resolve_prompt(fc.get("prompt") or "campaign_context.md"))
+    user_message = f"Campaign: {title}\n\nSources:\n{_untrusted_block(material)}"
+    text = _call(system, user_message, 6000, feature="propose_campaign_context", cfg=fc, json_object=True)
+    return _json_object(text, "propose_campaign_context")
+
+
 def review_product_draft(product_type: str, draft: str, source_material: str) -> dict:
     """Audit a product draft against its source material before publication."""
     fc = _feature_cfg("review_product_draft")

@@ -23,9 +23,9 @@ logger = logging.getLogger(__name__)
 INSTRUCTIONS = """\
 zsazsa is a cyber threat intelligence programme on MISP. These tools search what \
 it holds: the CTI products it made (flash intel alerts, vulnerability advisories, \
-daily threat briefings, threat landscape reports, threat actor profiles, detection \
-engineering requests, indicator feeds), including drafts and rejected ones, and the \
-stories it collected, including those that were rejected or dismissed.
+daily threat briefings, threat landscape reports, threat actor profiles, campaign \
+profiles, detection engineering requests, indicator feeds), including drafts and \
+rejected ones, and the stories it collected, including those that were rejected or dismissed.
 
 Every answer has a coverage block. Read it before concluding anything: a source in \
 sources_failed was not searched, truncated means more matched than was returned, \
@@ -95,7 +95,8 @@ def search_products(query: str = "", product_types: list[str] | None = None, thr
     query: words that must all be in the product's title, fields or text, each at the start of a word;
       a phrase or a name in double quotes, e.g. "Fighting Ursa", must be there as written.
     product_types: e.g. "Flash intel alert", "Vulnerability advisory", "Daily threat briefing",
-      "Threat landscape report", "Threat actor profile", "Detection engineering request", "Indicator feed".
+      "Threat landscape report", "Threat actor profile", "Campaign profile", "Detection engineering request",
+      "Indicator feed".
     threat_actor, malware: a name; its MISP galaxy tag and its aliases count as a match.
     cve: e.g. CVE-2026-12345. date_from, date_to: YYYY-MM-DD, on the product's date.
     state: the review state or status, e.g. draft, pending, approved, published, rejected.

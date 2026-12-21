@@ -70,6 +70,8 @@
         <i class="fas fa-crosshairs me-2"></i>Detection engineering request
       </a>
     </li>
+    <li><button type="button" class="dropdown-item campaign-item" data-campaign-mode="new"><i class="fas fa-chess-knight me-2"></i>Start new campaign</button></li>
+    <li><button type="button" class="dropdown-item campaign-item" data-campaign-mode="existing"><i class="fas fa-chess-knight me-2"></i>Add to existing campaign</button></li>
   </ul>
       </div>
       {% if extraction.draft %}
@@ -346,6 +348,11 @@
   </div>
 
 </div>
+
+<script>
+window.zsazsaCampaignEvents = function() { return [{uuid: {{ event.uuid | tojson }}, sourceId: {{ (source_id or '') | tojson }}}]; };
+</script>
+{% include "data_collection/_campaign_modal.html" %}
 
 <div class="modal fade" id="addToExistingBriefingModal" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog">

@@ -1,0 +1,167 @@
+{% extends "campaigns/_layout.html" %}
+{% block tab %}
+{% set stopped = servers | selectattr('stopped') | map(attribute='name') | list %}
+{% if stopped %}
+<div class="alert alert-danger py-2" role="status"><i class="fas fa-lock me-2" aria-hidden="true"></i>This campaign is TLP:RED, so only zsazsa MISP gets a collection. {{ stopped | join(' and ') }} {{ 'are' if stopped | length != 1 else 'is' }} locked.</div>
+{% endif %}
+
+<div class="card content-card mb-4 rise rise-1">
+  <div class="card-header"><i class="fas fa-layer-group me-2"></i>The collection</div>
+  <div class="card-body">
+    <div class="row g-3">
+      <div class="col-md-4"><div class="chart-label mb-1">MISP collection type</div>
+        <div class="cp-ro"><i class="fas fa-bullseye" aria-hidden="true"></i>Campaign<i class="fas fa-lock lock" title="Always Campaign"></i></div></div>
+      <div class="col-md-4"><div class="chart-label mb-1">Name</div><div class="cp-ro"><span class="text-break">{{ campaign.title }}</span><i class="fas fa-lock lock" title="The name of the campaign, on the Profile tab"></i></div></div>
+      <div class="col-md-4"><div class="chart-label mb-1">Analysis</div><div class="cp-ro">{{ campaign.analysis }}<i class="fas fa-lock lock" title="Set on the Profile tab"></i></div>
+        <div class="cp-note mt-1">From the Profile tab. MISP 3 has a field for it, on MISP 2.5 it is in the description.</div></div>
+      <div class="col-12"><div class="chart-label mb-1">Description</div><div class="cp-ro fw-normal"><span>{{ description }}</span><i class="fas fa-lock lock" title="Written by zsazsa from the campaign"></i></div>
+        <div class="cp-note mt-1">On MISP 2.5 followed by the analysis.</div></div>
+    </div>
+  </div>
+</div>
+
+<div class="d-flex flex-wrap gap-2 align-items-center justify-content-between mb-2">
+  <h2 class="mb-0" style="font-size:1.05rem;font-weight:700;">Inventory per MISP server</h2>
+  <div class="cp-inv-key">{% for name in ('in', 'add', 'wait', 'out', 'off', 'other') + (('stop',) if stopped else ()) %}<span><i class="{{ name }}"></i>{{ states[name][1] }}</span>{% endfor %}</div>
+</div>
+{% for server in servers %}
+<div class="card content-card cp-col mb-4 cp-s{{ server.colour }}" id="cp-col-{{ server.key }}" data-card="{{ server.key }}">
+  <div class="card-header"><h3><span class="cp-swatch"></span>{{ server.name }}</h3></div>
+  <div class="card-body cp-note" role="status"><i class="fas fa-circle-notch fa-spin me-2" aria-hidden="true"></i>Asking {{ server.name }}</div>
+</div>
+{% endfor %}
+{% endblock %}
+
+{% block tab_scripts %}
+{% include "campaigns/_live_js.html" %}
+{% include "campaigns/_boxes_js.html" %}
+<script>
+(function() {
+  var base = {{ url_for('campaigns.collections', id=campaign.uuid) | tojson }}, asked = {}, following = {}, said = {};
+
+  function cardOf(key) { return document.getElementById('cp-col-' + key); }
+  function say(key, text, bad) {
+    said[key] = text ? {text: text, bad: bad} : null;
+    show(key);
+  }
+  function show(key) {
+    var line = cardOf(key).querySelector('.cp-col-said');
+    if (!line) return;
+    line.hidden = !said[key];
+    if (!said[key]) return;
+    line.textContent = said[key].text;
+    line.classList.toggle('bad', said[key].bad);
+  }
+  function count() {
+    var off = document.querySelectorAll('[data-card][data-off]').length, badge = document.getElementById('cp-col-count');
+    badge.hidden = !off;
+    badge.textContent = off;
+    badge.title = off + (off === 1 ? ' server is' : ' servers are') + ' not in sync';
+  }
+  // A card that is replaced keeps what was open in it, and how far it was scrolled.
+  function swap(key, html) {
+    var open = Array.from(cardOf(key).querySelectorAll('.accordion-collapse.show')).map(function(p) {
+      var find = p.querySelector('input[type="search"]');
+      return {id: p.id, top: p.firstElementChild.scrollTop, words: find ? find.value : ''};
+    });
+    cpSwap(html);
+    open.forEach(function(was) {
+      var panel = document.getElementById(was.id), button = document.querySelector('[data-bs-target="#' + was.id + '"]');
+      panel.classList.add('show');
+      button.classList.remove('collapsed');
+      button.setAttribute('aria-expanded', 'true');
+      var find = panel.querySelector('input[type="search"]');
+      if (find && was.words) { find.value = was.words; narrow(find); }
+      panel.firstElementChild.scrollTop = was.top;
+    });
+  }
+  function load(key) {
+    var mine = asked[key] = (asked[key] || 0) + 1;
+    return fetch(base + '/' + key, {redirect: 'manual'}).then(zsazsaReadHtml).then(function(html) {
+      if (mine !== asked[key]) return;
+      swap(key, html);
+      show(key);
+      count();
+      var job = cardOf(key).dataset.job;
+      if (job) follow(key, job);
+    }).catch(function(err) {
+      if (mine !== asked[key]) return;
+      var body = cardOf(key).querySelector('[role="status"]');
+      body.hidden = false;
+      body.textContent = 'Could not be shown: ' + zsazsaErrorText(err);
+    });
+  }
+  function follow(key, job) {
+    if (following[key] === job) return;
+    following[key] = job;
+    var button = cardOf(key).querySelector('[data-cp-sync]');
+    if (button) button.disabled = true;
+    say(key, 'Working on the collection', false);
+    function done(text, bad) {
+      following[key] = null;
+      zsazsaJobsChanged();
+      say(key, text, bad);
+      load(key);
+    }
+    zsazsaFollowJob(job, function(j) { done((j.result && j.result.message) || j.message || 'Done.', false); },
+      function(why) { done(why, true); }, function(j) { if (j.message) say(key, j.message, false); });
+  }
+  function narrow(find) {
+    var words = find.value.trim().toLowerCase();
+    find.closest('.accordion-body').querySelectorAll('tbody tr').forEach(function(row) {
+      row.hidden = row.textContent.toLowerCase().indexOf(words) === -1;
+    });
+  }
+  document.addEventListener('input', function(e) { if (e.target.closest('.cp-inv-find')) narrow(e.target); });
+
+  document.addEventListener('click', function(e) {
+    var sync = e.target.closest('[data-cp-sync]'), ask = e.target.closest('[data-cp-ask]');
+    if (!sync && !ask) return;
+    var button = sync || ask, key = button.closest('[data-card]').dataset.card;
+    button.disabled = true;
+    if (ask) {
+      say(key, '', false);
+      load(key).then(function() { button.disabled = false; });
+      return;
+    }
+    say(key, 'Starting', false);
+    fetch(sync.dataset.cpSync, {
+      method: 'POST', redirect: 'manual',
+      headers: {'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content}
+    }).then(zsazsaReadJson).then(function(data) {
+      if (!data.ok) throw new Error(data.error);
+      zsazsaJobsChanged();
+      follow(key, data.job);
+    }).catch(function(err) {
+      button.disabled = false;
+      say(key, zsazsaErrorText(err), true);
+    });
+  });
+
+  // A block of the bar opens the list at that record. Bootstrap would close an
+  // open list on the same click, and listens on the document, so the window is
+  // where the click can be kept from it.
+  window.addEventListener('click', function(e) {
+    var block = e.target.closest('.cp-inv .bar i[data-at]');
+    if (!block) return;
+    e.preventDefault();
+    e.stopPropagation();
+    var panel = document.getElementById(block.closest('button').getAttribute('aria-controls'));
+    var body = panel.firstElementChild, row = panel.querySelectorAll('tbody tr')[+block.dataset.at];
+    bootstrap.Collapse.getOrCreateInstance(panel, {toggle: false}).show();
+    var find = panel.querySelector('input[type="search"]');
+    if (find && find.value) { find.value = ''; narrow(find); }
+    row.classList.remove('hit');
+    void row.offsetWidth;
+    row.classList.add('hit');
+    body.scrollTop = row.offsetTop - 40;
+  }, true);
+
+  // What was ticked changes what there is to do on that server.
+  document.addEventListener('cp:chosen', function(e) { new Set(e.detail).forEach(load); });
+  document.addEventListener('DOMContentLoaded', function() {
+    document.querySelectorAll('[data-card]').forEach(function(card) { load(card.dataset.card); });
+  });
+})();
+</script>
+{% endblock %}

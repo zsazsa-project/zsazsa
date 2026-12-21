@@ -1,0 +1,145 @@
+{# Drives the picker macro of _parts.html: the galaxies are searched while
+   typing, what the campaign has is listed first and marked, and a name that is
+   in no galaxy can be added as typed. #}
+<script>
+(function() {
+  var url = {{ url_for('campaigns.galaxy') | tojson }};
+  // Read when it is needed: an element can be removed while the page is open.
+  function has(kind) {
+    var known = document.getElementById('cp-has');
+    return (known && JSON.parse(known.textContent)[kind]) || [];
+  }
+
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text) node.textContent = text;
+    return node;
+  }
+  function same(a, b) { return a.value.toLowerCase() === b.value.toLowerCase() || (a.key && a.key === b.key); }
+
+  function wire(pick) {
+    var name = pick.dataset.name, form = pick.closest('form');
+    var input = pick.querySelector('input[type="text"]'), list = pick.querySelector('.cp-pick-list');
+    var box = pick.querySelector('.cp-pick-chosen'), add = form.matches('.cp-pick-form') ? form.querySelector('button') : null;
+    var held = [];
+    var chosen = Array.from(box.querySelectorAll('input')).map(function(i) { return {value: i.value}; });
+    var found = [], problem = '', loading = false, asked = 0, timer = null, searched = false;
+
+    function typed() { return input.value.trim().replace(/\s+/g, ' '); }
+    function among(items, item) { return items.find(function(i) { return same(i, item); }); }
+
+    function drawChosen() {
+      box.replaceChildren.apply(box, chosen.map(function(item) {
+        var chip = el('span', 'cp-el'), field = el('input');
+        field.type = 'hidden';
+        field.name = name;
+        field.value = item.value;
+        chip.append(el('span', '', item.value), field);
+        if (item.free) chip.append(el('span', 'cp-note', 'free text'));
+        if (!input.matches(':disabled')) {
+          var remove = el('button');
+          remove.type = 'button';
+          remove.setAttribute('aria-label', 'Remove ' + item.value);
+          remove.append(el('i', 'fas fa-xmark'));
+          remove.addEventListener('click', function() { toggle(item, false); drawList(); });
+          chip.append(remove);
+        }
+        return chip;
+      }));
+      if (add) add.disabled = !chosen.length && !typed();
+    }
+    function toggle(item, on) {
+      chosen = chosen.filter(function(c) { return !same(c, item); });
+      if (on) chosen.push(item);
+      drawChosen();
+    }
+    // Take the typed text: the cluster of that name when there is one.
+    function takeTyped() {
+      var item = {value: typed()};
+      if (!item.value) return;
+      held = has(pick.dataset.kind);
+      var hit = among(held, item) || among(found, item);
+      input.value = '';
+      if (add && hit && among(held, hit)) return drawChosen();
+      toggle(hit || {value: item.value, free: true}, true);
+    }
+
+    function row(item) {
+      // An element the campaign has cannot be added to it again. Attributing
+      // the campaign to an actor it has is what one would expect.
+      var inCampaign = among(held, item), fixed = add && inCampaign;
+      var label = el('label', 'gms-item' + (inCampaign ? ' cp-in' : '')), tick = el('input', 'form-check-input');
+      tick.type = 'checkbox';
+      tick.checked = !!(fixed || among(chosen, item));
+      tick.disabled = !!fixed;
+      tick.addEventListener('change', function() { searched = true; toggle(item, tick.checked); });
+      label.append(tick, el('span', '', item.value));
+      if (inCampaign) label.append(el('span', 'cp-in-note', 'in the campaign'));
+      return label;
+    }
+    function drawList() {
+      var text = typed(), words = text.toLowerCase();
+      var first = held.filter(function(i) { return i.value.toLowerCase().indexOf(words) !== -1; });
+      var rest = found.filter(function(i) { return !among(first, i); });
+      list.replaceChildren.apply(list, first.concat(rest).map(row));
+      if (loading) list.append(el('div', 'cp-note px-2 py-1', 'Searching the galaxies…'));
+      else if (problem) list.append(el('div', 'cp-note px-2 py-1 text-danger', 'The galaxies could not be searched: ' + problem));
+      else if (!found.length) list.append(el('div', 'cp-note px-2 py-1', 'Nothing in the MISP galaxies matches.'));
+      if (!loading && text && !among(first, {value: text}) && !among(rest, {value: text}) && !among(chosen, {value: text})) {
+        var free = el('button', 'gms-item cp-free', 'Add “' + text + '” as free text');
+        free.type = 'button';
+        free.prepend(el('i', 'fas fa-pen'));
+        free.addEventListener('click', function() { takeTyped(); input.focus(); search(); });
+        list.append(free);
+      }
+    }
+    function search() {
+      var mine = ++asked;
+      list.hidden = false;
+      loading = true;
+      problem = '';
+      held = has(pick.dataset.kind);
+      drawList();
+      fetch(url + '?' + new URLSearchParams({kind: pick.dataset.kind, q: typed()}), {redirect: 'manual'}).then(zsazsaReadJson)
+        .then(function(data) {
+          if (!data.ok) throw new Error(data.error);
+          if (mine === asked) found = data.items;
+        })
+        .catch(function(err) { if (mine === asked) { found = []; problem = zsazsaErrorText(err); } })
+        .then(function() { if (mine === asked) { loading = false; drawList(); } });
+    }
+    function close() { list.hidden = true; }
+
+    input.addEventListener('focus', function() { if (list.hidden) search(); });
+    input.addEventListener('input', function() {
+      searched = false;
+      if (add) add.disabled = !chosen.length && !typed();
+      clearTimeout(timer);
+      timer = setTimeout(search, 200);
+    });
+    input.addEventListener('keydown', function(e) {
+      if (e.key !== 'Enter' || !typed()) return;
+      e.preventDefault();
+      clearTimeout(timer);
+      takeTyped();
+      search();
+    });
+    pick.addEventListener('keydown', function(e) {
+      if (e.key === 'Escape') { input.focus(); return close(); }
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      e.preventDefault();
+      var stops = [input].concat(Array.from(list.querySelectorAll('input:enabled, button')));
+      var next = stops[stops.indexOf(document.activeElement) + (e.key === 'ArrowDown' ? 1 : -1)];
+      if (next) next.focus();
+    });
+    document.addEventListener('pointerdown', function(e) { if (!pick.contains(e.target)) close(); });
+    pick.addEventListener('focusout', function(e) { if (e.relatedTarget && !pick.contains(e.relatedTarget)) close(); });
+    // A name typed and not chosen yet is meant to be in what is sent, unless
+    // something was ticked since: then it was what was searched for.
+    form.addEventListener('submit', function() { if (!searched) takeTyped(); });
+    drawChosen();
+  }
+  document.querySelectorAll('.cp-pick').forEach(wire);
+})();
+</script>

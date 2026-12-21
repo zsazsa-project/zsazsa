@@ -201,6 +201,40 @@ def init_db():
                 pushed_url TEXT DEFAULT '',
                 updated_at REAL
             );
+            -- Which campaign profiles an event is a source of, for the badge on
+            -- Data collection. Read from the profiles in MISP on every sweep.
+            CREATE TABLE IF NOT EXISTS campaign_events (
+                campaign_uuid TEXT NOT NULL,
+                event_uuid TEXT NOT NULL,
+                title TEXT DEFAULT '',
+                PRIMARY KEY (campaign_uuid, event_uuid)
+            );
+            -- The indicators of a campaign profile's sources, read again with
+            -- "Read sources again". Approving a profile writes them to MISP.
+            CREATE TABLE IF NOT EXISTS campaign_indicators (
+                campaign_uuid TEXT NOT NULL,
+                event_uuid TEXT NOT NULL,
+                type TEXT NOT NULL,
+                value TEXT NOT NULL,
+                to_ids INTEGER DEFAULT 0,
+                origin TEXT DEFAULT '',
+                comment TEXT DEFAULT '',
+                uuid TEXT DEFAULT '',
+                PRIMARY KEY (campaign_uuid, event_uuid, type, value)
+            );
+            -- The version each MISP server last gave, by its address: what a
+            -- collection there can hold depends on it.
+            CREATE TABLE IF NOT EXISTS misp_versions (
+                address TEXT PRIMARY KEY,
+                version TEXT NOT NULL
+            );
+            -- What the AI proposes for a campaign profile and no analyst took
+            -- or dismissed yet.
+            CREATE TABLE IF NOT EXISTS campaign_proposals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                campaign_uuid TEXT NOT NULL,
+                proposal TEXT NOT NULL
+            );
             -- Where ip.circl.lu puts an address. country is '' for one it does
             -- not know, so it is not asked again on every sweep.
             CREATE TABLE IF NOT EXISTS ip_geo (
@@ -228,6 +262,7 @@ def init_db():
             # refresh of its source replaces it.
             "ALTER TABLE events ADD COLUMN ids_attribute_count INTEGER",
             "ALTER TABLE events ADD COLUMN report_indicator_count INTEGER",
+            "ALTER TABLE campaign_indicators ADD COLUMN uuid TEXT DEFAULT ''",
         ]:
             try:
                 conn.execute(_col_ddl)
@@ -1038,6 +1073,10 @@ def _sweep():
         refresh_extractions()
     except Exception:
         logger.exception("collection cache: the extracted events could not be read")
+    try:
+        refresh_campaigns()
+    except Exception:
+        logger.exception("collection cache: the campaign profiles could not be read")
 
     message = f"{events} event(s) from {len(sources) - failures} source(s), {new} new"
     if failures:
@@ -1324,6 +1363,134 @@ def refresh_extractions() -> None:
     from webapp import article_events
 
     article_events.sync_extraction_index()
+
+
+def set_campaign_events(campaign_uuid: str, title: str, event_uuids) -> None:
+    """Make the cached sources of one campaign profile exactly these."""
+    try:
+        with _db() as conn:
+            conn.execute("DELETE FROM campaign_events WHERE campaign_uuid = ?", (campaign_uuid,))
+            conn.executemany("INSERT OR REPLACE INTO campaign_events (campaign_uuid, event_uuid, title) VALUES (?, ?, ?)",
+                             [(campaign_uuid, uuid, title) for uuid in event_uuids])
+    except Exception as exc:
+        logger.warning("set_campaign_events failed for %s: %s", campaign_uuid, exc)
+
+
+def replace_campaign_events(rows: list) -> None:
+    """Make the cached sources of every profile exactly ``rows``, as
+    (campaign uuid, event uuid, title), as read from zsazsa's MISP."""
+    with _db() as conn:
+        conn.execute("DELETE FROM campaign_events")
+        conn.executemany("INSERT OR REPLACE INTO campaign_events (campaign_uuid, event_uuid, title) VALUES (?, ?, ?)", rows)
+
+
+def get_campaigns_by_event() -> dict:
+    """The campaign profiles each event is a source of, by its uuid."""
+    try:
+        with _db() as conn:
+            rows = conn.execute("SELECT campaign_uuid, event_uuid, title FROM campaign_events ORDER BY title").fetchall()
+    except Exception as exc:
+        logger.warning("get_campaigns_by_event failed: %s", exc)
+        return {}
+    found = {}
+    for r in rows:
+        found.setdefault(r["event_uuid"], []).append({"uuid": r["campaign_uuid"], "title": r["title"] or ""})
+    return found
+
+
+def refresh_campaigns() -> None:
+    """Re-read which events the campaign profiles have as a source."""
+    from webapp import campaigns
+
+    campaigns.sync_index()
+
+
+def set_campaign_indicators(campaign_uuid: str, event_uuid: str, rows: list) -> None:
+    """Make the cached indicators of one source of a campaign exactly ``rows``."""
+    with _db() as conn:
+        conn.execute("DELETE FROM campaign_indicators WHERE campaign_uuid = ? AND event_uuid = ?",
+                     (campaign_uuid, event_uuid))
+        conn.executemany("INSERT OR REPLACE INTO campaign_indicators (campaign_uuid, event_uuid, type, value, to_ids, "
+                         "origin, comment, uuid) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                         [(campaign_uuid, event_uuid, r["type"], r["value"], int(r["to_ids"]), r["origin"], r["comment"],
+                           r.get("uuid", "")) for r in rows])
+
+
+def get_campaign_indicators(campaign_uuid: str) -> list[dict]:
+    try:
+        with _db() as conn:
+            rows = conn.execute("SELECT event_uuid, type, value, to_ids, origin, comment, uuid FROM campaign_indicators "
+                                "WHERE campaign_uuid = ? ORDER BY rowid", (campaign_uuid,)).fetchall()
+        return [{**dict(r), "to_ids": bool(r["to_ids"])} for r in rows]
+    except Exception as exc:
+        logger.warning("get_campaign_indicators failed for %s: %s", campaign_uuid, exc)
+        return []
+
+
+def campaign_indicator_matches(campaign_uuid: str) -> dict:
+    """The cached events with an indicator this campaign has too, as
+    {event uuid: [values]}, its own sources included."""
+    try:
+        with _db() as conn:
+            # A join would compare every pair: neither table has an index on the value.
+            rows = conn.execute("SELECT DISTINCT event_uuid, value FROM indicators WHERE value IN "
+                                "(SELECT value FROM campaign_indicators WHERE campaign_uuid = ?)",
+                                (campaign_uuid,)).fetchall()
+    except Exception as exc:
+        logger.warning("campaign_indicator_matches failed for %s: %s", campaign_uuid, exc)
+        return {}
+    found = {}
+    for r in rows:
+        found.setdefault(r["event_uuid"], []).append(r["value"])
+    return found
+
+
+def replace_campaign_proposals(campaign_uuid: str, proposals: list) -> None:
+    with _db() as conn:
+        conn.execute("DELETE FROM campaign_proposals WHERE campaign_uuid = ?", (campaign_uuid,))
+        conn.executemany("INSERT INTO campaign_proposals (campaign_uuid, proposal) VALUES (?, ?)",
+                         [(campaign_uuid, json.dumps(p)) for p in proposals])
+
+
+def get_campaign_proposals(campaign_uuid: str) -> list[dict]:
+    try:
+        with _db() as conn:
+            rows = conn.execute("SELECT id, proposal FROM campaign_proposals WHERE campaign_uuid = ? ORDER BY id",
+                                (campaign_uuid,)).fetchall()
+        return [{**json.loads(r["proposal"]), "id": r["id"]} for r in rows]
+    except Exception as exc:
+        logger.warning("get_campaign_proposals failed for %s: %s", campaign_uuid, exc)
+        return []
+
+
+def drop_campaign_proposal(campaign_uuid: str, proposal_id: int) -> None:
+    with _db() as conn:
+        conn.execute("DELETE FROM campaign_proposals WHERE campaign_uuid = ? AND id = ?", (campaign_uuid, proposal_id))
+
+
+def set_misp_version(address: str, version: str) -> None:
+    try:
+        with _db() as conn:
+            conn.execute("INSERT OR REPLACE INTO misp_versions (address, version) VALUES (?, ?)", (address, version))
+    except Exception as exc:
+        logger.warning("set_misp_version failed for %s: %s", address, exc)
+
+
+def get_misp_versions() -> dict:
+    """{address: version} of the MISP servers that were asked."""
+    try:
+        with _db() as conn:
+            return {r["address"]: r["version"] for r in conn.execute("SELECT address, version FROM misp_versions")}
+    except Exception as exc:
+        logger.warning("get_misp_versions failed: %s", exc)
+        return {}
+
+
+def forget_campaign(campaign_uuid: str) -> None:
+    """Drop what the cache has of a campaign profile that was deleted."""
+    with _db() as conn:
+        for table in ("campaign_events", "campaign_indicators", "campaign_proposals"):
+            conn.execute(f"DELETE FROM {table} WHERE campaign_uuid = ?", (campaign_uuid,))
 
 
 def get_flagged_uuids() -> set:

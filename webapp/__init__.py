@@ -243,6 +243,7 @@ def create_app():
     from webapp.routes.community import bp as community_bp
     from webapp.routes.vea import bp as vea_bp
     from webapp.routes.detection_eng import bp as detection_eng_bp
+    from webapp.routes.campaigns import bp as campaigns_bp
     from webapp.routes.daily_briefing import bp as daily_briefing_bp
     from webapp.routes.threat_landscape import bp as threat_landscape_bp
     from webapp.routes.api import bp as api_bp
@@ -268,6 +269,7 @@ def create_app():
     app.register_blueprint(flash_intel_bp)
     app.register_blueprint(vea_bp)
     app.register_blueprint(detection_eng_bp)
+    app.register_blueprint(campaigns_bp)
     app.register_blueprint(daily_briefing_bp)
     app.register_blueprint(threat_landscape_bp)
     app.register_blueprint(api_bp)

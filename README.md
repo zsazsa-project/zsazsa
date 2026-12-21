@@ -36,7 +36,7 @@ zsazsa follows the daily CTI workflow, from collection through triage and analys
 - **RFIs**: one-off requests from intake to closure, with an SLA, an owner and a linked PIR or GIR.
 - **Data collection**: the cached view of every source, where you triage events, enrich them, summarise them with AI and start a product.
 - **The analyser**: reads what you collected and drafts the daily threat briefing, flash intel alerts and vulnerability advisories for an analyst to review.
-- **Products**: flash intel alerts, vulnerability advisories, daily threat briefings, threat landscape reports, indicator feeds, threat actor profiles and detection engineering requests.
+- **Products**: flash intel alerts, vulnerability advisories, daily threat briefings, threat landscape reports, indicator feeds, threat actor profiles, campaign profiles and detection engineering requests.
 - **Statistics**: pipeline and program metrics, scope coverage, and a CTI-CMM maturity panel.
 - **Background jobs** and the **Pipeline** page: what is running, and afterwards what became of each event.
 
@@ -168,6 +168,20 @@ The infrastructure you observed goes in an indicator feed, and a profile can emb
 
 ![docs/x-threatactorprofile3.png](docs/x-threatactorprofile3.png)
 
+#### Campaign profile
+
+A **campaign profile** brings together the articles and MISP events that are about the same activity. Tick them on Data collection, found by hand, with a search or through the top words in titles, and choose **Start new campaign** or **Add to existing campaign** under **Create product**. A background job then reads each one for its context, its indicators, its CVEs and its dates. The events themselves are not changed: an article in a campaign can still go into an alert or a briefing, and an event in a campaign has a badge with its name.
+
+The **Overview** has the summary, a chart of when the activity was seen, and the malware and tools, techniques, threat actors, sectors and countries of all sources together. A name with a number comes from that many sources, a dashed one was added to the campaign by an analyst. The chart keeps two dates apart: when the activity was observed, from the first and last seen dates in MISP and the moments you add, and when it was reported on. The moments, and the dates the AI proposes, are listed below it. An article whose publication date is not known counts on the day it was collected, and the page says how many do.
+
+**Sources** shows which collection sources or publishers contribute most, and is where you rate each source on the `cti-evaluation:relevance` scale. That rating is for the campaign only. Tick several sources to remove them at once. Below it are events that share an indicator, a CVE or a name with the campaign, to add or dismiss. **Context and indicators** shows which source names what, adds context elements from the MISP galaxies or as free text, lists the indicators and the vulnerabilities, and has the download of the indicators as CSV, TSV, JSON or plain text. Untick a source above the indicators to hide the ones only it has; the downloads keep them. Values read from an article have to_ids off. **Look in the text** has the AI propose names and dates that are in no tag, each with the sentence it was read from; nothing counts until you add it.
+
+**Profile** has the written parts: executive summary, scope and scale, primary threat to the organisation, current status, top recommendations and target information. **Build with AI** saves the form and has the AI write the parts ticked under the arrow beside it, citing the sources by number. The empty parts and the AI drafts nobody changed are ticked; tick a part you wrote to have it written again after sources were added or removed. It reads all sources unless you untick some there, and reads more of a source the more relevant it is rated. A part it wrote is marked as an AI draft, and as edited once you change it. **Analysis** says how far the analysis is, Initial, Ongoing or Completed, and is the analysis field of the campaign's event in MISP. **Attributed to** takes threat actors from the galaxies, or a name of your own.
+
+A campaign starts with the TLP of its strictest source and cannot go below it. It is reviewed, approved and sent like the other products. Approving writes the indicators you kept to the campaign's own MISP event. An approved campaign is locked; **Reopen** puts it back to a draft, and approving it again sends it as an update. Flash intel alerts and vulnerability advisories can be linked to it, or started from it with its sources filled in.
+
+**MISP collections** keeps a collection of type Campaign for the campaign on each MISP server its sources come from, as a collection only holds what is on its own server. The **Collection** column on Sources and on Context and indicators has a box per server, in the colour of that server, and everything is ticked to begin with. The tab asks each server what it has, shows the events, context elements and indicators behind each bar, and says whether the collection is in sync. **Create collection** makes it, for your organisation only, and **Sync** adds and takes out what differs. Members other people added in MISP are left alone, and zsazsa never deletes a collection. MISP 2.5 keeps events and galaxy clusters in a collection; indicators and the analysis state need MISP 3, so until then the indicator boxes are kept and wait. A TLP:RED campaign only gets a collection on zsazsa's own MISP. The API key of a collection source needs the `perm_modify` permission for this.
+
 #### Threat landscape report
 
 A **threat landscape report** says what changed over a quarter or a year, after ENISA's threat landscape method. It is built from the events in the threat landscape queue, which analysts triage on its **dataset** page: relevance, Admiralty rating, threat type and classification per event, with the counts beside those of the previous published report and the coverage of the PIRs it answers. An event is triaged once it has all four, or is left out. A classification is a sector, place, actor or technique, or the affected assets, impact, motivation or mitigation, and when none of them applies, **None relevant** in the classification picker says so; each row says what it still lacks, the banner counts what is left, and **Only what needs triage** hides the rest. Clicking a story opens it in a side panel, as on Data collection, with Previous and Next to read through the dataset. The statistics below the table follow the triage as it changes, before it is saved.
@@ -234,7 +248,7 @@ zsazsa works with **OpenAI** and with a **local LLM** behind an OpenAI-compatibl
 
 ![docs/8-ai.png](docs/8-ai.png)
 
-The AI summarises reports, judges relevance for the analyser, writes briefing stories, drafts threat actor profiles, threat landscape reports and advisories, and checks alerts and advisories against their sources. MISP's [ai-connector](https://github.com/cudeso/ai-connector) module can summarise events on another MISP server. See [AI](#ai) under Configuration.
+The AI summarises reports, judges relevance for the analyser, writes briefing stories, drafts threat actor profiles, campaign profiles, threat landscape reports and advisories, and checks alerts and advisories against their sources. MISP's [ai-connector](https://github.com/cudeso/ai-connector) module can summarise events on another MISP server. See [AI](#ai) under Configuration.
 
 ### Asking zsazsa from an AI client
 
@@ -719,6 +733,8 @@ This tab lists the prompt files in `zsazsaprompts/`. Most features parse the ans
 | `daily_briefing_overlap` | Must keep returning the `summary` and `overlaps` JSON structure, with 1-based story indexes |
 | `daily_briefing_summary` | Must keep returning one plain paragraph |
 | `vea_draft`, `threat_actor_profile_draft`, `threat_landscape_trends`, `product_qa_review` | Must keep returning the JSON keys they list, as each fills a form field or panel |
+| `campaign_draft` | Must keep returning the JSON keys it is asked for, one per part of the profile it writes, with sources cited as `[1]` |
+| `campaign_context` | Must keep returning the `elements` and `moments` JSON lists, each item with its `source` number and the `quote` it was read from |
 | `split_report_stories` | Must keep returning the `stories` JSON list, each with the `start` block, `title` and `kind` |
 | `analyse_report_story` | Must keep returning the context fields it lists, each value with the `block` it was read from |
 
@@ -771,6 +787,7 @@ This tab has the tags zsazsa uses, each linking to its events in MISP. Everythin
 | `TAG_TLR` | Marks threat landscape reports |
 | `TAG_INDICATOR_FEED` | Marks indicator feeds |
 | `TAG_THREAT_ACTOR_PROFILE` | Marks threat actor profiles |
+| `TAG_CAMPAIGN` | Marks campaign profiles |
 | `TAG_DETECTION_ENG` | Marks detection engineering requests |
 | `SCRAPER_MARKER_TAG` | Identifies events from misp-scraper |
 | `TAG_COLLECTION_FOLLOWUP` | Flags collection items for analyst follow-up |
@@ -957,6 +974,7 @@ Each record is one MISP event, with its data in a custom MISP object. The object
 | Threat landscape report | zsazsa-threat-landscape-report, and a zsazsa-tlr-entry per event in its dataset |
 | Indicator feed | zsazsa-indicator-feed |
 | Threat actor profile | zsazsa-threat-actor-profile |
+| Campaign profile | zsazsa-campaign, and a zsazsa-campaign-source per source |
 | Detection engineering request | zsazsa-detection-eng-request |
 | Collection source | zsazsa-collection-source |
 | Imported threat report | zsazsa-report-document, with the PDF, what was read from it and the manifest of its stories as attachments |
@@ -975,6 +993,7 @@ TAG_BRIEFING     = zsazsa:ctiproduct="daily-briefing"
 TAG_TLR          = zsazsa:ctiproduct="threat-landscape-report"
 TAG_INDICATOR_FEED        = zsazsa:ctiproduct="indicator-feed"
 TAG_THREAT_ACTOR_PROFILE  = zsazsa:ctiproduct="threat-actor-profile"
+TAG_CAMPAIGN              = zsazsa:ctiproduct="campaign-profile"
 TAG_DETECTION_ENG         = zsazsa:ctiproduct="detection-eng-request"
 ```
 

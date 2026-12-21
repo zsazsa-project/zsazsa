@@ -1,0 +1,164 @@
+{% extends "campaigns/_layout.html" %}
+{% block tab %}
+{% if not locked %}{{ cp.picker_data(groups) }}{% endif %}
+{% set contexts = kinds | rejectattr(0, 'in', target_kinds) | list %}
+{% set targets = kinds | selectattr(0, 'in', target_kinds) | list %}
+<div class="row g-4">
+  <div class="col-lg-8">
+    <div class="card content-card mb-4 rise rise-1">
+      <div class="card-header d-flex justify-content-between align-items-center gap-2">
+        <span><i class="fas fa-align-left me-2"></i>Executive summary</span>
+        {% set from_ai = campaign.ai_sections + campaign.ai_edited %}
+        {% if from_ai %}<span class="cp-ai">{{ from_ai | length }} part{{ 's' if from_ai | length != 1 }} drafted with AI</span>{% endif %}
+      </div>
+      <div class="card-body">
+        {% if campaign.executive_summary %}<div class="md-body">{{ campaign.executive_summary | md }}</div>
+        {% else %}<p class="text-muted mb-0"><em>No summary yet.</em></p>{% endif %}
+        {% set empty = [] %}
+        {% for field, label in parts[1:] %}
+        {% if campaign[field] %}
+        <div class="fw-semibold small mt-3 mb-1">{{ label }}{% if field in from_ai %} <span class="cp-ai">AI draft</span>{% endif %}{% if field in campaign.ai_edited %} <span class="cp-ai cp-edited">Edited</span>{% endif %}</div>
+        <div class="md-body">{{ campaign[field] | md }}</div>
+        {% else %}{% set _ = empty.append(label | lower) %}{% endif %}
+        {% endfor %}
+        {% if empty and not locked %}
+        <p class="cp-note mt-3 mb-0">Still empty: {{ empty | join(', ') }}. <a href="{{ url_for('campaigns.profile', id=campaign.uuid) }}">Write or draft them</a></p>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="card content-card mb-4 rise rise-1" id="activity">
+      <div class="card-header d-flex justify-content-between align-items-center gap-2">
+        <span><i class="fas fa-chart-column me-2"></i>Activity</span>{{ cp.activity_key() }}
+      </div>
+      {{ cp.activity_body(campaign, activity, proposals, not locked) }}
+    </div>
+
+    <div class="card content-card mb-4 rise rise-2" id="context">
+      <div class="card-header d-flex justify-content-between align-items-center gap-2">
+        <span><i class="fas fa-layer-group me-2"></i>Context</span>
+        <a href="{{ url_for('campaigns.evidence', id=campaign.uuid) }}" class="cp-note">Who says what</a>
+      </div>
+      <div class="card-body">
+        {{ cp.context_groups(campaign, groups, contexts, proposals, not locked, 'overview') }}
+        {{ cp.key(proposals | selectattr('what', 'equalto', 'element') | list and not locked) }}
+      </div>
+    </div>
+
+    <div class="card content-card mb-4 rise rise-2">
+      <div class="card-header"><i class="fas fa-bullseye me-2"></i>Targets</div>
+      <div class="card-body">{{ cp.context_groups(campaign, groups, targets, proposals, not locked, 'overview') }}</div>
+    </div>
+  </div>
+
+  <div class="col-lg-4">
+    {% if not locked %}
+    <div class="card content-card mb-4 rise rise-1">
+      <div class="card-header"><i class="fas fa-gavel me-2"></i>Review</div>
+      <div class="card-body">
+        <form method="post" action="{{ url_for('campaigns.approve', id=campaign.uuid) }}" class="mb-2" data-busy="Publishing…"
+              data-submit-confirm="Approve and publish {{ campaign.cp_id }} as TLP:{{ campaign.tlp | upper }}? It goes out to its stakeholders.">{{ cp.token() }}
+          <button class="btn btn-success w-100" {% if not can_publish %}disabled title="Only users with MISP publish rights can approve and publish."{% elif not campaign.audience %}disabled title="Select a target audience on the Profile tab first."{% endif %}><i class="fas fa-check me-1"></i> Approve &amp; publish</button>
+        </form>
+        {% if can_publish and not campaign.audience %}<p class="cp-note">Select a target audience on the <a href="{{ url_for('campaigns.profile', id=campaign.uuid) }}">Profile tab</a> first.</p>{% endif %}
+        {% if campaign.review_state != 'rejected' %}
+        <form method="post" action="{{ url_for('campaigns.reject', id=campaign.uuid) }}">{{ cp.token() }}
+          <textarea name="reason" class="form-control form-control-sm mb-2" rows="2" placeholder="Rejection reason" aria-label="Rejection reason"></textarea>
+          <button class="btn btn-outline-danger w-100"><i class="fas fa-xmark me-1"></i> Reject</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="card content-card mb-4 rise rise-1">
+      <div class="card-header"><i class="fas fa-scale-balanced me-2"></i>Where it comes from</div>
+      <div class="card-body">
+        {% if campaign.sources %}<div id="cp-contribution" data-live>{{ cp.contribution_chart(contribution) }}</div>{% else %}<p class="text-muted mb-0"><em>No sources yet.</em></p>{% endif %}
+      </div>
+    </div>
+
+    <div class="card content-card mb-4 rise rise-2">
+      <div class="card-header"><i class="fas fa-newspaper me-2"></i>Sources by value</div>
+      <div class="card-body">
+        {% set order = namespace(list=[]) %}
+        {% for level in relevance_levels | reverse %}{% set order.list = order.list + (campaign.sources | selectattr('relevance', 'equalto', level) | list) %}{% endfor %}
+        {% for s in order.list + (campaign.sources | rejectattr('relevance', 'in', relevance_levels) | list) %}
+        <div class="cp-src">
+          <span class="cp-cite">{{ s.number }}</span>
+          <div style="min-width:0;">
+            <div class="text-truncate fw-semibold" title="{{ s.title }}">{{ s.title or 'No title' }}</div>
+            <div class="cp-note">{{ [s.source_label, s.publisher if s.publisher != s.source_label, (s.source_reliability ~ s.information_credibility)] | select | join(' · ') }}</div>
+          </div>
+          <span class="text-nowrap">{{ cp.rating(s.relevance, relevance_levels) }}</span>
+        </div>
+        {% endfor %}
+        <a class="cp-note" href="{{ url_for('campaigns.sources', id=campaign.uuid) }}">{{ 'All sources' if locked else 'Rate, add and remove sources' }}</a>
+      </div>
+    </div>
+
+    <div class="card content-card mb-4 rise rise-2">
+      <div class="card-header"><i class="fas fa-fingerprint me-2"></i>Indicators</div>
+      <div class="card-body">
+        {{ cp.type_chart(types) }}
+        <a class="cp-note d-inline-block mt-2" href="{{ url_for('campaigns.evidence', id=campaign.uuid) }}#indicators">All indicators</a>
+      </div>
+    </div>
+
+    <div class="card content-card mb-4 rise rise-3">
+      <div class="card-header"><i class="fas fa-bug me-2"></i>Vulnerabilities</div>
+      <div class="card-body small">
+        {% for v in cves[:8] %}
+        <div class="d-flex justify-content-between gap-2 py-1"><span><b>{{ v.cve }}</b> {{ v.title }}{% if v.kev %} <span class="badge text-bg-dark">known exploited</span>{% endif %}</span><span class="text-nowrap">{{ v.score or '' }}</span></div>
+        {% else %}<p class="mb-0 text-muted"><em>None of the sources names a CVE.</em></p>{% endfor %}
+        {% if cves | length > 8 %}<a class="cp-note" href="{{ url_for('campaigns.evidence', id=campaign.uuid) }}#vulnerabilities">All {{ cves | length }}</a>{% endif %}
+      </div>
+    </div>
+
+    <div class="card content-card mb-4 rise rise-3">
+      <div class="card-header"><i class="fas fa-link me-2"></i>Linked products</div>
+      <div class="card-body" id="cp-links" data-url="{{ url_for('campaigns.links', id=campaign.uuid) }}"><p class="text-muted mb-0">Loading…</p></div>
+    </div>
+
+    {% if locked or feedback %}
+    <div class="card content-card mb-4 rise rise-3">
+      <div class="card-header"><i class="fas fa-comment-dots me-2"></i>Feedback</div>
+      <div class="card-body">
+        {% for f in feedback %}
+        <div class="border rounded p-2 mb-2 small">
+          <div class="text-muted mb-1 d-flex justify-content-between gap-2"><span>{{ f.name }}</span>{% if f.created_at %}<span class="text-nowrap">{{ f.created_at.strftime('%Y-%m-%d %H:%M UTC') }}</span>{% endif %}</div>
+          <div class="md-body">{{ f.content | md }}</div>
+        </div>
+        {% else %}<p class="text-muted small"><em>No feedback recorded yet.</em></p>{% endfor %}
+        <form method="post" action="{{ url_for('campaigns.add_feedback', id=campaign.uuid) }}">{{ cp.token() }}
+          <input type="text" name="author" class="form-control form-control-sm mb-2" placeholder="Your name (optional)" aria-label="Your name">
+          <select name="rating" class="form-select form-select-sm mb-2" aria-label="Rating">
+            <option value="">- rating -</option>
+            {% for r in ['Very useful', 'Useful', 'Somewhat useful', 'Not useful'] %}<option>{{ r }}</option>{% endfor %}
+          </select>
+          <textarea name="comment" class="form-control form-control-sm mb-2" rows="3" placeholder="Comments or suggestions" aria-label="Comments"></textarea>
+          <button class="btn btn-sm btn-primary w-100"><i class="fas fa-paper-plane me-1"></i> Submit feedback</button>
+        </form>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+
+{% block tab_scripts %}
+{% include "campaigns/_picker_js.html" %}
+{% include "campaigns/_live_js.html" %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  var box = document.getElementById('cp-links');
+  fetch(box.dataset.url, {redirect: 'manual'}).then(zsazsaReadHtml).then(function(html) { box.innerHTML = html; })
+    .catch(function(err) {
+      var p = document.createElement('p');
+      p.className = 'text-danger mb-0';
+      p.textContent = 'Could not load the products: ' + zsazsaErrorText(err);
+      box.replaceChildren(p);
+    });
+});
+</script>
+{% endblock %}

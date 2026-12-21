@@ -1,0 +1,47 @@
+{# The parts of the indicator list that change with what it is narrowed to.
+   ``listing`` is _indicator_listing of the route. #}
+{% import "campaigns/_parts.html" as cp with context %}
+{% import "campaigns/_boxes.html" as bx with context %}
+
+{% macro types(listing) %}
+<div id="cp-ind-types" data-live>{{ cp.type_chart(listing.types) }}</div>
+{% endmacro %}
+
+{% macro views(campaign, listing) %}
+<span id="cp-ind-views" data-live class="d-flex flex-wrap gap-2">
+  {% for name, label, n in listing.views %}<a href="{{ url_for('campaigns.evidence', id=campaign.uuid, _anchor='indicators', **dict(listing.query, show=name or none)) }}" data-show="{{ name }}" class="btn btn-xs btn-{{ 'primary' if listing.view == name else 'outline-secondary' }}">{{ label }} {{ n }}</a>{% endfor %}
+  {% if listing.view %}<input type="hidden" name="show" value="{{ listing.view }}">{% endif %}
+  {% if listing.without %}<input type="hidden" name="without" value="{{ listing.without | join(',') }}">{% endif %}
+</span>
+{% endmacro %}
+
+{% macro rows(campaign, listing, locked) %}
+  <form method="post" id="cp-ind-rows" data-live action="{{ url_for('campaigns.choose_indicators', id=campaign.uuid, action='restore' if listing.view == 'left_out' else 'leave_out', **listing.query) }}" data-busy="Saving…">{{ cp.token() }}
+    {% if listing.total > listing.limit %}<p class="cp-note px-3 pt-2 mb-0">The first {{ listing.limit }} of {{ listing.total }}, those most sources name first. Search for the others; a download has all.</p>{% endif %}
+    {% if box_states.indicator and listing.view != 'left_out' %}{{ bx.legend(servers, box_states, 'indicator', 'One box for each server whose sources have the value.', locked, 'its sources have no indicators') }}{% endif %}
+    <div class="table-responsive">
+      <table class="table table-hover zsazsa-table mb-0" style="font-size:.8rem;">
+        <thead><tr>{% if not locked %}<th style="width:2rem;"><input type="checkbox" class="form-check-input" id="cp-all" aria-label="Select all"></th>{% endif %}<th>Value</th><th>Type</th><th>Sources</th><th>Collection</th><th>Origin</th><th>Context</th><th title="Whether a detection may use it">to_ids</th></tr></thead>
+        <tbody>
+          {% for i, off in listing.rows %}
+          <tr data-sources="{{ i.sources | join(' ') }}"{{ ' hidden' if off }}>
+            {% if not locked %}<td><input type="checkbox" class="form-check-input cp-tick" name="value" value="{{ i.value }}"{{ ' disabled' if off }} aria-label="Select {{ i.shown }}"></td>{% endif %}
+            <td class="cp-value">{{ i.shown }}</td>
+            <td><span class="badge text-bg-light">{{ i.type }}</span></td>
+            <td>{{ cp.cites(i.sources) }}</td>
+            <td>{{ bx.slots_of(slots('indicator', i), 'indicator', i.shown, locked, 'left out' if i.left_out else 'its server is not in the settings') }}</td>
+            <td class="cp-note">{{ 'MISP attribute' if 'attribute' in i.origins }}{{ ', ' if i.origins | length > 1 }}{{ 'read from the article' if 'article' in i.origins }}</td>
+            <td class="cp-note">{{ i.comment | truncate(120) }}</td>
+            <td>{% if i.to_ids %}<i class="fas fa-check text-success" title="yes"></i>{% else %}<span class="text-muted">no</span>{% endif %}</td>
+          </tr>
+          {% endfor %}
+          {% if not listing.total %}<tr><td colspan="8" class="text-muted p-3">No indicators{{ ' match' if listing.words or listing.view }}.</td></tr>{% endif %}
+        </tbody>
+      </table>
+    </div>
+    {% if listing.total and not locked %}
+    <div class="p-2 px-3"><button class="btn btn-sm btn-outline-secondary">{{ 'Put the ticked ones back' if listing.view == 'left_out' else 'Leave the ticked ones out' }}</button>
+      <span class="cp-note ms-2">On approval the ones that stay go on the campaign's MISP event.</span></div>
+    {% endif %}
+  </form>
+{% endmacro %}

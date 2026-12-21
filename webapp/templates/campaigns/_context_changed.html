@@ -1,0 +1,9 @@
+{# What else shows the context elements, after one was removed without loading
+   the page again. _live_js.html puts in place what is on the page. #}
+{% import "campaigns/_parts.html" as cp with context %}
+{{ cp.elements_kpi(groups) }}
+{{ cp.evidence_count(groups, kept) }}
+{{ cp.picker_data(groups) }}
+{{ cp.left_out_list(campaign, left_out) }}
+<div id="cp-contribution" data-live>{{ cp.contribution_chart(contribution) }}</div>
+{% include "campaigns/_matrix.html" %}

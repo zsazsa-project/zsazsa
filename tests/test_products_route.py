@@ -106,11 +106,11 @@ class ProductTypeMapping(unittest.TestCase):
 
     def test_a_product_type_without_a_page_is_left_alone(self):
         # The config page lets an admin add product types zsazsa has no page for.
-        self.assertEqual(product_type_tag_value("Campaign profile"), "Campaign profile")
-        self.assertEqual(product_type_label("Campaign profile"), "Campaign profile")
+        self.assertEqual(product_type_tag_value("Hunt support"), "Hunt support")
+        self.assertEqual(product_type_label("Hunt support"), "Hunt support")
         with self.app.test_request_context("/"):
             self.assertEqual(
-                product_detail_url("Campaign profile", "x", fallback_url="/fallback"),
+                product_detail_url("Hunt support", "x", fallback_url="/fallback"),
                 "/fallback",
             )
 

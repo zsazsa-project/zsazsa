@@ -246,6 +246,14 @@ def send_detection_eng_request_notification(der, markdown: str, channel_ids: lis
                            getattr(der, "tlp", ""))
 
 
+def send_campaign_profile_notification(campaign, markdown: str, channel_ids: list[str] | None = None) -> bool:
+    """Send a campaign profile to the given Mattermost channels."""
+    update = f" (update {campaign.update_number})" if campaign.update_number else ""
+    body = f"### :chess_pawn: {campaign.cp_id}: Campaign profile{update}\n{markdown}"
+    targets = _active_webhooks(channel_ids)
+    return _chunk_and_send(targets, body, f"campaign profile {campaign.cp_id}", campaign.tlp)
+
+
 def send_threat_landscape_report_notification(tlr, markdown: str, channel_ids: list[str] | None = None) -> bool:
     """Send a threat landscape report to the given Mattermost channels."""
     body = f"### :world_map: {getattr(tlr, 'tlr_id', '')}: Threat landscape report\n{markdown}"

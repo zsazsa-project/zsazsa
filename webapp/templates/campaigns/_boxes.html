@@ -1,0 +1,36 @@
+{# The boxes that say what goes in the MISP collections. A server has one colour
+   and one place in the column, on every tab. #}
+
+{% macro old_note(server) %}{{ server.name }} runs MISP {{ server.version }}, where a collection holds no indicators. The tick counts once it runs MISP 3.{% endmacro %}
+
+{% macro box(slot, kind, label, locked) %}
+{% set server = slot.server %}
+{% set waits = server.old and kind == 'indicator' %}
+<input type="checkbox" class="cp-box cp-s{{ server.colour }}{{ ' wait' if waits }}{{ ' stop' if server.stopped }}" autocomplete="off" data-server="{{ server.key }}" data-kind="{{ kind }}" data-key="{{ slot.key }}"{{ ' checked' if slot.ticked }}{{ ' disabled' if locked or server.stopped }} title="{% if server.stopped %}Not sent to {{ server.name }}: the campaign is TLP:RED{% elif waits %}{{ old_note(server) }}{% else %}In the collection on {{ server.name }}{% endif %}" aria-label="{{ label }} in the collection on {{ server.name }}">
+{% endmacro %}
+
+{# One place per server, with a dot for a server the record is not on. #}
+{% macro slots_of(slots, kind, label, locked, otherwise='') %}
+{% if slots | select | list %}
+<span class="cp-slots" style="--n: {{ slots | length }};">{% for slot in slots %}{% if slot %}{{ box(slot, kind, label, locked) }}{% else %}<i></i>{% endif %}{% endfor %}</span>
+{% else %}<span class="cp-note">{{ otherwise }}</span>{% endif %}
+{% endmacro %}
+
+{# Which colour is which server, with the box that ticks all of it. A server
+   with nothing of the kind is listed too, greyed out, saying why. #}
+{% macro legend(servers, states, kind, text, locked, nothing) %}
+<div class="cp-servers">
+  <b>Collection</b>
+  {% for server in servers %}
+  {% set state = states.get(kind, {}).get(server.key) %}
+  {% if not state %}
+  <label class="text-muted"><input type="checkbox" class="cp-box cp-s{{ server.colour }}" disabled aria-label="Nothing for {{ server.name }}">
+    {{ server.name }} <span class="cp-note">{{ nothing }}</span></label>
+  {% else %}
+  <label><input type="checkbox" class="cp-box cp-s{{ server.colour }}{{ ' wait' if server.old and kind == 'indicator' }}{{ ' stop' if server.stopped }}" autocomplete="off" data-server="{{ server.key }}" data-kind="{{ kind }}" data-state="{{ state }}"{{ ' checked' if state == 'on' }}{{ ' disabled' if locked or server.stopped }} title="All for {{ server.name }}">
+    {{ server.name }}{% if server.stopped %} <span class="tlp-badge tlp-red">TLP:RED, not sent</span>{% elif server.old and kind == 'indicator' %} <span class="cp-note">MISP {{ server.version }}, waits for MISP 3</span>{% endif %}</label>
+  {% endif %}
+  {% endfor %}
+  <span class="cp-note">{{ text }}</span>
+</div>
+{% endmacro %}
