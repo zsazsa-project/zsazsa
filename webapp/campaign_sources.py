@@ -2,10 +2,10 @@
 
 An article or event is added with what the collection cache knows of it. A
 background job then reads the event itself, for its indicators, its CVEs, the
-dates of its activity and its tags. A second job has the AI draft the empty
-parts of the profile, a third has it propose context and moments that are in
-no tag, each with the sentence it was read from, for the analyst to take or
-dismiss. The three never change what an analyst wrote.
+dates of its activity and its tags. A second job has the AI draft the parts
+of the profile the analyst ticks, a third has it propose context and moments
+that are in no tag, each with the sentence it was read from, for the analyst to
+take or dismiss. A part the analyst changes while the model is busy is kept.
 """
 
 import logging
@@ -349,12 +349,19 @@ def start_reading(campaign, event_uuids=None) -> dict:
 
 # ── What the AI makes of the text ────────────────────────────────────────────
 
+def _weight(source) -> int:
+    """A source's relevance as a number, 1 for very low to 5 for very high. One
+    that is not rated counts as moderate."""
+    return RELEVANCE.index(source.relevance) + 1 if source.relevance in RELEVANCE else 3
+
+
 def source_texts(campaign, numbers=None, log=lambda message: None) -> list:
     """The text of the sources the model reads, as (source, text), the ones
-    rated most relevant first. They share _AI_CHARS, and what a short source
-    leaves goes to the ones after it."""
+    rated most relevant first. They share _AI_CHARS by relevance, so a very
+    relevant source is cut short later than one of little relevance, and what a
+    short source leaves goes to the ones after it."""
     chosen = [s for s in campaign.sources if numbers is None or s.number in numbers]
-    chosen.sort(key=lambda s: (-(RELEVANCE.index(s.relevance) if s.relevance in RELEVANCE else 2), s.number))
+    chosen.sort(key=lambda s: (-_weight(s), s.number))
     texts, left = [], _AI_CHARS
     for i, source in enumerate(chosen):
         log(f"Reading {source.title or source.event_uuid}")
@@ -364,7 +371,8 @@ def source_texts(campaign, numbers=None, log=lambda message: None) -> list:
             continue
         blocks = [b["text"] for b in article_blocks(event) if not b["furniture"]]
         text = "\n".join(blocks) or misp_store.format_event_attributes_text(event)
-        text = text[:max(1000, left // (len(chosen) - i))]
+        share = left * _weight(source) // sum(_weight(s) for s in chosen[i:])
+        text = text[:max(1000, share)]
         if text.strip():
             texts.append((source, text))
             left = max(0, left - len(text))
@@ -374,7 +382,8 @@ def source_texts(campaign, numbers=None, log=lambda message: None) -> list:
 def _material(texts) -> str:
     return "\n\n".join(
         f"Source [{s.number}]: {s.title}\nPublished by: {s.publisher or s.source_label}\n"
-        f"Date: {s.published_date or s.event_date}\nRelevance to the campaign: {s.relevance or 'not rated'}\n\n{text}"
+        f"Date: {s.published_date or s.event_date}\n"
+        f"Relevance to the campaign: {(s.relevance or 'not rated').replace('-', ' ')}\n\n{text}"
         for s, text in texts)
 
 
@@ -399,35 +408,37 @@ def _checked_text(value, numbers) -> str:
     return _CITE.sub(lambda m: m.group(0) if int(m.group(1)) in numbers else "", value).strip()
 
 
-def draft_parts(campaign_uuid: str, numbers=None, log=lambda message: None) -> str:
-    """Have the AI draft the parts of the profile that are still empty."""
+def draft_parts(campaign_uuid: str, numbers, fields, log=lambda message: None) -> str:
+    """Have the AI draft the named parts of the profile from the numbered
+    sources, all of them for None. A part that has text is written again."""
     campaign = campaigns.get_campaign(campaign_uuid)
     if campaign is None:
         raise campaigns.CampaignError("This campaign profile is no longer in MISP.")
-    empty = [field for field, _label in PARTS if not getattr(campaign, field)]
-    if not empty:
-        raise campaigns.CampaignError("Every part has text. Empty the one you want drafted again and save first.")
+    wanted = [field for field, _label in PARTS if field in fields]
+    if not wanted:
+        raise campaigns.CampaignError("Tick the parts to write.")
     texts = source_texts(campaign, numbers, log)
     if not texts:
         raise campaigns.CampaignError("None of the sources has text to draft from.")
     log("The model writes the draft")
     elements = {campaign_overview.KIND_LABELS[kind]: [f"{e['code']} {e['name']}".strip() for e in group]
                 for kind, group in campaign_overview.context(campaign).items() if group}
-    answer = llm.draft_campaign(campaign.title, empty, elements, _organisation(), _material(texts))
+    answer = llm.draft_campaign(campaign.title, wanted, elements, _organisation(), _material(texts))
     read = {s.number for s, _text in texts}
-    drafted = {field: text for field in empty if (text := _checked_text(answer.get(field), read))}
+    drafted = {field: text for field in wanted if (text := _checked_text(answer.get(field), read))}
     if not drafted:
         raise campaigns.CampaignError("The model's answer could not be used. Try again; the log says what it answered.")
 
     def fill(now):
         # What an analyst wrote while the model was busy stays.
-        for field in [f for f in drafted if getattr(now, f)]:
+        for field in [f for f in drafted if getattr(now, f) != getattr(campaign, f)]:
             del drafted[field]
-        return {**drafted, "ai_sections": list(dict.fromkeys([*now.ai_sections, *drafted]))}
+        return {**drafted, "ai_sections": list(dict.fromkeys([*now.ai_sections, *drafted])),
+                "ai_edited": [f for f in now.ai_edited if f not in drafted]}
 
     campaigns.change(campaign_uuid, fill, report=True)
     if not drafted:
-        return "Every part was written while the model was busy, so nothing of its draft was kept."
+        return "Every part was changed while the model was busy, so nothing of its draft was kept."
     labels = dict(PARTS)
     return f"Drafted: {', '.join(labels[f].lower() for f in drafted)}. Check each part before you submit it."
 

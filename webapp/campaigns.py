@@ -13,6 +13,7 @@ webapp.campaign_sources reads the sources and webapp.campaign_overview sums
 them up.
 """
 
+import hashlib
 import json
 import logging
 import re
@@ -46,7 +47,7 @@ _TEXTS = ("title", "status", "tlp", "audience", "author", "review_state", "rejec
           "scope_scale", "primary_threat", "current_status", "recommendations", "targeting",
           "attribution_confidence", "linked_pir_uuid", "notes", "creator", "approved_by")
 _LISTS = ("attribution", "context", "left_out", "left_out_indicators", "moments", "linked_products", "ai_sections",
-          "dismissed_events")
+          "ai_edited", "dismissed_events")
 _NUMBERS = ("revision", "last_source_number")
 _FIELDS = ("cp_id", "cve_details", "collections", "analysis", *_TEXTS, *_LISTS, *_NUMBERS)
 
@@ -436,14 +437,25 @@ def field_errors(data) -> list:
     return errors
 
 
-def save_profile(uuid, data, drafts_shown=()):
-    """Store the profile form. A part the analyst rewrote is no longer an AI
-    draft. A part the AI filled in after the form was opened, so not one of
-    ``drafts_shown``, stays when the form has it empty."""
+def digest(text) -> str:
+    """A part of the profile as the form showed it, short enough for a hidden field."""
+    return hashlib.sha256((text or "").encode()).hexdigest()[:16]
+
+
+def save_profile(uuid, data, opened=None):
+    """Store the profile form. A part the analyst left as the form showed it
+    keeps what is stored, which the AI may have drafted while the form was open:
+    ``opened`` has the digest of each part when it was. An AI draft the analyst
+    changed is an edited one, until the part is emptied."""
+    opened = opened or {}
+
     def save(campaign):
-        kept = {f: getattr(campaign, f) for f in campaign.ai_sections if f not in drafts_shown and not data.get(f)}
+        kept = {f: getattr(campaign, f) for f, _label in campaign_overview.PARTS
+                if f in data and digest(data[f]) == opened.get(f)}
         wanted = {**data, **kept}
-        return {**wanted, "ai_sections": [f for f in campaign.ai_sections if wanted.get(f, "") == getattr(campaign, f)]}
+        drafts = [f for f in campaign.ai_sections if wanted.get(f, "") == getattr(campaign, f)]
+        edited = [f for f in (*campaign.ai_edited, *campaign.ai_sections) if f not in drafts and wanted.get(f)]
+        return {**wanted, "ai_sections": drafts, "ai_edited": list(dict.fromkeys(edited))}
 
     return change(uuid, save, report=True)
 

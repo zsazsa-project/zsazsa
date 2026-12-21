@@ -11,10 +11,10 @@
     <div class="row g-3">
       <div class="col-md-4"><div class="chart-label mb-1">MISP collection type</div>
         <div class="cp-ro"><i class="fas fa-bullseye" aria-hidden="true"></i>Campaign<i class="fas fa-lock lock" title="Always Campaign"></i></div></div>
-      <div class="col-md-4"><div class="chart-label mb-1">Name</div><div class="cp-ro"><span class="text-break">{{ campaign.title }}</span></div></div>
-      <div class="col-md-4"><div class="chart-label mb-1">Analysis</div><div class="cp-ro">{{ campaign.analysis }}</div>
+      <div class="col-md-4"><div class="chart-label mb-1">Name</div><div class="cp-ro"><span class="text-break">{{ campaign.title }}</span><i class="fas fa-lock lock" title="The name of the campaign, on the Profile tab"></i></div></div>
+      <div class="col-md-4"><div class="chart-label mb-1">Analysis</div><div class="cp-ro">{{ campaign.analysis }}<i class="fas fa-lock lock" title="Set on the Profile tab"></i></div>
         <div class="cp-note mt-1">From the Profile tab. MISP 3 has a field for it, on MISP 2.5 it is in the description.</div></div>
-      <div class="col-12"><div class="chart-label mb-1">Description</div><div class="cp-ro fw-normal"><span>{{ description }}</span></div>
+      <div class="col-12"><div class="chart-label mb-1">Description</div><div class="cp-ro fw-normal"><span>{{ description }}</span><i class="fas fa-lock lock" title="Written by zsazsa from the campaign"></i></div>
         <div class="cp-note mt-1">On MISP 2.5 followed by the analysis.</div></div>
     </div>
   </div>

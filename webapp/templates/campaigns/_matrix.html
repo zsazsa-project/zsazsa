@@ -1,7 +1,7 @@
 {# Who names which context element. Redrawn after one is removed. #}
 {% import "campaigns/_boxes.html" as bx with context %}
 <div id="cp-matrix" data-live>
-  {% if box_states.context %}{{ bx.legend(servers, box_states, 'context', 'One box for each server whose sources name the element.', locked) }}{% endif %}
+  {% if box_states.context %}{{ bx.legend(servers, box_states, 'context', 'One box for each server whose sources name the element.', locked, 'its sources name no element in a galaxy') }}{% endif %}
   <div class="table-responsive">
     <table class="cp-matrix">
       {# Only the numbers: the legend above says which source each one is. #}

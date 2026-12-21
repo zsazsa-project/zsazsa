@@ -24,8 +24,7 @@
             <span class="badge bg-{{ 'success' if campaign.status == 'active' else 'secondary' }}">{{ campaign.status }}</span></div>
           <h1>{{ campaign.title }}</h1>
           <div class="record-facts">
-            <div><span>First observed</span>{{ activity.first or '-' }}</div>
-            <div><span>Latest activity</span>{{ activity.latest or '-' }}</div>
+            {{ cp.observed(activity) }}
             <div><span>Last reported</span>{{ activity.reported_last or '-' }}</div>
             <div><span>Attribution</span>{{ campaign.attributed_to or '-' }}</div>
           </div>

@@ -124,6 +124,21 @@
 {# The publisher of a source, for a place with little room. #}
 {% macro from_where(s) %}{{ s.publisher or s.source_label or 'Unknown' }}{% endmacro %}
 
+{# What a moment changes: the dates in the banner and the Activity card. Put in
+   place again by _live_js.html after a moment is added or removed. #}
+{% macro observed(activity) %}
+<div id="cp-first-observed" data-live><span>First observed</span>{{ activity.first or '-' }}</div>
+<div id="cp-latest-activity" data-live><span>Latest activity</span>{{ activity.latest or '-' }}</div>
+{% endmacro %}
+
+{% macro activity_body(campaign, activity, proposals, editable) %}
+<div class="card-body" id="cp-activity" data-live>
+  {% if activity.chart %}{{ activity_chart(activity) }}{% endif %}
+  <p class="cp-note mt-2 mb-0">{{ activity_text(activity) }}</p>
+  {{ moments(campaign, proposals, editable) }}
+</div>
+{% endmacro %}
+
 {% macro moments(campaign, proposals=[], editable=False) %}
 {% set waiting = proposals | selectattr('what', 'equalto', 'moment') | list if editable else [] %}
 {% if campaign.moments or waiting %}

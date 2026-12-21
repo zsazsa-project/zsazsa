@@ -306,7 +306,8 @@ def profile(id):
         errors = campaigns.field_errors(entered)
         if not errors:
             try:
-                campaign = campaigns.save_profile(id, entered, request.form.getlist("draft_shown"))
+                opened = {field: request.form.get(f"opened_{field}") for field, _label in campaign_overview.PARTS}
+                campaign = campaigns.save_profile(id, entered, opened)
                 audit.record("update", "campaign", entity_id=id, entity_label=campaign.cp_id)
                 if "build" in request.form:
                     _build_with_ai(campaign)
@@ -326,19 +327,22 @@ def profile(id):
     return _page("campaigns/profile.html", campaign, campaigns.indicators(campaign), tab="profile",
                  tlp_levels=TLP_LEVELS, audiences=misp_store.FIA_AUDIENCES, statuses=campaigns.STATUSES,
                  analysis_states=campaigns.ANALYSIS, confidences=campaigns.CONFIDENCES,
-                 values=entered or vars(campaign), pirs=misp_store.list_selectable_pirs(campaign.linked_pir_uuid))
+                 values=entered or vars(campaign), pirs=misp_store.list_selectable_pirs(campaign.linked_pir_uuid),
+                 opened={field: campaigns.digest(getattr(campaign, field)) for field, _label in campaign_overview.PARTS})
 
 
 def _build_with_ai(campaign):
-    """Start drafting the empty parts from the sources ticked on the form, which
-    was just saved."""
+    """Start drafting the parts ticked on the form, which was just saved, from
+    the sources ticked there."""
     numbers = {int(n) for n in request.form.getlist("source") if n.isdecimal()}
-    if not numbers:
-        flash(f"{campaign.cp_id} saved. Tick at least one source to build from.", "warning")
+    fields = {f for f in request.form.getlist("part") if f in dict(campaign_overview.PARTS)}
+    if not numbers or not fields:
+        flash(f"{campaign.cp_id} saved. Tick at least one {'part to write' if numbers else 'source to build from'}.",
+              "warning")
         return
     campaign_sources.start(campaign_sources.DRAFT_ACTION, campaign,
-                           lambda log: campaign_sources.draft_parts(campaign.uuid, numbers, log),
-                           "drafting the empty parts")
+                           lambda log: campaign_sources.draft_parts(campaign.uuid, numbers, fields, log),
+                           "drafting the profile")
 
 
 # ── Sources ──────────────────────────────────────────────────────────────────
@@ -465,18 +469,40 @@ def _remove_element(id, key):
 
 @bp.route("/<string:id>/moments/<any(add, remove):action>", methods=["POST"])
 def moments(id, action):
-    form = request.form
-    if action == "remove":
-        return _changed(id, "Moment removed from the timeline",
-                        lambda: campaigns.drop_moment(id, *(form.get(f, "") for f in ("start", "end", "text"))),
-                        anchor="activity")
-    return _changed(id, "Moment added to the timeline", lambda: campaigns.add_moment(
-        id, form.get("start", ""), form.get("end", ""), form.get("text", "")), anchor="activity")
+    start, end, text = (request.form.get(f, "") for f in ("start", "end", "text"))
+
+    def work():
+        if action == "remove":
+            return campaigns.drop_moment(id, start, end, text)
+        return campaigns.add_moment(id, start, end, text)
+
+    what = "Moment removed from the timeline" if action == "remove" else "Moment added to the timeline"
+    if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+        return _activity_changed(id, what, work)
+    return _changed(id, what, work, anchor="activity")
+
+
+def _activity_changed(id, what, work):
+    """Change the moments for a page that stays open. Answers with what shows
+    them: the Activity card and the dates in the banner."""
+    try:
+        campaign = work()
+    except Exception as exc:
+        return _json_problem(exc, f"change {id}")
+    audit.record("update", "campaign", entity_id=id, entity_label=campaign.cp_id, details=what)
+    html = render_template("campaigns/_activity_changed.html", campaign=campaign,
+                           activity=campaign_overview.activity(campaign),
+                           proposals=collection_cache.get_campaign_proposals(id),
+                           editable=campaign.review_state != campaigns.APPROVED)
+    return jsonify({"ok": True, "html": html})
 
 
 @bp.route("/<string:id>/proposals/<int:number>/<any(take, dismiss):action>", methods=["POST"])
 def proposal(id, number, action):
     found = next((p for p in collection_cache.get_campaign_proposals(id) if p["id"] == number), None)
+    in_place = request.headers.get("X-Requested-With") == "XMLHttpRequest"
+    if found is None and in_place:
+        return jsonify({"ok": False, "error": "That proposal is no longer there."}), 400
     if found is None:
         flash("That proposal is no longer there.", "warning")
         tab = "campaigns.detail" if request.form.get("from") == "overview" else "campaigns.evidence"
@@ -502,8 +528,10 @@ def proposal(id, number, action):
         collection_cache.drop_campaign_proposal(id, number)
         return campaign
 
-    return _changed(id, "Proposal added to the campaign" if action == "take" else "Proposal dismissed", work,
-                    "campaigns.evidence", anchor="activity" if found["what"] == "moment" else "context")
+    what = "Proposal added to the campaign" if action == "take" else "Proposal dismissed"
+    if in_place and found["what"] == "moment":
+        return _activity_changed(id, what, work)
+    return _changed(id, what, work, "campaigns.evidence", anchor="activity" if found["what"] == "moment" else "context")
 
 
 @bp.route("/<string:id>/indicators/<any(leave_out, restore):action>", methods=["POST"])
@@ -868,8 +896,8 @@ def make(id, what):
     cve = request.args.get("cve", "")
     if cve:
         chosen = [s for s in chosen if cve in s.cves] or chosen
-    tokens = [f"{s.event_uuid}|{s.source_id}" for s in chosen]
     if not chosen:
         flash("The campaign has no sources yet.", "warning")
         return redirect(url_for("campaigns.detail", id=id))
+    tokens = [f"{s.event_uuid}|{s.source_id}" for s in chosen]
     return redirect(url_for("flash_intel.wizard_new" if what == "alert" else "vea.wizard_new", source=tokens))

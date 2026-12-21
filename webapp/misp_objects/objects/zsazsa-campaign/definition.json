@@ -161,6 +161,12 @@
             "description": "Written parts drafted by AI that no analyst checked yet (JSON list)",
             "disable_correlation": true
         },
+        "ai-edited": {
+            "misp-attribute": "text",
+            "ui-priority": 25,
+            "description": "Written parts drafted by AI that an analyst changed since (JSON list)",
+            "disable_correlation": true
+        },
         "dismissed-events": {
             "misp-attribute": "text",
             "ui-priority": 26,

@@ -4115,6 +4115,7 @@ button.scope-chip-remove { border: 0; background: none; color: inherit; line-hei
 .cp-proposal { margin-bottom: .6rem; padding: .55rem .7rem; border: 1px dotted var(--accent-purple); border-radius: 9px; font-size: .82rem; }
 .cp-ai { padding: .05rem .5rem; border: 1px solid color-mix(in srgb, var(--accent-purple) 40%, transparent); border-radius: 999px;
   color: var(--accent-purple); font-size: .7rem; font-weight: 600; }
+.cp-ai.cp-edited { border-color: var(--border-light); color: var(--text-muted); }
 .cp-part { margin-bottom: 1rem; border: 1px solid var(--border-light); border-radius: 10px; background: var(--card-bg); }
 .cp-part.drafted { border-color: color-mix(in srgb, var(--accent-purple) 50%, transparent); }
 .cp-part > header { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: space-between; padding: .5rem .8rem;
@@ -4154,6 +4155,7 @@ button.scope-chip-remove { border: 0; background: none; color: inherit; line-hei
 .cp-servers { display: flex; flex-wrap: wrap; gap: .3rem 1.1rem; align-items: center; padding: .55rem .8rem; border-bottom: 1px solid var(--border-faint); font-size: .78rem; }
 .cp-servers b { font-weight: 600; }
 .cp-servers label { display: inline-flex; gap: .4rem; align-items: center; margin: 0; cursor: pointer; }
+.cp-servers label.text-muted { cursor: default; }
 .cp-ro { display: flex; gap: .55rem; align-items: center; padding: .45rem .7rem; border: 1px solid var(--border-light); border-radius: 8px; background: var(--surface-muted); font-size: .88rem; font-weight: 600; }
 .cp-ro .lock { margin-left: auto; color: var(--text-muted); font-size: .75rem; }
 .cp-col h3 { display: flex; gap: .55rem; align-items: center; margin: 0; font-size: 1rem; font-weight: 700; }

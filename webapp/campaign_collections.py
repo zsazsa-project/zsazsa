@@ -61,16 +61,20 @@ def _before_misp3(version) -> bool:
 def servers(campaign) -> list:
     """The MISP servers of a campaign, zsazsa's own first, each with the numbers
     of the sources that are on it. Two sources in the settings with the same
-    address are one server. A source that is no longer in the settings has none."""
+    address are one server. A source that is no longer in the settings has none.
+    A server zsazsa made a collection on stays when no source is on it any more."""
     own = misp_store.misp_address(config.MISP_WEBAPP_URL)
     configured = {s["id"]: s for s in collection_cache._build_sources(with_manual=False)}
     versions = collection_cache.get_misp_versions()
     found = {}
 
+    def key_of_server(address):
+        return OWN if address == own else hashlib.sha256(address.encode()).hexdigest()[:12]
+
     def server(url, name, source_id=""):
         address = misp_store.misp_address(url)
         if address not in found:
-            key = OWN if address == own else hashlib.sha256(address.encode()).hexdigest()[:12]
+            key = key_of_server(address)
             stored = campaign.collections.get(key) or {}
             version = versions.get(address, "")
             found[address] = SimpleNamespace(
@@ -87,6 +91,12 @@ def servers(campaign) -> list:
         elif source.source_id in configured:
             src = configured[source.source_id]
             server(src["url"], src["label"], source.source_id).numbers.add(source.number)
+    # A server none of the sources is on any more keeps the collection zsazsa
+    # made there, so that a sync can still take out what it added.
+    for source_id, src in configured.items():
+        address = misp_store.misp_address(src["url"])
+        if address not in found and audit.for_entity(ENTITY, entity_id(campaign, key_of_server(address)), limit=1):
+            server(src["url"], src["label"], source_id)
     return list(found.values())
 
 
@@ -367,13 +377,13 @@ def _connect(server):
     return misp
 
 
-def entity_id(campaign, server) -> str:
-    return f"{campaign.uuid} {server.key}"
+def entity_id(campaign, key) -> str:
+    return f"{campaign.uuid} {key}"
 
 
 def last_synced(campaign, server):
     """The audit entry of the last time zsazsa wrote to the collection, or None."""
-    return next(iter(audit.for_entity(ENTITY, entity_id(campaign, server), limit=1)), None)
+    return next(iter(audit.for_entity(ENTITY, entity_id(campaign, server.key), limit=1)), None)
 
 
 def made_on(campaign, found) -> list:
@@ -383,7 +393,7 @@ def made_on(campaign, found) -> list:
 
 def running_sync(campaign, server):
     """The job making or syncing the collection on a server, if there is one."""
-    return job_store.in_flight_for(entity_id(campaign, server), ACTION)
+    return job_store.in_flight_for(entity_id(campaign, server.key), ACTION)
 
 
 def check(campaign, server, indicators) -> SimpleNamespace:
@@ -444,7 +454,7 @@ def sync(campaign_uuid, server_key, user, log=lambda message: None) -> str:
     found = members(campaign, campaigns.indicators(campaign), server)
 
     def record(action, details):
-        audit.record(action, ENTITY, entity_id=entity_id(campaign, server), entity_label=campaign.cp_id,
+        audit.record(action, ENTITY, entity_id=entity_id(campaign, server.key), entity_label=campaign.cp_id,
                      details=f"{server.name}: {details}", user=user)
 
     collection = read_collection(misp, uuid)
@@ -560,4 +570,4 @@ def start(campaign, server) -> dict:
     user = misp_session.current_user_email()
     return campaign_sources.start(
         ACTION, campaign, lambda log: sync(campaign.uuid, server.key, user, log),
-        f"the MISP collection on {server.name}", entity=entity_id(campaign, server))
+        f"the MISP collection on {server.name}", entity=entity_id(campaign, server.key))

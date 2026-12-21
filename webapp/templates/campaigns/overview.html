@@ -8,7 +8,8 @@
     <div class="card content-card mb-4 rise rise-1">
       <div class="card-header d-flex justify-content-between align-items-center gap-2">
         <span><i class="fas fa-align-left me-2"></i>Executive summary</span>
-        {% if campaign.ai_sections %}<span class="cp-ai">{{ campaign.ai_sections | length }} part{{ 's' if campaign.ai_sections | length != 1 }} drafted with AI</span>{% endif %}
+        {% set from_ai = campaign.ai_sections + campaign.ai_edited %}
+        {% if from_ai %}<span class="cp-ai">{{ from_ai | length }} part{{ 's' if from_ai | length != 1 }} drafted with AI</span>{% endif %}
       </div>
       <div class="card-body">
         {% if campaign.executive_summary %}<div class="md-body">{{ campaign.executive_summary | md }}</div>
@@ -16,7 +17,7 @@
         {% set empty = [] %}
         {% for field, label in parts[1:] %}
         {% if campaign[field] %}
-        <div class="fw-semibold small mt-3 mb-1">{{ label }}{% if field in campaign.ai_sections %} <span class="cp-ai">AI draft</span>{% endif %}</div>
+        <div class="fw-semibold small mt-3 mb-1">{{ label }}{% if field in from_ai %} <span class="cp-ai">AI draft</span>{% endif %}{% if field in campaign.ai_edited %} <span class="cp-ai cp-edited">Edited</span>{% endif %}</div>
         <div class="md-body">{{ campaign[field] | md }}</div>
         {% else %}{% set _ = empty.append(label | lower) %}{% endif %}
         {% endfor %}
@@ -30,11 +31,7 @@
       <div class="card-header d-flex justify-content-between align-items-center gap-2">
         <span><i class="fas fa-chart-column me-2"></i>Activity</span>{{ cp.activity_key() }}
       </div>
-      <div class="card-body">
-        {% if activity.chart %}{{ cp.activity_chart(activity) }}{% endif %}
-        <p class="cp-note mt-2 mb-0">{{ cp.activity_text(activity) }}</p>
-        {{ cp.moments(campaign, proposals, not locked) }}
-      </div>
+      {{ cp.activity_body(campaign, activity, proposals, not locked) }}
     </div>
 
     <div class="card content-card mb-4 rise rise-2" id="context">

@@ -18,7 +18,7 @@
 {% macro rows(campaign, listing, locked) %}
   <form method="post" id="cp-ind-rows" data-live action="{{ url_for('campaigns.choose_indicators', id=campaign.uuid, action='restore' if listing.view == 'left_out' else 'leave_out', **listing.query) }}" data-busy="Saving…">{{ cp.token() }}
     {% if listing.total > listing.limit %}<p class="cp-note px-3 pt-2 mb-0">The first {{ listing.limit }} of {{ listing.total }}, those most sources name first. Search for the others; a download has all.</p>{% endif %}
-    {% if box_states.indicator and listing.view != 'left_out' %}{{ bx.legend(servers, box_states, 'indicator', 'One box for each server whose sources have the value.', locked) }}{% endif %}
+    {% if box_states.indicator and listing.view != 'left_out' %}{{ bx.legend(servers, box_states, 'indicator', 'One box for each server whose sources have the value.', locked, 'its sources have no indicators') }}{% endif %}
     <div class="table-responsive">
       <table class="table table-hover zsazsa-table mb-0" style="font-size:.8rem;">
         <thead><tr>{% if not locked %}<th style="width:2rem;"><input type="checkbox" class="form-check-input" id="cp-all" aria-label="Select all"></th>{% endif %}<th>Value</th><th>Type</th><th>Sources</th><th>Collection</th><th>Origin</th><th>Context</th><th title="Whether a detection may use it">to_ids</th></tr></thead>

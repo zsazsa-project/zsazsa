@@ -223,6 +223,20 @@ class WhichServerHasWhat(CollectionCase):
 
 
 class OnMisp3(CollectionCase):
+    def test_a_server_whose_sources_all_left_is_emptied_of_what_zsazsa_added(self):
+        self.sync(self.other)
+        campaigns.remove_sources(self.uuid, [B])
+        self.campaign_now()
+        self.assertEqual((self.other.name, self.other.numbers), ("Partner MISP", set()))
+        self.assertEqual([step[0] for step in self.check(self.other).steps], ["out"] * 4)
+        self.assertIn("0 added, 4 taken out", self.sync(self.other))
+        self.assertEqual(self.held(self.partner), set())
+
+    def test_a_server_whose_sources_all_left_before_a_sync_is_not_listed(self):
+        campaigns.remove_sources(self.uuid, [B])
+        self.assertEqual([s.name for s in campaign_collections.servers(campaigns.get_campaign(self.uuid))],
+                         ["zsazsa MISP"])
+
     def test_a_sync_makes_the_collection_and_the_next_finds_nothing_to_do(self):
         self.assertIn("collection made, 4 added", self.sync(self.other))
         made = next(iter(self.partner.collections.values()))
@@ -372,6 +386,23 @@ class ThePages(CollectionCase):
         self.assertIn("in no galaxy", page.select_one(".cp-matrix").get_text())
         self.assertEqual(len(page.select("#cp-ind-rows td .cp-box")), 3)
         self.assertFalse([b for b in page.select(".cp-box") if b.has_attr("name")], "they are in other forms")
+
+    def test_a_server_with_nothing_of_a_kind_is_in_its_legend_greyed_out(self):
+        third = {"id": "third", "label": "Third MISP", "url": "https://third.example/", "api_key": "k"}
+        with mock.patch.object(config, "MISP_SERVERS", [*config.MISP_SERVERS, third]):
+            campaigns.add_sources(self.uuid, [base.source(C, source_id="third", title="Quiet")])
+
+            def legend(path, place):
+                return [(" ".join(label.get_text().split()), label.input.has_attr("data-server"))
+                        for label in self.page(f"{self.uuid}/{path}").select(f"{place} .cp-servers label")]
+
+            self.assertEqual(legend("evidence", "#cp-matrix"), [
+                ("zsazsa MISP", True), ("Partner MISP", True), ("Third MISP its sources name no element in a galaxy", False)])
+            self.assertEqual(legend("sources", ""), [("zsazsa MISP", True), ("Partner MISP", True), ("Third MISP", True)])
+
+    def test_every_field_of_the_collection_has_a_lock(self):
+        fields = self.page(f"{self.uuid}/collections").select(".cp-ro")
+        self.assertEqual([bool(f.select_one(".fa-lock[title]")) for f in fields], [True] * 4)
 
     def test_a_choice_is_kept_and_answers_with_the_boxes_for_all(self):
         answer = self.post(f"{self.uuid}/collections/choose", json={"changes": [

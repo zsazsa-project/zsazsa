@@ -30,9 +30,17 @@
           <button class="zs-pill" id="cp-build" name="build" value="1" data-busy="Saving…" data-ai-targets="" {% if job or not campaign.sources %}disabled data-off{% endif %}>
             <i class="fas fa-wand-magic-sparkles"></i>Build with AI</button>
           <button type="button" class="zs-pill dropdown-toggle" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" {% if not campaign.sources %}disabled{% endif %}>
-            <span id="cp-build-count"></span><span class="visually-hidden">Which sources to use</span></button>
+            <span id="cp-build-count"></span><span class="visually-hidden">Which parts to write, from which sources</span></button>
           <div class="dropdown-menu dropdown-menu-end p-2 cp-build-menu">
-            <div class="chart-label px-1 mb-1">Build from</div>
+            {# An empty part and an AI draft are written; text written by hand only when ticked. #}
+            <div class="chart-label px-1 mb-1">Write</div>
+            {% for field, label in parts %}
+            {% set drafted = field in campaign.ai_sections and values[field] == campaign[field] %}
+            {% set edited = field in campaign.ai_sections + campaign.ai_edited and not drafted %}
+            <label class="cp-use"><input type="checkbox" class="form-check-input" name="part" value="{{ field }}"{{ ' checked' if drafted or not values[field] }}>
+              <span>{{ label }}<span class="cp-note d-block">{{ 'AI draft' if drafted else 'AI draft, edited' if edited and values[field] else 'written by hand' if values[field] else 'empty' }}</span></span></label>
+            {% endfor %}
+            <div class="chart-label px-1 mb-1 mt-2">Build from</div>
             {% for s in campaign.sources %}
             <label class="cp-use"><input type="checkbox" class="form-check-input" name="source" value="{{ s.number }}" checked>
               <span><span class="cp-cite">{{ s.number }}</span> {{ s.title or 'No title' }}<span class="cp-note d-block">{{ cp.from_where(s) }} · {{ s.relevance | replace('-', ' ') ~ ' relevance' if s.relevance else 'not rated' }} · TLP:{{ s.tlp | upper }}</span></span></label>
@@ -41,12 +49,15 @@
         </div>
       </div>
       {% endif %}
-      {% for field in campaign.ai_sections %}<input type="hidden" name="draft_shown" value="{{ field }}">{% endfor %}
+      {# What each part was, so a draft the AI writes while the form is open is not saved over. #}
+      {% for field, _label in parts %}<input type="hidden" name="opened_{{ field }}" value="{{ opened[field] }}">{% endfor %}
       {% for field, label in parts %}
       {% set drafted = field in campaign.ai_sections and values[field] == campaign[field] %}
+      {% set edited = field in campaign.ai_sections + campaign.ai_edited and not drafted %}
       <section class="cp-part{{ ' drafted' if drafted }}" id="{{ field }}">
         <header><label for="cp-{{ field }}">{{ label }}</label>
-          {% if drafted %}<span class="cp-ai">AI draft</span>{% endif %}
+          {% if drafted or edited and values[field] %}<span class="d-flex gap-1"><span class="cp-ai">AI draft</span>
+            <span class="cp-ai cp-edited" data-saved="{{ 'yes' if field in campaign.ai_edited }}"{{ ' hidden' if not edited }}>Edited</span></span>{% endif %}
         </header>
         <div><textarea id="cp-{{ field }}" name="{{ field }}" data-markdown class="form-control" rows="{{ 6 if field == 'executive_summary' else 4 }}" placeholder="{{ hints[field] }}">{{ values[field] }}</textarea></div>
       </section>
@@ -127,25 +138,41 @@
   follow();
 })();
 (function() {
-  // Build with AI writes the parts without text. The outline shown on hover
-  // follows what is in the fields, as the form is saved before it starts.
+  // Build with AI writes the parts ticked in its menu, from the sources ticked
+  // there. The outline shown on hover follows the ticked parts.
   var button = document.getElementById('cp-build');
   if (!button) return;
-  var parts = Array.from(document.querySelectorAll('.cp-part textarea[data-markdown]'));
+  var parts = Array.from(document.querySelectorAll('#cp-form input[name="part"]'));
   var boxes = Array.from(document.querySelectorAll('#cp-form input[name="source"]'));
   var off = button.hasAttribute('data-off');
   function update() {
-    var empty = parts.filter(function(t) { return !t.value.trim(); });
+    var writing = parts.filter(function(b) { return b.checked; });
     var ticked = boxes.filter(function(b) { return b.checked; }).length;
-    button.dataset.aiTargets = empty.map(function(t) { return '#' + t.name; }).join(', ');
-    button.disabled = off || !empty.length || !ticked;
+    button.dataset.aiTargets = writing.map(function(b) { return '#' + b.value; }).join(', ');
+    button.disabled = off || !writing.length || !ticked;
     document.getElementById('cp-build-count').textContent = ticked === boxes.length ? '' : ticked + ' of ' + boxes.length + ' ';
-    document.getElementById('cp-build-note').textContent = off ? '' : !empty.length
-      ? 'Every part has text. Empty the one you want written again.' : !ticked ? 'Tick at least one source.' : '';
+    document.getElementById('cp-build-note').textContent = off ? '' : !writing.length
+      ? 'Tick a part to write.' : !ticked ? 'Tick at least one source.' : '';
   }
+  // A part typed in is the analyst's, so the draft leaves it unless ticked again.
+  document.querySelectorAll('.cp-part textarea[data-markdown]').forEach(function(t) {
+    t.addEventListener('input', function() {
+      parts.filter(function(b) { return b.value === t.name; }).forEach(function(b) { b.checked = false; });
+    }, {once: true});
+  });
   document.getElementById('cp-form').addEventListener('input', update);
   update();
   {% if job and job.action == 'campaign-draft' %}zsazsaAiTargets(button, true);{% endif %}
+})();
+(function() {
+  // An AI draft says it was edited as soon as its text is not what was saved.
+  document.querySelectorAll('.cp-part').forEach(function(part) {
+    var badge = part.querySelector('.cp-edited'), text = part.querySelector('textarea');
+    if (!badge || !text) return;
+    text.addEventListener('input', function() {
+      badge.hidden = !badge.dataset.saved && text.value === text.defaultValue;
+    });
+  });
 })();
 </script>
 {% endblock %}

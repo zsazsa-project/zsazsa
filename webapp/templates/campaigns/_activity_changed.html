@@ -1,0 +1,5 @@
+{# The activity after a moment was added or removed without loading the page
+   again. _live_js.html puts in place what is on the page. #}
+{% import "campaigns/_parts.html" as cp with context %}
+{{ cp.observed(activity) }}
+{{ cp.activity_body(campaign, activity, proposals, editable) }}

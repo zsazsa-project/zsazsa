@@ -1,6 +1,6 @@
-{# Removing a context element without loading the page again, and what the
-   fragments of a campaign need: an element with data-live is replaced by the
-   one with the same id in a fragment. #}
+{# Removing a context element or changing a moment without loading the page
+   again, and what the fragments of a campaign need: an element with data-live
+   is replaced by the one with the same id in a fragment. #}
 <script>
 var cpSwap = function(html) {
   new DOMParser().parseFromString(html, 'text/html').querySelectorAll('[data-live]').forEach(function(fresh) {
@@ -52,4 +52,30 @@ var cpSwap = function(html) {
   });
   window.addEventListener('beforeunload', function(e) { if (busy) e.preventDefault(); });
 })();
+// A moment added, removed, or taken from the proposals changes only the
+// Activity card and the dates in the banner, so only those are drawn again.
+document.addEventListener('submit', function(e) {
+  var form = e.target;
+  if (e.defaultPrevented || !form.closest('#cp-activity')) return;
+  e.preventDefault();
+  var adding = form.closest('details'), buttons = form.querySelectorAll('button');
+  var button = e.submitter || buttons[0], label = button.textContent;
+  buttons.forEach(function(b) { b.disabled = true; });
+  if (form.dataset.busy) button.textContent = form.dataset.busy;
+  fetch(form.action, {method: 'POST', redirect: 'manual', body: new FormData(form), headers: {'X-Requested-With': 'XMLHttpRequest'}})
+    .then(zsazsaReadJson).then(function(data) {
+      if (!data.ok) throw new Error(data.error);
+      cpSwap(data.html);
+      // Ready for the next moment.
+      if (adding) {
+        var again = document.querySelector('#cp-activity details');
+        again.open = true;
+        again.querySelector('input').focus();
+      }
+    }).catch(function(err) {
+      buttons.forEach(function(b) { b.disabled = false; });
+      if (form.dataset.busy) button.textContent = label;
+      zsazsaWarn('The timeline was not changed: ' + zsazsaErrorText(err));
+    });
+}, true);
 </script>

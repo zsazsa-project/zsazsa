@@ -50,7 +50,7 @@
     </span>
     {% endif %}
   </div>
-  {% if box_states.event %}{{ bx.legend(servers, box_states, 'event', 'Ticks all of a server at once. A source goes in the collection of the server its event is on.', locked) }}{% endif %}
+  {% if box_states.event %}{{ bx.legend(servers, box_states, 'event', 'Ticks all of a server at once. A source goes in the collection of the server its event is on.', locked, 'no source is on it') }}{% endif %}
   <div class="table-responsive">
     <table class="table zsazsa-table mb-0" style="font-size:.82rem;">
       <thead><tr>{% if not locked and campaign.sources %}<th style="width:2rem;"><input type="checkbox" class="form-check-input" id="cp-select-all" aria-label="Select all sources"></th>{% endif %}<th></th><th>Title</th><th>Came from</th><th>Collection</th><th>TLP</th><th title="Admiralty scale">Reliability</th><th>Published</th><th class="text-end">Context</th><th class="text-end">Indicators</th><th>Relevance to this campaign</th><th></th></tr></thead>

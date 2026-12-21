@@ -256,14 +256,28 @@ class TheRecord(CampaignCase):
 
     def test_a_part_the_ai_drafted_while_the_form_was_open_is_not_lost(self):
         campaign = self.campaign()
+        # The form was opened with no summary and with the status as the AI drafted it.
+        opened = {"executive_summary": campaigns.digest(""), "current_status": campaigns.digest("Going on.")}
         campaigns.change(campaign.uuid, {"executive_summary": "Drafted.", "current_status": "Going on.",
                                          "ai_sections": ["executive_summary", "current_status"]})
         form = {"title": "ARTEX", "executive_summary": "", "current_status": ""}
-        saved = campaigns.save_profile(campaign.uuid, form, drafts_shown=["current_status"])
+        saved = campaigns.save_profile(campaign.uuid, form, opened)
         self.assertEqual((saved.executive_summary, saved.current_status), ("Drafted.", ""))
         self.assertEqual(saved.ai_sections, ["executive_summary"])
-        saved = campaigns.save_profile(campaign.uuid, {"executive_summary": "Rewritten."}, ["executive_summary"])
+        saved = campaigns.save_profile(campaign.uuid, {"executive_summary": "Rewritten."},
+                                       {"executive_summary": campaigns.digest("Drafted.")})
         self.assertEqual(saved.ai_sections, [])
+
+    def test_an_ai_draft_that_is_changed_is_an_edited_one_until_it_is_emptied(self):
+        uuid = campaigns.change(self.campaign().uuid, {"executive_summary": "Drafted.", "targeting": "Drafted too.",
+                                                       "ai_sections": ["executive_summary", "targeting"]}).uuid
+        form = {"title": "ARTEX", "executive_summary": "Rewritten.", "targeting": "Drafted too."}
+        saved = campaigns.save_profile(uuid, form)
+        self.assertEqual((saved.ai_sections, saved.ai_edited), (["targeting"], ["executive_summary"]))
+        saved = campaigns.save_profile(uuid, {**form, "executive_summary": "Again."})
+        self.assertEqual((saved.ai_sections, saved.ai_edited), (["targeting"], ["executive_summary"]))
+        saved = campaigns.save_profile(uuid, {**form, "executive_summary": ""})
+        self.assertEqual((saved.ai_sections, saved.ai_edited), (["targeting"], []))
 
 
 class TheReview(CampaignCase):
@@ -695,23 +709,59 @@ class WhatTheAiMakes(CampaignCase):
         with mock.patch.object(campaign_sources, "source_texts", return_value=[(sources[0], "text")]), \
              mock.patch.object(campaign_sources, "_organisation", return_value=""), \
              mock.patch("analyser.llm.draft_campaign", return_value=answer):
-            self.assertIn("Drafted: top recommendations.", campaign_sources.draft_parts(uuid))
+            parts = {"executive_summary", "recommendations", "targeting"}
+            self.assertIn("Drafted: top recommendations.", campaign_sources.draft_parts(uuid, None, parts))
         campaign = campaigns.get_campaign(uuid)
         self.assertEqual((campaign.executive_summary, campaign.targeting), ("", ""))
         self.assertEqual(campaign.recommendations, "- Block it [1]\n- Patch")
 
-    def test_a_draft_fills_only_empty_parts_and_cites_only_real_sources(self):
+    def test_a_draft_writes_only_the_parts_asked_and_cites_only_real_sources(self):
         uuid = campaigns.change(self.campaign().uuid, {"scope_scale": "Mine."}).uuid
         campaign = campaigns.get_campaign(uuid)
         answer = {"executive_summary": "Groups use it. [1] [7]", "scope_scale": "Other."}
         with mock.patch.object(campaign_sources, "source_texts", return_value=[(campaign.sources[0], "text")]), \
              mock.patch.object(campaign_sources, "_organisation", return_value=""), \
              mock.patch("analyser.llm.draft_campaign", return_value=answer) as asked:
-            campaign_sources.draft_parts(uuid)
+            campaign_sources.draft_parts(uuid, None, {"executive_summary"})
+            with self.assertRaises(CampaignError):
+                campaign_sources.draft_parts(uuid, None, set())
+        self.assertEqual(asked.call_count, 1)
         self.assertNotIn("scope_scale", asked.call_args.args[1])
         campaign = campaigns.get_campaign(uuid)
         self.assertEqual((campaign.executive_summary, campaign.scope_scale), ("Groups use it. [1]", "Mine."))
         self.assertEqual(campaign.ai_sections, ["executive_summary"])
+
+    def test_the_sources_share_the_text_by_their_relevance(self):
+        campaign = self.campaign(source(A, relevance="very-high"), source(B, relevance="low"), source(C))
+        letters = {A: "a", B: "b", C: "c"}
+        with mock.patch.object(campaign_sources, "_AI_CHARS", 12_000), \
+             mock.patch.object(campaign_sources, "_fetch", side_effect=lambda s: (s.event_uuid, False, "")), \
+             mock.patch.object(campaign_sources, "article_blocks",
+                               side_effect=lambda uuid: [{"text": letters[uuid] * 20_000, "furniture": False}]):
+            texts = campaign_sources.source_texts(campaign)
+        # Very high counts 5, not rated 3 and low 2, each of what the ones before it left.
+        self.assertEqual([(s.event_uuid, len(text)) for s, text in texts], [(A, 6000), (C, 3600), (B, 2400)])
+        material = campaign_sources._material(texts)
+        self.assertIn("Relevance to the campaign: very high", material)
+        self.assertIn("Relevance to the campaign: not rated", material)
+
+    def test_a_part_with_text_is_drafted_again_unless_it_changes_meanwhile(self):
+        uuid = campaigns.change(self.campaign().uuid, {"executive_summary": "Old draft.", "scope_scale": "Old scope.",
+                                                       "ai_edited": ["executive_summary"]}).uuid
+        campaign = campaigns.get_campaign(uuid)
+
+        def answer(*_args):
+            campaigns.change(uuid, {"scope_scale": "Mine."})
+            return {"executive_summary": "New summary. [1]", "scope_scale": "New scope. [1]"}
+
+        with mock.patch.object(campaign_sources, "source_texts", return_value=[(campaign.sources[0], "text")]), \
+             mock.patch.object(campaign_sources, "_organisation", return_value=""), \
+             mock.patch("analyser.llm.draft_campaign", side_effect=answer) as asked:
+            campaign_sources.draft_parts(uuid, None, {"executive_summary", "scope_scale"})
+        self.assertEqual(asked.call_args.args[1], ["executive_summary", "scope_scale"])
+        campaign = campaigns.get_campaign(uuid)
+        self.assertEqual((campaign.executive_summary, campaign.scope_scale), ("New summary. [1]", "Mine."))
+        self.assertEqual((campaign.ai_sections, campaign.ai_edited), (["executive_summary"], []))
 
 
 class PageCase(CampaignCase):
@@ -1058,6 +1108,39 @@ class ThePages(PageCase):
         campaigns.approve(uuid)
         self.assertEqual(remove().status_code, 400)
 
+    def test_a_moment_is_changed_without_loading_the_page_again(self):
+        uuid = self.full()
+
+        def send(path, data=None):
+            return self.client.post(f"/products/campaigns/{uuid}/{path}", data=data or {},
+                                    headers={"X-CSRF-Token": "test-token", "X-Requested-With": "XMLHttpRequest"})
+
+        def fresh(path, data=None):
+            return BeautifulSoup(send(path, data).get_json()["html"], "html.parser")
+
+        added = fresh("moments/add", {"start": "2025-01-15", "text": "Earliest use"})
+        self.assertIn("Earliest use", added.find(id="cp-activity").get_text())
+        self.assertIn("2025-01-15", added.find(id="cp-first-observed").get_text())
+        self.assertIn("First seen", added.select_one(".cp-moments li.ai").get_text())
+        item = next(li for li in added.select(".cp-moments li") if "Earliest use" in li.get_text())
+        removed = fresh("moments/remove", {i["name"]: i["value"] for i in item.find_all("input")})
+        self.assertNotIn("Earliest use", removed.find(id="cp-activity").get_text())
+        self.assertNotIn("2025-01-15", removed.find(id="cp-first-observed").get_text())
+
+        moment = next(p for p in collection_cache.get_campaign_proposals(uuid) if p["what"] == "moment")
+        taken = fresh(f"proposals/{moment['id']}/take", {"from": "overview"})
+        self.assertFalse(taken.select(".cp-moments li.ai"))
+        self.assertIn("First seen", [m["text"] for m in campaigns.get_campaign(uuid).moments])
+        self.assertEqual(self.recorded.call_count, 3)
+
+        refused = send("moments/add", {"start": "soon", "text": "Later"})
+        self.assertEqual((refused.status_code, refused.get_json()["ok"]), (400, False))
+        self.assertEqual(send(f"proposals/{moment['id']}/take").status_code, 400)
+        ids = {tag["id"] for tag in self.page(uuid).select("[data-live]")}
+        self.assertTrue({"cp-activity", "cp-first-observed", "cp-latest-activity"} <= ids)
+        campaigns.approve(uuid)
+        self.assertEqual(send("moments/add", {"start": "2025-02", "text": "Late"}).status_code, 400)
+
     def test_the_profile_form_saves_and_says_what_is_wrong(self):
         uuid = self.full()
         form = {"title": "ARTEX 2", "status": "dormant", "analysis": "Ongoing", "tlp": "clear", "audience": ["SOC", "Other"], "current_status": "Quiet."}
@@ -1103,13 +1186,57 @@ class ThePages(PageCase):
         form = {"title": "ARTEX", "status": "active", "analysis": "Initial", "tlp": "green", "current_status": "Quiet.", "build": "1"}
         with mock.patch.object(campaign_sources, "start") as start, \
                 mock.patch.object(campaign_sources, "draft_parts") as draft:
-            self.post(f"{uuid}/profile", form)
+            self.post(f"{uuid}/profile", {**form, "part": ["targeting"]})
+            self.post(f"{uuid}/profile", {**form, "source": ["2"], "part": ["nonsense"]})
             start.assert_not_called()
-            self.post(f"{uuid}/profile", {**form, "source": ["2"]})
+            self.post(f"{uuid}/profile", {**form, "source": ["2"], "part": ["targeting", "current_status"]})
             start.assert_called_once()
             start.call_args.args[2]("log")
-        draft.assert_called_once_with(uuid, {2}, "log")
+        draft.assert_called_once_with(uuid, {2}, {"targeting", "current_status"}, "log")
         self.assertEqual(campaigns.get_campaign(uuid).current_status, "Quiet.")
+
+    def test_the_build_menu_ticks_the_empty_parts_and_the_ai_drafts(self):
+        uuid = campaigns.change(self.full(), {"targeting": "Mine."}).uuid
+        page = self.page(f"{uuid}/profile")
+        ticked = {box["value"] for box in page.select('input[name="part"]') if box.has_attr("checked")}
+        self.assertEqual(ticked, {f for f, _label in campaign_overview.PARTS} - {"targeting"})
+        self.assertNotIn("Every part has text", page.get_text())
+
+    def test_a_part_drafted_again_while_the_form_was_open_is_not_saved_over(self):
+        uuid = campaigns.change(self.full(), {"targeting": "Old draft.",
+                                              "ai_sections": ["executive_summary", "targeting"]}).uuid
+        form = self.page(f"{uuid}/profile").find(id="cp-form")
+        data = {"title": "ARTEX", "status": "active", "analysis": "Initial", "tlp": "green", "scope_scale": "Mine."}
+        for hidden in form.select('input[type="hidden"]'):
+            data.setdefault(hidden["name"], []).append(hidden["value"])
+        data.update({t["name"]: t.get_text() for t in form.find_all("textarea") if t["name"] not in data})
+        campaigns.change(uuid, {"targeting": "New draft."})
+        self.post(f"{uuid}/profile", data)
+        campaign = campaigns.get_campaign(uuid)
+        self.assertEqual((campaign.targeting, campaign.scope_scale), ("New draft.", "Mine."))
+        self.assertEqual((campaign.ai_sections, campaign.ai_edited), (["executive_summary", "targeting"], []))
+        # What the analyst typed over it is theirs.
+        self.post(f"{uuid}/profile", {**data, "targeting": "Analyst."})
+        campaign = campaigns.get_campaign(uuid)
+        self.assertEqual((campaign.targeting, campaign.ai_edited), ("Analyst.", ["targeting"]))
+
+    def test_an_edited_ai_draft_says_so_beside_its_ai_draft_badge(self):
+        uuid = campaigns.change(self.full(), {"targeting": "Mine.", "ai_edited": ["targeting"]}).uuid
+        page = self.page(f"{uuid}/profile")
+
+        def badges(field):
+            return [(b.get_text(), b.has_attr("hidden")) for b in page.find(id=field).select("header .cp-ai")]
+
+        self.assertEqual(badges("executive_summary"), [("AI draft", False), ("Edited", True)])
+        self.assertEqual(badges("targeting"), [("AI draft", False), ("Edited", False)])
+        self.assertEqual(badges("scope_scale"), [])
+        box = page.find("input", attrs={"name": "part", "value": "targeting"})
+        self.assertFalse(box.has_attr("checked"))
+        self.assertIn("AI draft, edited", box.parent.get_text())
+        overview = self.page(uuid)
+        self.assertIn("2 parts drafted with AI", overview.get_text())
+        targeting = next(d for d in overview.select("div.fw-semibold") if "Target information" in d.get_text())
+        self.assertEqual([b.get_text() for b in targeting.select(".cp-ai")], ["AI draft", "Edited"])
 
     def test_approving_and_everything_that_sends_needs_publish_rights(self):
         uuid = self.full()
