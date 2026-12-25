@@ -57,6 +57,7 @@ def from_cache(events) -> tuple:
     """The (uuid, source id) pairs as sources of a campaign, with what the
     collection cache has of them, and the ones Data collection does not list."""
     labels = collection_cache.source_labels()
+    reliabilities = misp_store.collection_source_reliabilities()
     cached = {(row["uuid"], row["source_id"]): row
               for row in collection_cache.get_events_by_uuids([uuid for uuid, _ in events])}
     found, unknown = {}, []
@@ -65,23 +66,13 @@ def from_cache(events) -> tuple:
         if row is None:
             unknown.append(uuid or "an event")
             continue
-        ratings = misp_store.context_from_tags(row["tags"])
-        rated = ratings["cti_evaluation"].get("relevance", "")
         found.setdefault(uuid, {
             "event_uuid": uuid, "source_id": source_id,
             "source_label": collection_cache.source_label(source_id, labels), "title": row["info"] or "",
-            "event_date": row["date"] or "", "tlp": collection_cache.event_tlp(row["tags"]),
-            "source_reliability": ratings["source_reliability"],
-            "information_credibility": ratings["information_credibility"],
-            "relevance": rated if rated in RELEVANCE else "",
+            "event_date": row["date"] or "", **misp_store.source_assessment(row, reliabilities),
             "context": campaign_overview.context_from_tags(row["tags"]),
-            "cves": _cves(row.get("vulnerability_ids") or []),
         })
     return list(found.values()), unknown
-
-
-def _cves(values) -> list:
-    return list(dict.fromkeys(v.upper() for v in values if CVE_RE.fullmatch(v or "")))
 
 
 # ── Reading an event ─────────────────────────────────────────────────────────
@@ -218,7 +209,7 @@ def read_event(event, is_misp: bool, extraction=None) -> tuple:
         "publisher": org if is_misp else _host(url) or org, "tlp": collection_cache.event_tlp(tags),
         "source_reliability": ratings["source_reliability"],
         "information_credibility": ratings["information_credibility"],
-        "context": context, "cves": _cves([c.strip() for c in cves]),
+        "context": context, "cves": misp_store.cve_ids([c.strip() for c in cves]),
         "observed": _observed(event), "indicator_count": min(len(rows), MAX_INDICATORS),
         "capped": len(rows) > MAX_INDICATORS, "read_at": campaigns.now(), "read_error": "",
     }, rows[:MAX_INDICATORS]

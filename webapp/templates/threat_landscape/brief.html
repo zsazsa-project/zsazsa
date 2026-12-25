@@ -53,7 +53,7 @@
 <div class="section-heading">Threat ranking</div>
 <div class="section-box">
   <table class="grid-table">
-    <tr><th style="width:30%;">Threat</th><th style="width:20%;">Events</th><th style="width:13%;">High relevance</th><th>Why</th></tr>
+    <tr><th style="width:30%;">Threat</th><th style="width:20%;">Sources</th><th style="width:13%;">High relevance</th><th>Why</th></tr>
     {% for r in ranking[:8] %}
     <tr>
       <td><b>{{ r.name }}</b></td>
@@ -67,7 +67,7 @@
 {% endif %}
 
 {% if 'threat_types' in shown %}
-<div class="section-heading">Events per threat type{% if previous %}, beside {{ previous.tlr_id }} in grey{% endif %}</div>
+<div class="section-heading">Sources per threat type{% if previous %}, beside {{ previous.tlr_id }} in grey{% endif %}</div>
 <div class="section-box">{{ rank.bars(charts.threat_types[:8], brand.color2) }}</div>
 {% endif %}
 

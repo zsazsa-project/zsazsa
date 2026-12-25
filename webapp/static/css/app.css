@@ -3070,6 +3070,16 @@ tr:hover .run-decisions-link, .run-decisions-link:focus-visible { text-decoratio
 .queue-story-last td { border-bottom: 2px solid var(--border-light); }
 .queue-others td { padding: .55rem .75rem .3rem !important; border-top: 0; background: var(--surface-muted); color: var(--text-muted);
   font-size: .66rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+/* The TLP of a queued source that raises a report, and of a source in a report's dataset. */
+.queue-tlp, .dataset-meta .tlp-badge { margin-left: .35rem; padding: 0 .35rem; font-size: .6rem; vertical-align: .08rem; }
+.dataset-meta .tlp-badge.is-floor { box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 35%, transparent); }
+/* A queued source a threat landscape report holds already, and the chip naming that report. */
+.queue-held td { background: color-mix(in srgb, var(--accent-green) 6%, var(--card-bg)); }
+.queue-held .queue-title { color: var(--text-muted); }
+.chip-in-report { display: inline-block; margin-left: .35rem; padding: .02rem .4rem; border-radius: 4px; vertical-align: .08rem;
+  background: color-mix(in srgb, var(--accent-green) 15%, transparent); color: var(--accent-green);
+  font-size: .62rem; font-weight: 700; text-decoration: none; white-space: nowrap; }
+.chip-in-report:hover { background: color-mix(in srgb, var(--accent-green) 26%, transparent); color: var(--accent-green); }
 .story-kind { display: inline-block; margin-left: .35rem; padding: .02rem .4rem; border-radius: 4px; vertical-align: .08rem;
   background: color-mix(in srgb, var(--k, var(--accent-cyan)) 13%, transparent); color: var(--k, var(--accent-cyan));
   font-size: .62rem; font-weight: 700;
@@ -3322,6 +3332,7 @@ tr:hover .run-decisions-link, .run-decisions-link:focus-visible { text-decoratio
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-blue) 15%, transparent); }
 .btn-check:checked + .choice::before { content: "\f00c"; font: var(--fa-font-solid); font-size: .72rem; color: var(--accent-blue); }
 .btn-check:focus-visible + .choice { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
+.btn-check:disabled + .choice { opacity: .4; cursor: not-allowed; }
 /* Wide enough for the longest product name to fit on two lines, and every row as
    tall as the tallest, so the tiles are all the same size. */
 .product-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(14.5rem, 1fr)); grid-auto-rows: 1fr; gap: .5rem; }
@@ -3445,6 +3456,7 @@ tr:hover .run-decisions-link, .run-decisions-link:focus-visible { text-decoratio
 .hero-tlp { display: flex; flex-direction: column; align-items: center; gap: .25rem; align-self: flex-start;
   padding: .4rem .7rem; border-radius: 10px; background: rgba(0,0,0,.18); font-size: .68rem; text-align: center; }
 .hero-tlp .tlp-badge { font-size: .76rem; padding: .2rem .45rem; }
+.hero-tlp-floor { max-width: 8.5rem; line-height: 1.25; opacity: .9; }
 .record-hero-compact .delivery { flex: 0 1 19rem; align-self: flex-start; min-width: 0; gap: 0; padding-bottom: .25rem; }
 .delivery .leg { display: grid; grid-template-columns: .8rem auto minmax(0, 1fr); align-items: center; gap: .45rem; font-size: .74rem; line-height: 1.32; }
 .delivery .leg i { width: .55rem; height: .55rem; border-radius: 50%; background: var(--border-light); }

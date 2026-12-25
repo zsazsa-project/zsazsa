@@ -44,52 +44,47 @@
                 data-bs-popper-config='{"strategy":"fixed"}'>
           <i class="fas fa-plus me-1"></i>Create product
         </button>
+        {% set product_source = (event.uuid ~ '|' ~ source_id) if source_id else event.uuid %}
+        {% set queued = 'threat-landscape-report' in standing.queues %}
+        {# As under Create product on Data collection, in the same order. #}
         <ul class="dropdown-menu">
-    <li>
-      <a class="dropdown-item" href="{{ url_for('flash_intel.wizard_new', source=(event.uuid ~ '|' ~ source_id) if source_id else event.uuid) }}">
-        <i class="fas fa-bolt me-2"></i>Flash intel
-      </a>
-    </li>
-    <li>
-      <a class="dropdown-item" href="{{ url_for('daily_briefing.compose', source=(event.uuid ~ '|' ~ source_id) if source_id else event.uuid) }}">
-        <i class="fas fa-newspaper me-2"></i>Add to daily briefing (new)
-      </a>
-    </li>
-    <li>
-      <a class="dropdown-item" href="#" data-bs-toggle="modal" data-bs-target="#addToExistingBriefingModal">
-        <i class="fas fa-newspaper me-2"></i>Add to existing draft briefing
-      </a>
-    </li>
-    <li>
-      <a class="dropdown-item" href="{{ url_for('vea.wizard_new', source=(event.uuid ~ '|' ~ source_id) if source_id else event.uuid) }}">
-        <i class="fas fa-shield-halved me-2"></i>Vuln advisories
-      </a>
-    </li>
-    <li>
-      <a class="dropdown-item" href="{{ url_for('detection_eng.wizard_new', source=(event.uuid ~ '|' ~ source_id) if source_id else event.uuid) }}">
-        <i class="fas fa-crosshairs me-2"></i>Detection engineering request
-      </a>
-    </li>
-    <li><button type="button" class="dropdown-item campaign-item" data-campaign-mode="new"><i class="fas fa-chess-knight me-2"></i>Start new campaign</button></li>
-    <li><button type="button" class="dropdown-item campaign-item" data-campaign-mode="existing"><i class="fas fa-chess-knight me-2"></i>Add to existing campaign</button></li>
-  </ul>
+          <li><a class="dropdown-item" href="{{ url_for('daily_briefing.compose', source=product_source) }}"><i class="fas fa-newspaper me-2"></i>Add to daily briefing (new)</a></li>
+          <li><a class="dropdown-item" href="#" data-bs-toggle="modal" data-bs-target="#addToExistingBriefingModal"><i class="fas fa-newspaper me-2"></i>Add to existing draft briefing</a></li>
+          <li><a class="dropdown-item" href="{{ url_for('flash_intel.wizard_new', source=product_source) }}"><i class="fas fa-bolt me-2"></i>Flash intel alert</a></li>
+          <li><a class="dropdown-item" href="{{ url_for('vea.wizard_new', source=product_source) }}"><i class="fas fa-shield-halved me-2"></i>Vulnerability advisory</a></li>
+          <li><a class="dropdown-item" href="{{ url_for('detection_eng.wizard_new', source=product_source) }}"><i class="fas fa-crosshairs me-2"></i>Detection engineering request</a></li>
+          <li><hr class="dropdown-divider"></li>
+          <li><button type="button" class="dropdown-item" id="queue-for-tlr-item" data-url="{{ url_for('data_collection.queue_for_tlr') }}"
+                      data-uuid="{{ event.uuid }}" data-source="{{ source_id }}"{{ ' disabled' if queued }}>
+            <i class="fas fa-map me-2"></i>Add to threat landscape queue{% if queued %} <small class="text-muted">(in the queue)</small>{% endif %}</button></li>
+          <li><button type="button" class="dropdown-item campaign-item" data-campaign-mode="new"><i class="fas fa-chess-knight me-2"></i>Start new campaign</button></li>
+          <li><button type="button" class="dropdown-item campaign-item" data-campaign-mode="existing"><i class="fas fa-chess-knight me-2"></i>Add to existing campaign</button></li>
+          <li><hr class="dropdown-divider"></li>
+          {% if extraction.draft %}
+          <li><a class="dropdown-item" href="{{ url_for('article_events.review', uuid=extraction.draft.uuid) }}"><i class="fas fa-diagram-project me-2"></i>Create a MISP event
+            <small class="text-muted">(extracted already)</small></a></li>
+          {% elif extraction.has_article %}
+          <li><button type="button" class="dropdown-item" id="xr-start" data-url="{{ url_for('article_events.start') }}"
+                      data-uuid="{{ event.uuid }}" data-source="{{ source_id }}" data-title="{{ event.info }}"
+                      data-job="{{ extraction.job }}"{{ ' disabled' if extraction.job }}>
+            <i class="fas fa-diagram-project me-2"></i>Create a MISP event</button></li>
+          {% else %}
+          <li><button type="button" class="dropdown-item" disabled><i class="fas fa-diagram-project me-2"></i>Create a MISP event
+            <small class="text-muted">(no article to extract)</small></button></li>
+          {% endif %}
+        </ul>
       </div>
       {% if extraction.draft %}
       <a href="{{ url_for('article_events.review', uuid=extraction.draft.uuid) }}" class="btn btn-sm btn-hero"><i class="fas fa-diagram-project me-1"></i>
         {{ 'Pushed to ' ~ extraction.draft.pushed_to if extraction.draft.state == 'pushed' else 'Extracted, in review' }}</a>
-      {% elif extraction.has_article %}
-      <button type="button" class="btn btn-sm btn-hero" id="xr-start" data-url="{{ url_for('article_events.start') }}"
-              data-uuid="{{ event.uuid }}" data-source="{{ source_id }}" data-title="{{ event.info }}"
-              data-job="{{ extraction.job }}"{{ ' disabled' if extraction.job }}>
-        <i class="fas fa-diagram-project me-1"></i> Extract to MISP event</button>
       {% endif %}
       <a href="{{ misp_url }}" target="_blank" rel="noopener" class="btn btn-sm btn-hero-ghost"><i class="fas fa-arrow-up-right-from-square me-1"></i> Open in MISP</a>
       {% if article_url %}
       <a href="{{ article_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-hero-ghost"><i class="fas fa-link me-1"></i> Original article</a>
       {% endif %}
-      {% if 'threat-landscape-report' in standing.queues %}
+      {% if queued %}
       <form method="post" action="{{ url_for('threat_landscape.remove_from_queue') }}" class="d-inline"
-            data-submit-confirm="Remove this story from the threat landscape queue? It remains in Data collection.">
+            data-submit-confirm="Remove this event from the threat landscape queue? It remains in Data collection.">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="event" value="{{ event.uuid }}">
         <button class="btn btn-sm btn-hero-ghost"><i class="fas fa-arrow-rotate-left me-1"></i> Remove from queue</button>
@@ -459,6 +454,28 @@ window.zsazsaCampaignEvents = function() { return [{uuid: {{ event.uuid | tojson
 (function() {
   var button = document.getElementById('xr-start');
   if (button) zsazsaExtraction(button, document.querySelector('.xr-progress'));
+})();
+// As on Data collection. The page is loaded again, as the queue shows in the
+// banner, the panel under it and this menu.
+(function() {
+  var item = document.getElementById('queue-for-tlr-item');
+  if (!item) return;
+  item.addEventListener('click', function() {
+    item.disabled = true;
+    fetch(item.dataset.url, {method: 'POST', headers: {'Content-Type': 'application/json',
+                                                       'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content},
+                             body: JSON.stringify({events: [{uuid: item.dataset.uuid, sourceId: item.dataset.source}]})})
+      .then(zsazsaReadJson)
+      .then(function(answer) {
+        if (answer.tagged) { window.location.reload(); return; }
+        item.disabled = false;
+        zsazsaWarn(answer.message || answer.error);
+      })
+      .catch(function(err) {
+        item.disabled = false;
+        zsazsaWarn('The event was not queued: ' + zsazsaErrorText(err));
+      });
+  });
 })();
 // An indicator lookup added its answer to this event as a report.
 document.addEventListener('zsazsa:report-added', function(e) {

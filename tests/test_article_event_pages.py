@@ -1,8 +1,10 @@
 """The pages and routes of an article extracted into a MISP event.
 
-Pins that the article's page on Data collection offers "Extract to MISP event"
-only for an event with an article, one zsazsa would read, and links to its
-draft once the collection cache lists one;
+Pins that the article's page on Data collection offers "Create a MISP event"
+under Create product only for an event with an article, one zsazsa would read,
+and links to its draft once the collection cache lists one; that its Create
+product has every action of the one on Data collection, in the same order,
+the threat landscape queue among them unless the event is in it already;
 that the review, the editor and every change refuse an id that is not an
 extraction draft; that the push passes on whether the analyst may publish,
 and answers the dialog in JSON when MISP refuses a change;
@@ -57,9 +59,11 @@ class Pages(unittest.TestCase):
     def post(self, path, body):
         return self.client.post(path, json=body, headers={"X-CSRF-Token": "tok"})
 
-    def article_page(self, extraction):
+    def article_page(self, extraction, tags=()):
         event = MISPEvent()
         event.from_dict(uuid=SOURCE, id="10562", info="ROMULUS ClickFix Attacks", date="2026-11-20")
+        for name in tags:
+            event.add_tag(name)
         reports = [{"name": "Report from raw HTML", "content": "The article.", "date": "", "tags": []}]
         with mock.patch.object(data_collection, "_find_source", return_value=SRC), \
              mock.patch.object(data_collection, "_event_with_reports", return_value=(event, reports, None)), \
@@ -78,6 +82,29 @@ class Pages(unittest.TestCase):
         self.assertIsNone(page.find(id="xr-start"))
         self.assertTrue(page.find("a", href=f"/collection/extract/{DRAFT}"))
         self.assertIsNone(self.article_page({"job": "", "has_article": False}).find(id="xr-start"))
+
+    def test_create_product_has_every_action_of_data_collection(self):
+        page = self.article_page({"job": "", "has_article": True})
+        menu = page.find(id="xr-start").find_parent("ul")
+        self.assertEqual([item.get_text(" ", strip=True) for item in menu.select(".dropdown-item")],
+                         ["Add to daily briefing (new)", "Add to existing draft briefing", "Flash intel alert",
+                          "Vulnerability advisory", "Detection engineering request", "Add to threat landscape queue",
+                          "Start new campaign", "Add to existing campaign", "Create a MISP event"])
+        queue = page.find(id="queue-for-tlr-item")
+        self.assertEqual((queue["data-url"], queue["data-uuid"], queue["data-source"]),
+                         ("/collection/queue-for-tlr", SOURCE, "scraper"))
+        self.assertFalse(queue.has_attr("disabled"))
+        none = self.article_page({"job": "", "has_article": False})
+        [unusable] = [b for b in none.select("button.dropdown-item") if "Create a MISP event" in b.get_text()]
+        self.assertTrue(unusable.has_attr("disabled"))
+        self.assertIn("(no article to extract)", unusable.get_text())
+
+    def test_an_event_in_the_threat_landscape_queue_is_not_queued_again(self):
+        queued = self.article_page({"job": "", "has_article": True}, tags=[collection_cache.TLR_QUEUE_TAG])
+        item = queued.find(id="queue-for-tlr-item")
+        self.assertTrue(item.has_attr("disabled"))
+        self.assertIn("(in the queue)", item.get_text())
+        self.assertTrue(queued.find("form", action="/products/threat-landscape/remove-from-queue"))
 
     def test_the_article_page_offers_a_campaign(self):
         page = self.article_page({"job": "", "has_article": True})
