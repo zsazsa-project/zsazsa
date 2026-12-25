@@ -1,6 +1,7 @@
 {% extends "campaigns/_layout.html" %}
 {% block tab %}
 {% import "campaigns/_boxes.html" as bx with context %}
+{% from "_macros.html" import relevance_options %}
 <div class="row g-4 mb-4">
   <div class="col-lg-7">
     <div class="card content-card h-100 rise rise-1">
@@ -89,8 +90,7 @@
             {% else %}
             <select class="form-select form-select-sm cp-relevance" aria-label="Relevance of source {{ s.number }}" style="min-width:8rem;"
                     data-url="{{ url_for('campaigns.rate', id=campaign.uuid, event_uuid=s.event_uuid) }}" data-now="{{ s.relevance }}">
-              <option value="">not rated</option>
-              {% for level in relevance_levels | reverse %}<option value="{{ level }}"{{ ' selected' if level == s.relevance }}>{{ level | replace('-', ' ') }}</option>{% endfor %}
+              {{ relevance_options(s.relevance, relevance_levels) }}
             </select>
             <span class="cp-note" role="status"></span>
             {% endif %}

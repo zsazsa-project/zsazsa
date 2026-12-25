@@ -30,7 +30,7 @@ UUID = "5f0c7a3e-1b2c-4d5e-8f90-a1b2c3d4e5f6"
 
 def _entry(**fields):
     data = {key: "" for key in misp_store.TLR_ENTRY_FIELDS}
-    data.update({key: [] for key in misp_store.TLR_ENTRY_LISTS})
+    data.update({key: [] for key in misp_store.TLR_ENTRY_LISTS}, cves=[])
     data.update(excluded=False, event_uuid=str(uuid.uuid4()))
     data.update(fields)
     return SimpleNamespace(**data)

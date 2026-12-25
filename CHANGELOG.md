@@ -14,6 +14,8 @@
 - An MCP server, `run_mcp.py`, to search zsazsa's products and collected stories (#98). It is read-only, requires the MISP authkey of a user in zsazsa's organisation, and is switched on and limited to a TLP under Settings, System, MCP server.
 - The Docker setup can install a second zsazsa on the same host, under a project name of its own.
 - Campaign profiles: articles and MISP events about the same activity brought together from Data collection, with context, indicators, vulnerabilities and a timeline. Includes an assessment with AI.
+- A source can be added to more than one threat landscape report (#95).
+- **Create product** on an event's page has every action of the one on Data collection.
 - A campaign profile can be kept as a MISP collection on each MISP server its sources come from. You choose what goes in, and the MISP collections tab creates it and shows whether it is in sync.
 
 ### Changed
@@ -22,9 +24,13 @@
 - Improved relevance check in analyser_relevance.md prompt 
 - The relevance check asks OpenAI for valid JSON, so fewer articles are left open because the model's answer could not be read.
 - Data collection opens with its filters ready and loads the events after that. A refresh updates the list without reloading the page.
+- The relevance of a threat landscape report's sources goes from very high to very low, as on Data collection and for campaigns.
+- A threat landscape report is never below the TLP of the strictest source in its analysis.
+- **Draft with AI** on a threat landscape report reads its sources as they were triaged, duplicates once, instead of the events' galaxy tags.
 
 ### Fixed
 
+- A threat landscape report could be approved and published without a target audience, and then went to nobody.
 - An alert, advisory or detection engineering request submitted for review when it is written, or from its edit page, is ongoing in MISP instead of staying a draft.
 - A record or product MISP accepts only in part is deleted again.
 - A published threat landscape report is marked complete in MISP, like the other products.
@@ -71,6 +77,10 @@
 - For the MISP collections of a campaign on another MISP server, the user of that source's API key needs the MISP permission to modify (`perm_modify`). A key without it keeps working for everything else.
 - "Campaign profile" was already a product type stakeholders could subscribe to, without a product behind it. Those who did receive the campaign profiles you approve from now on, so check who is subscribed.
 - The new prompts `campaign_draft.md` and `campaign_context.md` are copied into a Docker installation's `docker/volumes/prompts` when it starts.
+- A report source rated medium before reads as moderate, and is saved as moderate when its triage changes. A report made again shows moderate where it showed medium; no count changes. `zsazsa-tlr-entry` is at version 4, for the new description of its relevance. Nothing needs doing.
+- `zsazsa-tlr-entry` also has the source's TLP, its CVEs and the imported threat report it is from (`tlp`, `cves`, `report-uuid`), as they were when it was added. For a report's older sources these are read from the collection cache while it still has their events. Nothing needs doing.
+- A threat landscape report made before whose TLP is below that of a source in its analysis cannot be approved or published until its TLP is raised. Saving its form raises it.
+- `threat_landscape_trends.md` reads the triage of a report's sources. If you changed it on the Prompts tab, or keep your own copy as a Docker installation does, take its new version.
 
 ## 1.0.11
 

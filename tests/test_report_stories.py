@@ -574,8 +574,8 @@ class Landscape(unittest.TestCase):
                                 {"title": "Pitch", "kind": "excluded", "event": ""},
                                 {"title": "Outlook", "kind": "outlook", "event": "s2", "context": None}]}
         with mock.patch.object(misp_store, "report_manifest", return_value=manifest):
-            documents = threat_landscape._documents([self.queued("s1", "assessment"), self.queued("s2", "outlook"),
-                                                     self.queued("plain")], {REPORT_UUID: _report()})
+            documents = threat_landscape._documents([("s1", REPORT_UUID), ("s2", REPORT_UUID), ("plain", "")],
+                                                    {REPORT_UUID: _report()})
         self.assertEqual(list(documents), [REPORT_UUID])
         self.assertEqual(list(documents.values()), [{"title": "2026 State of Security", "publisher": "Recorded Future",
                                       "published": "2026-02-12",

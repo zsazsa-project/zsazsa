@@ -41,7 +41,7 @@
         </div>
       </div>
       <div class="record-kpis">
-        <div class="record-kpi"><b>{{ used }}</b><span>event{{ 's' if used != 1 }} in the analysis</span></div>
+        <div class="record-kpi"><b>{{ used }}</b><span>source{{ 's' if used != 1 }} in the analysis</span></div>
         <div class="record-kpi"><b>{{ tlr.entries | length - used }}</b><span>left out</span></div>
         <div class="record-kpi"><b>{{ (tlr.scope_sectors + tlr.scope_geography) | length }}</b><span>in scope</span></div>
         <div class="record-kpi"><b>{{ linked_pirs | length }}</b><span>PIR{{ 's' if linked_pirs | length != 1 }} answered</span></div>
@@ -63,9 +63,9 @@
       {% if tlr.entries %}
       <a href="{{ url_for('threat_landscape.entries', id=tlr.uuid) }}" class="btn btn-sm btn-hero-ghost"><i class="fas fa-table-list me-1"></i> Triage and statistics</a>
       <a href="{{ url_for('threat_landscape.navigator_layer', id=tlr.uuid) }}" class="btn btn-sm btn-hero-ghost"
-         title="The techniques of the events, as a layer for the MITRE ATT&amp;CK Navigator"><i class="fas fa-download me-1"></i> ATT&amp;CK layer</a>
+         title="The techniques of the sources, as a layer for the MITRE ATT&amp;CK Navigator"><i class="fas fa-download me-1"></i> ATT&amp;CK layer</a>
       {% else %}
-      <span class="btn-blocked" title="Nothing to triage: this report has no events yet">
+      <span class="btn-blocked" title="Nothing to triage: this report has no sources yet">
         <button class="btn btn-sm btn-hero-ghost" disabled><i class="fas fa-table-list me-1"></i> Triage and statistics</button>
         <i class="fas fa-xmark" aria-hidden="true"></i>
       </span>
@@ -76,14 +76,14 @@
       </span>
       {% else %}
       <form method="post" action="{{ url_for('threat_landscape.delete', id=tlr.uuid) }}"
-            class="d-inline" data-submit-confirm="Delete {{ tlr.tlr_id }}? Its events go back to the queue.">
+            class="d-inline" data-submit-confirm="Delete {{ tlr.tlr_id }}? Its sources stay in Data collection.">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button class="btn btn-sm btn-hero-ghost"><i class="fas fa-trash me-1"></i> Delete</button>
       </form>
       {% endif %}
     </div>
     {% if not tlr.entries %}
-    <p class="hero-note"><i class="fas fa-circle-info me-1"></i>There is nothing to triage yet: this report has no events.
+    <p class="hero-note"><i class="fas fa-circle-info me-1"></i>There is nothing to triage yet: this report has no sources.
       Add them from the <a href="{{ url_for('threat_landscape.review') }}#queue">threat landscape queue</a>.</p>
     {% endif %}
   </div>
@@ -91,6 +91,8 @@
   <div class="hero-tlp">
     <span>Shared as</span>
     <span class="tlp-badge tlp-{{ tlr.tlp | slug }}">TLP:{{ tlr.tlp | upper }}</span>
+    {% if tlp_below %}<span class="hero-tlp-floor"><i class="fas fa-triangle-exclamation me-1"></i>Below its sources, which are TLP:{{ tlp_floor | upper }}</span>
+    {% elif tlp_floor != 'clear' %}<span class="hero-tlp-floor">At least TLP:{{ tlp_floor | upper }}, because of its sources</span>{% endif %}
   </div>
 
   <div class="record-panel delivery" aria-label="Review">
@@ -134,8 +136,8 @@
       <div class="card-body">
         {% if ranking %}
         <table class="table table-sm small mb-3 tlr-ranking">
-          <thead><tr><th>Threat</th><th class="text-end" title="Duplicates count once">Events</th>
-            <th class="text-end">High relevance</th><th class="ps-3">Why</th></tr></thead>
+          <thead><tr><th>Threat</th><th class="text-end" title="Duplicates count once">Sources</th>
+            <th class="text-end" title="Sources of high or very high relevance">High relevance</th><th class="ps-3">Why</th></tr></thead>
           <tbody>
             {% for r in ranking %}
             <tr>
@@ -149,7 +151,7 @@
         </table>
         {% endif %}
         {% if charts.threat_types %}
-        <div class="chart-label mb-1">Events per threat type{% if previous %}, beside {{ previous.tlr_id }} in grey{% endif %}</div>
+        <div class="chart-label mb-1">Sources per threat type{% if previous %}, beside {{ previous.tlr_id }} in grey{% endif %}</div>
         {{ rank.bars(charts.threat_types, 'var(--accent-blue)') }}
         {% endif %}
       </div>
@@ -160,7 +162,7 @@
     <div class="card content-card mb-4 rise rise-1">
       <div class="card-header"><i class="fas fa-house-crack me-2"></i>What hit us</div>
       <div class="card-body">
-        <p class="small mb-2">{{ own | length }} of the events hit the organisation itself, from its own records:
+        <p class="small mb-2">{{ own | length }} of the sources hit the organisation itself, from its own records:
           {{ internal.values() | sort | join(', ') }}.</p>
         {{ rank.own_rows(own, 'table table-sm small mb-0') }}
       </div>
@@ -189,7 +191,7 @@
     <div class="card content-card mb-4 rise rise-1">
       <div class="card-header"><i class="fas fa-shield-halved me-2"></i>Detection coverage</div>
       <div class="card-body">
-        <p class="small mb-2">The ATT&amp;CK techniques of the events, the most frequent first, against the detection
+        <p class="small mb-2">The ATT&amp;CK techniques of the sources, the most frequent first, against the detection
           engineering requests for them: {{ detection | selectattr('state', 'equalto', 'gap') | list | length }} of the
           {{ detection | length }} have no detection yet.</p>
         {{ rank.detection_rows(detection) }}
@@ -343,6 +345,9 @@
     <div class="card content-card mb-4">
       <div class="card-header"><i class="fas fa-gavel me-2"></i>Review</div>
       <div class="card-body">
+        {% if approval_problem and ('approved' in next_states or tlr.review_state == 'approved') %}
+        <p class="small text-muted mb-2" id="tlr-approval-problem"><i class="fas fa-circle-info me-1"></i>{{ approval_problem }}</p>
+        {% endif %}
         {% if next_states %}
         {# ENISA's validation: internal review, stakeholder review, then approval. #}
         {% set moves = {
@@ -357,8 +362,8 @@
                     placeholder="Comment for the review (optional)"></textarea>
           <div class="d-flex gap-2 flex-wrap">
             {% for state in next_states %}
-            {% if state == 'approved' and not can_publish %}
-            <span class="flex-fill" style="cursor:not-allowed;" title="Only users with MISP publish rights can approve.">
+            {% if state == 'approved' and (not can_publish or approval_problem) %}
+            <span class="flex-fill" style="cursor:not-allowed;" title="{{ approval_problem if can_publish else 'Only users with MISP publish rights can approve.' }}">
               <button class="btn btn-sm btn-outline-success w-100" disabled style="pointer-events:none;">Approve</button>
             </span>
             {% else %}
@@ -370,9 +375,9 @@
         </form>
         {% endif %}
         {% if tlr.review_state == 'approved' %}
-          {% if not can_publish %}
+          {% if not can_publish or approval_problem %}
           <span class="d-block mb-2" style="cursor:not-allowed;"
-                title="Only users with MISP publish rights can publish.">
+                title="{{ approval_problem if can_publish else 'Only users with MISP publish rights can publish.' }}">
             <button class="btn btn-success w-100" disabled style="pointer-events:none;">
               <i class="fas fa-paper-plane me-1"></i> Publish
             </button>
@@ -421,10 +426,10 @@
           {% endfor %}
         </dl>
         {% else %}
-        <p class="mb-2">Every event is left out of the analysis.</p>
+        <p class="mb-2">Every source is left out of the analysis.</p>
         {% endif %}
         {% else %}
-        <p class="text-muted mb-0">No events yet. Pick them from the queue on the report list.</p>
+        <p class="text-muted mb-0">No sources yet. Pick them from the queue on the report list.</p>
         {% endif %}
       </div>
     </div>

@@ -1,7 +1,9 @@
 """A threat landscape report page offers only what its routes will do.
 
 A published report offers no Edit (GHSA-rqcp-gv9j-jgv6), the way the briefing
-and alert pages already do, and only a publisher is offered Resend.
+and alert pages already do, and only a publisher is offered Resend. Approve and
+Publish are greyed out, with the reason, for a report without an audience or
+below the TLP of its strictest source, and the form offers no TLP below it.
 
     python -m unittest tests.test_threat_landscape_pages
 """
@@ -20,6 +22,14 @@ from webapp.routes import threat_landscape
 
 UUID = "5f0c7a3e-1b2c-4d5e-8f90-a1b2c3d4e5f6"
 EDIT = f"/products/threat-landscape/{UUID}/edit"
+
+
+def _entry(**fields):
+    data = {key: "" for key in misp_store.TLR_ENTRY_FIELDS}
+    data.update({key: [] for key in misp_store.TLR_ENTRY_LISTS}, cves=[])
+    data.update(uuid="obj-1", event_uuid="ev-1", tlp="amber", excluded=False, no_classification=False)
+    data.update(fields)
+    return SimpleNamespace(**data)
 
 
 def _report(review_state):
@@ -98,7 +108,7 @@ class Pages(unittest.TestCase):
 
     def test_a_report_with_events_links_to_its_triage(self):
         report = _report("draft")
-        report.entries = [SimpleNamespace(excluded=False)]
+        report.entries = [_entry()]
         with mock.patch.object(threat_landscape, "_threat_ranking", return_value=[]), \
              mock.patch.object(threat_landscape, "_charts", return_value={"threat_types": []}), \
              mock.patch.object(threat_landscape, "_own_incidents", return_value=[]), \
@@ -110,6 +120,60 @@ class Pages(unittest.TestCase):
         self.assertIsNotNone(page.select_one(f'a[href="/products/threat-landscape/{UUID}/entries"]'))
         self.assertIsNone(page.select_one(".btn-blocked"))
         self.assertIsNone(page.select_one(".hero-note"))
+
+    def review_buttons(self, report):
+        with mock.patch.object(threat_landscape, "_threat_ranking", return_value=[]), \
+             mock.patch.object(threat_landscape, "_charts", return_value={"threat_types": []}), \
+             mock.patch.object(threat_landscape, "_own_incidents", return_value=[]), \
+             mock.patch.object(threat_landscape, "_detection_coverage", return_value=None), \
+             mock.patch.object(threat_landscape, "_vulnerabilities", return_value=[]), \
+             mock.patch.object(threat_landscape, "_shown_figures", return_value={}), \
+             mock.patch.object(misp_store, "tlr_annex", return_value=[]), \
+             mock.patch.object(threat_landscape.misp_session, "current_user_can_publish", return_value=True):
+            page = self.detail(report)
+        approve = page.find("button", string="Approve")
+        return page, approve
+
+    def test_approve_says_an_audience_is_needed(self):
+        page, approve = self.review_buttons(_report("stakeholder-review"))
+        self.assertTrue(approve.has_attr("disabled"))
+        self.assertIn("target audience is required", approve.find_parent("span")["title"])
+        self.assertIn("target audience is required", page.select_one("#tlr-approval-problem").get_text())
+        report = _report("stakeholder-review")
+        report.audience = "SOC"
+        page, approve = self.review_buttons(report)
+        self.assertFalse(approve.has_attr("disabled"))
+        self.assertIsNone(page.select_one("#tlr-approval-problem"))
+
+    def test_a_report_below_its_strictest_source_cannot_be_published(self):
+        report = _report("approved")
+        report.audience = "SOC"
+        report.entries = [_entry(tlp="red"), _entry(tlp="green")]
+        page, _approve = self.review_buttons(report)
+        [publish] = [b for b in page.find_all("button") if b.get_text(strip=True) == "Publish"]
+        self.assertTrue(publish.has_attr("disabled"))
+        self.assertIn("TLP:AMBER, but a source in its analysis is TLP:RED", publish.find_parent("span")["title"])
+        self.assertIn("Below its sources, which are TLP:RED", page.select_one(".hero-tlp").get_text())
+
+    def test_the_page_says_what_sets_the_tlp(self):
+        report = _report("draft")
+        report.tlp = "red"
+        report.entries = [_entry(tlp="red")]
+        page, _approve = self.review_buttons(report)
+        self.assertIn("At least TLP:RED, because of its sources", page.select_one(".hero-tlp").get_text())
+
+    def test_the_form_offers_no_tlp_below_the_strictest_source(self):
+        report = _report("draft")
+        report.entries = [_entry(tlp="amber+strict"), _entry(tlp="red", excluded=True)]
+        with mock.patch.object(misp_store, "get_tlr", return_value=report), \
+             mock.patch.object(misp_store, "list_tlrs", return_value=[report]), \
+             mock.patch.object(misp_store, "list_selectable_pirs", return_value=[]):
+            page = BeautifulSoup(self.client.get(EDIT).data, "html.parser")
+        radios = {r["value"]: r for r in page.select("input[name=tlp]")}
+        self.assertEqual([level for level, r in radios.items() if r.has_attr("disabled")], ["clear", "green", "amber"],
+                         "a source left out does not count")
+        self.assertTrue(radios["amber+strict"].has_attr("checked"), "the report's own amber is below it")
+        self.assertIn("At least TLP:AMBER+STRICT", page.select_one("#tlr-tlp-floor").get_text())
 
 
 if __name__ == "__main__":

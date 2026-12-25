@@ -10,6 +10,7 @@ import re
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 
+from analyser.settings import LEVELS
 from core.article_extract import _key, technique_id
 from core.vuln_lookup import cvss_score
 from webapp.pewpew import defang
@@ -46,7 +47,7 @@ def without_mitre_id(value: str) -> str:
 PARTS = (("executive_summary", "Executive summary"), ("scope_scale", "Scope and scale"),
          ("primary_threat", "Primary threat to the organisation"), ("current_status", "Current status"),
          ("recommendations", "Top recommendations"), ("targeting", "Target information"))
-RELEVANCE = ("very-low", "low", "moderate", "high", "very-high")
+RELEVANCE = LEVELS
 
 _TYPE_GROUPS = (("IP address", ("ip-src", "ip-dst", "ip-src|port", "ip-dst|port")),
                 ("Domain", ("domain", "hostname", "domain|ip", "hostname|port")), ("URL", ("url", "uri")),

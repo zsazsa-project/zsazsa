@@ -13,7 +13,7 @@
     <div class="d-flex justify-content-between align-items-baseline flex-wrap gap-2 mb-2">
       <span class="chart-label"><i class="fas fa-chart-column me-1"></i>Statistics</span>
       <span class="small text-muted">
-        Counted over the {{ summary.used }} event{{ 's' if summary.used != 1 }} in the analysis{% if summary.incidents != summary.used %}, duplicates once: {{ summary.incidents }}{% endif %}. An event can count towards several sectors, actors or techniques.
+        Counted over the {{ summary.used }} source{{ 's' if summary.used != 1 }} in the analysis{% if summary.incidents != summary.used %}, duplicates once: {{ summary.incidents }}{% endif %}. A source can count towards several sectors, actors or techniques.
         {% if previous %}The small figure is the change since {{ previous.tlr_id }}, the last report published before this one.{% endif %}
       </span>
     </div>
@@ -61,7 +61,7 @@
     <div class="card content-card h-100" id="pir-coverage">
       <div class="card-header"><i class="fas fa-bullseye me-2"></i>Coverage of the linked PIRs</div>
       <div class="card-body small">
-        <p class="text-muted">How many events in the analysis speak to each item of the PIR's scope. None is a gap.</p>
+        <p class="text-muted">How many sources in the analysis speak to each item of the PIR's scope. None is a gap.</p>
         {% for pir, items in coverage %}
         <div class="dataset-pir">
           <div class="fw-semibold">

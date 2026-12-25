@@ -36,12 +36,13 @@ from uuid import UUID, uuid5
 import config
 import requests
 from analyser import event_state, tagger
+from analyser.settings import LEVELS
 from core.db import next_sequence_value
 from core.vuln_lookup import CVE_RE
 from pymisp import MISPAttribute, MISPEvent, MISPObject, PyMISP
 from webapp import misp_session
-from webapp.collection_cache import (AI_SUMMARY_PREFIX, LOOKUP_REPORT_PREFIX, event_tlp, set_misp_version,
-                                     source_slug)
+from webapp.collection_cache import (AI_SUMMARY_PREFIX, LOOKUP_REPORT_PREFIX, event_tlp, manual_source_id,
+                                     set_misp_version, source_slug)
 from webapp.models import STAKEHOLDER_ROLES, TLP_LEVELS
 from webapp.utils import (PRODUCT_TAG_PREFIX, human_size, markdown_list, nest_headings, ordered_counts,
                           scraper_enabled, tlp_of)
@@ -396,6 +397,35 @@ def context_from_tags(tag_names) -> dict:
         "source_reliability": source_reliability,
         "information_credibility": information_credibility,
         "cti_evaluation": cti_evaluation,
+    }
+
+
+def cve_ids(values) -> list:
+    return list(dict.fromkeys(v.upper() for v in values if CVE_RE.fullmatch(v or "")))
+
+
+def collection_source_reliabilities() -> dict:
+    """The Admiralty reliability set on each manual collection source, by its id in the collection cache."""
+    try:
+        return {manual_source_id(src.name): src.source_reliability for src in list_collection_sources() if src.name}
+    except Exception as exc:
+        logger.warning("Could not read the collection source ratings: %s", exc)
+        return {}
+
+
+def source_assessment(row, reliabilities) -> dict:
+    """How a campaign or a threat landscape report first rates a source, from
+    its row in the collection cache: its TLP and CVEs, the relevance of its
+    cti-evaluation tag, and its Admiralty rating, with the reliability set on
+    its collection source when the event has none of its own."""
+    context = context_from_tags(row["tags"])
+    rated = context["cti_evaluation"].get("relevance", "")
+    return {
+        "tlp": event_tlp(row["tags"]),
+        "cves": cve_ids(row.get("vulnerability_ids") or []),
+        "relevance": rated if rated in LEVELS else "",
+        "source_reliability": context["source_reliability"] or reliabilities.get(row["source_id"], ""),
+        "information_credibility": context["information_credibility"],
     }
 
 
@@ -8200,18 +8230,24 @@ DEFAULT_THREAT_TYPES = ENISA_THREAT_TYPES + ["Vulnerability exploitation"]
 
 
 def tlr_threat_types() -> list:
-    """The threat types a threat landscape entry, section or story is picked from."""
+    """The threat types a threat landscape entry, section or imported story is picked from."""
     return list(getattr(config, "THREAT_LANDSCAPE_THREAT_TYPES", None) or DEFAULT_THREAT_TYPES)
 
 
-TLR_RELEVANCE = ["high", "medium", "low"]
+# The cti-evaluation scale, lowest first, on which events and campaign sources
+# are rated too.
+TLR_RELEVANCE = LEVELS
+# Reports rated high, medium and low before; medium reads as moderate.
+_TLR_OLD_RELEVANCE = {"medium": "moderate"}
 
-# An entry is one source event in a landscape's dataset, with the landscape's
-# own assessment of it. The MISP attribute is the field name with hyphens.
-TLR_ENTRY_FIELDS = ("event_uuid", "source_id", "event_info", "event_date", "relevance",
+# An entry is one source in a landscape's dataset, with the landscape's own
+# assessment of it. The MISP attribute is the field name with hyphens. The TLP,
+# the CVEs and the imported threat report (report_uuid) are the source's own,
+# as it was when it was added; entries added before they were kept have none.
+TLR_ENTRY_FIELDS = ("event_uuid", "source_id", "event_info", "event_date", "tlp", "report_uuid", "relevance",
                     "source_reliability", "information_credibility", "threat_type", "note",
                     "affected_assets", "impact", "motivation", "mitigation", "incident")
-# What an entry's incident holds when an analyst decided the event stands alone.
+# What an entry's incident holds when an analyst decided the source stands alone.
 TLR_INCIDENT_ALONE = "-"
 # The questions ENISA asks of every incident besides who, where and how.
 TLR_ENTRY_QUESTIONS = (("affected_assets", "Affected assets"), ("impact", "Impact"),
@@ -8225,6 +8261,7 @@ def _tlr_entry_obj(entry):
         _oa(obj, key.replace("_", "-"), entry.get(key))
     for key in TLR_ENTRY_LISTS:
         _oa_json(obj, key.replace("_", "-"), entry.get(key))
+    _oa_json(obj, "cves", entry.get("cves"))
     _oa(obj, "excluded", "yes" if entry.get("excluded") else "")
     _oa(obj, "no-classification", "yes" if entry.get("no_classification") else "")
     return obj
@@ -8233,13 +8270,15 @@ def _tlr_entry_obj(entry):
 def _tlr_entry(obj):
     entry = {key: _obj_attr(obj, key.replace("_", "-")) or "" for key in TLR_ENTRY_FIELDS}
     entry.update({key: _json_list(_obj_attr(obj, key.replace("_", "-"))) for key in TLR_ENTRY_LISTS})
+    entry["cves"] = _json_list(_obj_attr(obj, "cves"))
     entry["excluded"] = _obj_attr(obj, "excluded") == "yes"
     entry["no_classification"] = _obj_attr(obj, "no-classification") == "yes"
+    entry["relevance"] = _TLR_OLD_RELEVANCE.get(entry["relevance"], entry["relevance"])
     return entry
 
 
 def _tlr_entry_objs(event):
-    return [o for o in event.objects if o.name == "zsazsa-tlr-entry"]
+    return [o for o in event.objects if o.name == "zsazsa-tlr-entry" and not getattr(o, "deleted", False)]
 
 
 # The direction of a report, after the first stage of ENISA's method: why it is
@@ -8264,7 +8303,7 @@ TLR_JUDGEMENT_FIELDS = ("judgement", "confidence", "implication")
 TLR_RANKING_KINDS = ("threat type", "threat actor")
 # The figures the PDF and the mail of a report show, unless the analyst left
 # one out. A report records the ones left out, so one saved before shows all.
-TLR_FIGURES = (("threat_types", "Events per threat type"), ("months", "Events per month"),
+TLR_FIGURES = (("threat_types", "Sources per threat type"), ("months", "Sources per month"),
                ("sectors", "Sectors most named"), ("techniques", "ATT&CK techniques most seen"))
 # The parts of a report "Draft with AI" fills, by their form field. The report
 # records which of them the AI drafted, for its methodology to say so.
@@ -8351,23 +8390,21 @@ def _tlr_ns(event):
     )
 
 
-_RELEVANCE_ORDER = {"high": 0, "medium": 1, "low": 2}
-
-
-# What an incident takes from the first of its events that has it.
+# What an incident takes from the first of its sources that has it.
 _INCIDENT_FIRST = ("threat_type", "source_reliability", "information_credibility", "impact", "affected_assets")
 
 
 def tlr_incidents(entries) -> list:
     """The incidents among the entries left in the analysis, which the counts
-    of a report are of: the events an analyst grouped as one incident merged,
-    every other event on its own.
+    of a report are of: the sources an analyst grouped as one incident merged,
+    every other source on its own.
 
-    An incident has the date, title and source of its earliest event, the
-    highest relevance of its events, the first threat type, Admiralty rating,
-    impact and affected assets one of them has, and every sector, place, actor
-    and technique any of them names. ``events`` is how many events report it,
-    and ``source_ids`` the sources they come from.
+    An incident has the date, title, collection source and imported threat
+    report of its earliest source, the highest relevance of its sources, the
+    first threat type, Admiralty rating, impact and affected assets one of
+    them has, and every sector, place, actor, technique and CVE any of them
+    names. ``events`` is how many sources report it, and ``source_ids`` the
+    collection sources they come from.
     """
     groups = {}
     for e in entries:
@@ -8377,14 +8414,15 @@ def tlr_incidents(entries) -> list:
     incidents = []
     for members in groups.values():
         members.sort(key=lambda e: e.event_date or "9999")
-        relevance = min((m.relevance for m in members if m.relevance in _RELEVANCE_ORDER),
-                        key=_RELEVANCE_ORDER.get, default="")
+        relevance = max((m.relevance for m in members if m.relevance in TLR_RELEVANCE),
+                        key=TLR_RELEVANCE.index, default="")
         lead = members[0]
         incidents.append(SimpleNamespace(
             event_uuid=lead.event_uuid, event_info=lead.event_info, event_date=lead.event_date,
-            source_id=lead.source_id, relevance=relevance,
+            source_id=lead.source_id, report_uuid=lead.report_uuid, relevance=relevance,
             **{key: next((getattr(m, key) for m in members if getattr(m, key)), "") for key in _INCIDENT_FIRST},
-            **{key: list(dict.fromkeys(v for m in members for v in getattr(m, key))) for key in TLR_ENTRY_LISTS},
+            **{key: list(dict.fromkeys(v for m in members for v in getattr(m, key)))
+               for key in TLR_ENTRY_LISTS + ("cves",)},
             events=len(members), event_uuids=[m.event_uuid for m in members],
             source_ids=list(dict.fromkeys(m.source_id for m in members))))
     return incidents
@@ -8394,8 +8432,8 @@ def tlr_incidents(entries) -> list:
 def tlr_annex(tlr):
     """The dataset behind a report, as (label, value) rows for its annex.
 
-    ENISA has every landscape say what it was built from: how many events,
-    from which sources, over which dates, and how they were rated.
+    ENISA has every landscape say what it was built from: how many sources,
+    from which collection sources, over which dates, and how they were rated.
     """
     included = [e for e in tlr.entries if not e.excluded]
     if not included:
@@ -8407,12 +8445,12 @@ def tlr_annex(tlr):
     dates = sorted(e.event_date for e in included if e.event_date)
     incidents = len(tlr_incidents(included))
     rows = [
-        ("Events", f"{len(included)} in the analysis, {len(tlr.entries) - len(included)} left out"),
-        ("Duplicates", f"counted once, so the events count as {incidents}"
+        ("Sources", f"{len(included)} in the analysis, {len(tlr.entries) - len(included)} left out"),
+        ("Duplicates", f"counted once, so the sources count as {incidents}"
          if incidents < len(included) else ""),
-        ("Event dates", f"{dates[0]} to {dates[-1]}" if dates else ""),
-        ("Sources", mix(e.source_id or "unknown" for e in included)),
-        ("Relevance", mix(e.relevance or "not assessed" for e in included)),
+        ("Source dates", f"{dates[0]} to {dates[-1]}" if dates else ""),
+        ("Collection sources", mix(e.source_id or "unknown" for e in included)),
+        ("Relevance", mix(e.relevance.replace("-", " ") or "not rated" for e in included)),
         ("Source reliability", mix(e.source_reliability or "not rated" for e in included)),
         ("Information credibility", mix(e.information_credibility or "not rated" for e in included)),
     ]
@@ -8465,7 +8503,7 @@ def render_tlr_markdown(tlr, linked_pirs=(), preview_url="", ranking=(), vulnera
             high = f", {r['high']} of high relevance" if r["high"] else ""
             rationale = f" {r['rationale']}" if r["rationale"] else ""
             lines.append(f"- **{r['name']}** ({r['kind']}): "
-                         f"{r['incidents']} event{'s' if r['incidents'] != 1 else ''}{high}{change}.{rationale}")
+                         f"{r['incidents']} source{'s' if r['incidents'] != 1 else ''}{high}{change}.{rationale}")
         lines.append("")
     figures = [(label, charts[key]) for key, label in TLR_FIGURES
                if charts and charts.get(key) and key not in tlr.hidden_figures]
@@ -8481,9 +8519,9 @@ def render_tlr_markdown(tlr, linked_pirs=(), preview_url="", ranking=(), vulnera
         for label, rows in figures:
             lines += [f"**{label}:** {', '.join(figure(row) for row in rows)}", ""]
     if own:
-        lines += ["## What hit us", "", f"{len(own)} of the events hit the organisation itself.", ""]
+        lines += ["## What hit us", "", f"{len(own)} of the sources hit the organisation itself.", ""]
         for i in own:
-            facts = ", ".join(fact for fact in (i.threat_type, f"{i.relevance} relevance" if i.relevance else "") if fact)
+            facts = ", ".join(fact for fact in (i.threat_type, f"{i.relevance.replace('-', ' ')} relevance" if i.relevance else "") if fact)
             impact = f" {i.impact}" if i.impact else ""
             lines.append(f"- {i.event_date}: **{i.event_info or '(untitled)'}**{f' ({facts})' if facts else ''}.{impact}")
         lines.append("")
@@ -8607,6 +8645,13 @@ def _move_tlr(misp, event, state, comment):
     _rewrite_tlr(misp, event, changes)
 
 
+def set_tlr_tlp(uuid, tlp):
+    misp = _misp()
+    event = _tlr_event(uuid)
+    _rewrite_tlr(misp, event, {"tlp": tlp})
+    _sync_tlp_tag(misp, event, tlp)
+
+
 def set_tlr_state(uuid, state, comment=""):
     """Move a report through its review, logging who moved it, when and why."""
     _move_tlr(_misp(), _tlr_event(uuid), state, comment)
@@ -8633,21 +8678,35 @@ def delete_tlr(uuid):
     _delete_record(uuid, "zsazsa-threat-landscape-report", config.TAG_TLR, "TLR")
 
 
+# Two writes to the entries of a report at once, such as two adds of the same
+# source, would each miss what the other did.
+_tlr_entries_lock = threading.Lock()
+
+
+def _tlr_open_event(uuid):
+    """The report's event, refused once it is approved: what was signed off stays as it was."""
+    event = _tlr_event(uuid)
+    if _obj_attr(_get_obj(event, "zsazsa-threat-landscape-report"), "review-state") in TLR_LOCKED_STATES:
+        raise RuntimeError("it is approved; send it back to draft first")
+    return event
+
+
 def add_tlr_entries(uuid, entries):
-    """Add source events to a landscape's dataset, skipping any it holds already.
+    """Add sources to a landscape's dataset, skipping any it holds already.
 
     Returns how many were added.
     """
-    misp = _misp()
-    event = _tlr_event(uuid)
-    held = {_obj_attr(o, "event-uuid") for o in _tlr_entry_objs(event)}
-    added = 0
-    for entry in entries:
-        if entry["event_uuid"] in held:
-            continue
-        _check(misp.add_object(_event_ref(event), _tlr_entry_obj(entry)), "add TLR entry")
-        held.add(entry["event_uuid"])
-        added += 1
+    with _tlr_entries_lock:
+        misp = _misp()
+        event = _tlr_open_event(uuid)
+        held = {_obj_attr(o, "event-uuid") for o in _tlr_entry_objs(event)}
+        added = 0
+        for entry in entries:
+            if entry["event_uuid"] in held:
+                continue
+            _check(misp.add_object(_event_ref(event), _tlr_entry_obj(entry)), "add TLR entry")
+            held.add(entry["event_uuid"])
+            added += 1
     return added
 
 
@@ -8658,14 +8717,26 @@ def update_tlr_entries(uuid, changes):
     left as it was is not written, so a save of a long table costs a call per
     entry changed rather than per entry.
     """
-    misp = _misp()
-    for obj in _tlr_entry_objs(_tlr_event(uuid)):
-        if obj.uuid not in changes:
-            continue
-        current = _tlr_entry(obj)
-        wanted = {**current, **changes[obj.uuid]}
-        if wanted != current:
-            _update_object(misp, obj, _tlr_entry_obj(wanted), "TLR entry")
+    with _tlr_entries_lock:
+        misp = _misp()
+        for obj in _tlr_entry_objs(_tlr_open_event(uuid)):
+            if obj.uuid not in changes:
+                continue
+            current = _tlr_entry(obj)
+            wanted = {**current, **changes[obj.uuid]}
+            if wanted != current:
+                _update_object(misp, obj, _tlr_entry_obj(wanted), "TLR entry")
+
+
+def remove_tlr_entries(uuid, entry_uuids):
+    """Take sources out of a landscape's dataset, passing over those it does
+    not hold. Returns how many were removed."""
+    with _tlr_entries_lock:
+        misp = _misp()
+        objs = [o for o in _tlr_entry_objs(_tlr_open_event(uuid)) if o.uuid in entry_uuids]
+        for obj in objs:
+            _check(misp.delete_object(obj.uuid), "remove TLR entry")
+    return len(objs)
 
 
 def find_products_using_source(src_uuid: str) -> list:

@@ -2,8 +2,9 @@
 
 A report moves from draft through internal and stakeholder review to approval,
 each step logged with who, when and why; only an approved report is published,
-and approving takes MISP publish rights. Once approved it cannot be changed
-until it is sent back to draft. A published report takes dated corrections.
+and approving takes MISP publish rights, an audience and a TLP no lower than
+that of its strictest source, which saving the form keeps it at. Once approved
+it cannot be changed until it is sent back to draft. A published report takes dated corrections.
 Its dataset annex and its ATT&CK Navigator layer are built from the events left
 in the analysis, and the layer is marked with the report's TLP. MISP is patched out.
 
@@ -27,15 +28,15 @@ UUID = "5f0c7a3e-1b2c-4d5e-8f90-a1b2c3d4e5f6"
 
 def _entry(**fields):
     data = {key: "" for key in misp_store.TLR_ENTRY_FIELDS}
-    data.update({key: [] for key in misp_store.TLR_ENTRY_LISTS})
-    data.update(uuid="obj-1", excluded=False)
+    data.update({key: [] for key in misp_store.TLR_ENTRY_LISTS}, cves=[])
+    data.update(uuid="obj-1", tlp="amber", excluded=False)
     data.update(fields)
     return SimpleNamespace(**data)
 
 
 def _report(**fields):
     data = dict(uuid=UUID, tlr_id="TLR-00009", title="Q3", tlp="amber+strict", review_state="draft",
-                entries=[], review_log=[], corrections=[])
+                audience="SOC", entries=[], review_log=[], corrections=[])
     data.update(fields)
     return SimpleNamespace(**data)
 
@@ -90,6 +91,32 @@ class Review(_Routes):
         self.post(_report(review_state="approved"), "correction", text="Typo").correct.assert_not_called()
         self.post(_report(review_state="published"), "correction", text=" ").correct.assert_not_called()
         self.post(_report(review_state="published"), "correction", text="Typo").correct.assert_called_once_with(UUID, "Typo")
+
+
+class ApprovalNeeds(_Routes):
+    """Without an audience a report was published to nobody, and saying so
+    nowhere; below its strictest source it shared that source more widely."""
+
+    def test_approving_and_publishing_need_an_audience(self):
+        self.post(_report(review_state="stakeholder-review", audience=""), "state",
+                  state="approved").move.assert_not_called()
+        self.post(_report(review_state="approved", audience=" "), "publish").publish.assert_not_called()
+        self.post(_report(review_state="stakeholder-review"), "state", state="approved").move.assert_called_once()
+
+    def test_a_report_below_its_strictest_source_is_not_approved_or_published(self):
+        red = _entry(tlp="red")
+        self.post(_report(review_state="stakeholder-review", entries=[red]), "state",
+                  state="approved").move.assert_not_called()
+        self.post(_report(review_state="approved", entries=[red]), "publish").publish.assert_not_called()
+        left_out = _entry(tlp="red", excluded=True)
+        self.post(_report(review_state="approved", entries=[left_out]), "publish").publish.assert_called_once()
+
+    def test_saving_the_form_never_goes_below_the_strictest_source(self):
+        report = _report(entries=[_entry(tlp="red"), _entry(tlp="green")])
+        calls = self.post(report, "edit", title="Q3", tlp="green")
+        self.assertEqual(calls.update.call_args.args[1]["tlp"], "red")
+        calls = self.post(_report(entries=[_entry(tlp="green")]), "edit", title="Q3", tlp="amber")
+        self.assertEqual(calls.update.call_args.args[1]["tlp"], "amber", "stricter than its sources is the analyst's call")
 
 
 class ReviewWithoutPublishRights(_Routes):
@@ -169,16 +196,16 @@ class StoredReview(unittest.TestCase):
 
 
 class Annex(unittest.TestCase):
-    def test_it_describes_the_events_in_the_analysis(self):
+    def test_it_describes_the_sources_in_the_analysis(self):
         report = _report(entries=[
             _entry(source_id="scraper", event_date="2026-07-02", relevance="high", source_reliability="B"),
             _entry(source_id="scraper", event_date="2026-09-20", relevance="high"),
             _entry(source_id="isac", excluded=True),
         ])
         annex = dict(misp_store.tlr_annex(report))
-        self.assertEqual(annex["Events"], "2 in the analysis, 1 left out")
-        self.assertEqual(annex["Event dates"], "2026-07-02 to 2026-09-20")
-        self.assertEqual(annex["Sources"], "scraper (2)")
+        self.assertEqual(annex["Sources"], "2 in the analysis, 1 left out")
+        self.assertEqual(annex["Source dates"], "2026-07-02 to 2026-09-20")
+        self.assertEqual(annex["Collection sources"], "scraper (2)")
         self.assertEqual(annex["Source reliability"], "B (1), not rated (1)")
 
     def test_a_report_without_events_has_none(self):

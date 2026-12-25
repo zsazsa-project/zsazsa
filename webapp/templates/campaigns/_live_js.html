@@ -1,12 +1,10 @@
 {# Removing a context element or changing a moment without loading the page
    again, and what the fragments of a campaign need: an element with data-live
    is replaced by the one with the same id in a fragment. #}
+{% include "_live_swap_js.html" %}
 <script>
 var cpSwap = function(html) {
-  new DOMParser().parseFromString(html, 'text/html').querySelectorAll('[data-live]').forEach(function(fresh) {
-    var old = document.getElementById(fresh.id);
-    if (old) old.replaceWith(fresh);
-  });
+  zsazsaSwapLive(html);
   document.dispatchEvent(new Event('cp:swapped'));
 };
 (function() {

@@ -36,9 +36,9 @@ ALONE = misp_store.TLR_INCIDENT_ALONE
 
 def _entry(n, **fields):
     data = {key: "" for key in misp_store.TLR_ENTRY_FIELDS}
-    data.update({key: [] for key in misp_store.TLR_ENTRY_LISTS})
+    data.update({key: [] for key in misp_store.TLR_ENTRY_LISTS}, cves=[])
     data.update(uuid=f"obj-{n}", event_uuid=f"ev-{n}", event_info=f"Event {n}", event_date="2026-08-01",
-                source_id="scraper", excluded=False, no_classification=False)
+                source_id="scraper", tlp="amber", excluded=False, no_classification=False)
     data.update(fields)
     return SimpleNamespace(**data)
 
@@ -53,7 +53,7 @@ def _report(entries, **fields):
 
 # Three outlets on one ransomware attack, grouped; one of them left out; and two events on their own.
 GROUPED = [
-    _entry(1, event_date="2026-08-03", relevance="medium", threat_type="", sectors=["Energy"], incident="ev-2"),
+    _entry(1, event_date="2026-08-03", relevance="moderate", threat_type="", sectors=["Energy"], incident="ev-2"),
     _entry(2, event_date="2026-08-02", relevance="low", threat_type="Ransomware", sectors=["Energy", "Water"],
            threat_actors=["Akira"], incident="ev-2"),
     _entry(3, event_date="2026-08-04", relevance="high", sectors=["Health"], incident="ev-2", excluded=True),
@@ -68,9 +68,14 @@ class Merge(unittest.TestCase):
         self.assertEqual(set(incidents), {"ev-2", "ev-4", "ev-5"})
         akira = incidents["ev-2"]
         self.assertEqual((akira.events, akira.event_date, akira.event_info), (2, "2026-08-02", "Event 2"))
-        self.assertEqual((akira.relevance, akira.threat_type), ("medium", "Ransomware"))
+        self.assertEqual((akira.relevance, akira.threat_type), ("moderate", "Ransomware"))
         self.assertEqual((akira.sectors, akira.threat_actors), (["Energy", "Water"], ["Akira"]),
                          "a left-out event adds nothing")
+
+    def test_an_incident_has_the_highest_relevance_of_its_sources(self):
+        entries = [_entry(1, relevance="high", incident="ev-2"), _entry(2, relevance="very-high", incident="ev-2"),
+                   _entry(3, relevance="", incident="ev-2")]
+        self.assertEqual([i.relevance for i in misp_store.tlr_incidents(entries)], ["very-high"])
 
     def test_the_statistics_count_incidents(self):
         stats = dict(threat_landscape._statistics(GROUPED))
@@ -79,7 +84,7 @@ class Merge(unittest.TestCase):
 
     def test_the_annex_and_the_banner_say_how_many_incidents(self):
         report = _report(GROUPED)
-        self.assertEqual(dict(misp_store.tlr_annex(report))["Duplicates"], "counted once, so the events count as 3")
+        self.assertEqual(dict(misp_store.tlr_annex(report))["Duplicates"], "counted once, so the sources count as 3")
         summary = threat_landscape._dataset_summary(report, set(), [])
         self.assertEqual((summary["used"], summary["incidents"]), (4, 3))
         self.assertEqual(summary["threat_types"], [("Ransomware", 2), ("Malware", 1)])
@@ -134,10 +139,9 @@ class Triage(unittest.TestCase):
 
 class Proposals(unittest.TestCase):
     def propose(self, entries, cves=None):
-        cached = [{"uuid": e.event_uuid, "vulnerability_ids": (cves or {}).get(e.event_uuid, []), "tags": []}
-                  for e in entries]
-        with mock.patch.object(collection_cache, "get_events_by_uuids", return_value=cached):
-            return [[e.uuid for e in group] for group in threat_landscape._incident_proposals(_report(entries))]
+        for e in entries:
+            e.cves = (cves or {}).get(e.event_uuid, [])
+        return [[e.uuid for e in group] for group in threat_landscape._incident_proposals(_report(entries))]
 
     def test_events_with_most_of_a_title_in_common_within_a_week(self):
         entries = [_entry(1, event_info="Akira ransomware hits Belgian energy contractor", event_date="2026-08-05"),
@@ -153,19 +157,15 @@ class Proposals(unittest.TestCase):
     def test_a_shared_cve_is_enough(self):
         entries = [_entry(1, event_info="Edge appliance exploited", event_date="2026-08-03"),
                    _entry(2, event_info="Patch now", event_date="2026-08-04")]
-        self.assertEqual(self.propose(entries, {"ev-1": ["CVE-2026-1234"], "ev-2": ["cve-2026-1234"]}),
+        self.assertEqual(self.propose(entries, {"ev-1": ["CVE-2026-1234"], "ev-2": ["CVE-2026-1234"]}),
                          [["obj-1", "obj-2"]])
 
     def test_the_stories_of_an_imported_report_are_not_proposed(self):
         """They share the report's date and often an actor or words of their titles."""
         title = "Akira ransomware hits Belgian energy contractor"
-        entries = [_entry(1, event_info=title), _entry(2, event_info=title), _entry(3, event_info=title)]
-        tags = {"ev-1": [misp_store.report_tag("rep")], "ev-2": [misp_store.report_tag("rep")], "ev-3": []}
-        cached = [{"uuid": e.event_uuid, "vulnerability_ids": [], "tags": tags[e.event_uuid]} for e in entries]
-        entries.append(_entry(4, event_info=title))
-        cached.append({"uuid": "ev-4", "vulnerability_ids": [], "tags": []})
-        with mock.patch.object(collection_cache, "get_events_by_uuids", return_value=cached):
-            groups = [[e.uuid for e in g] for g in threat_landscape._incident_proposals(_report(entries))]
+        entries = [_entry(1, event_info=title, report_uuid="rep"), _entry(2, event_info=title, report_uuid="rep"),
+                   _entry(3, event_info=title), _entry(4, event_info=title)]
+        groups = [[e.uuid for e in g] for g in threat_landscape._incident_proposals(_report(entries))]
         self.assertEqual(groups, [["obj-3", "obj-4"]], "a story is a part of its report, not news of an incident")
 
     def test_an_event_whose_date_cannot_be_read_is_not_proposed(self):
@@ -210,10 +210,8 @@ class Pages(unittest.TestCase):
         self.report.__dict__.update({key: "" for key, _l, _i in misp_store.TLR_ACTOR_CATEGORIES})
 
     def page(self):
-        cached = [{"uuid": e.event_uuid, "vulnerability_ids": []} for e in self.report.entries]
         with mock.patch.object(misp_store, "get_tlr", return_value=self.report), \
-             mock.patch.object(misp_store, "list_tlrs", return_value=[self.report]), \
-             mock.patch.object(collection_cache, "get_events_by_uuids", return_value=cached):
+             mock.patch.object(misp_store, "list_tlrs", return_value=[self.report]):
             reply = self.client.get(f"/products/threat-landscape/{UUID}/entries")
         self.assertEqual(reply.status_code, 200)
         return BeautifulSoup(reply.data, "html.parser")
@@ -224,7 +222,7 @@ class Pages(unittest.TestCase):
         rows = [tr.get("data-entry-row") or "group:" + tr["data-group"] for tr in body.find_all("tr", recursive=False)]
         self.assertEqual(rows[:4], ["group:ev-2", "obj-1", "obj-2", "obj-3"])
         head = " ".join(body.select_one("tr.dataset-group").get_text(" ").split())
-        self.assertIn("Duplicates 1 3 events report the same story and count once.", head)
+        self.assertIn("Duplicates 1 3 sources report the same thing and count once.", head)
         self.assertIn("To do: source reliability, information credibility", head)
         row = page.select_one('tr[data-entry-row="obj-1"]')
         self.assertEqual(row.select_one("[data-state]").get_text(" ", strip=True),
@@ -236,16 +234,16 @@ class Pages(unittest.TestCase):
                          (True, False), "in a set: it can leave it, not join another")
         alone = page.select_one('tr[data-entry-row="obj-5"]')
         self.assertEqual((alone.select_one("[data-pick]").has_attr("hidden"), "is-dup" in alone["class"]), (False, False))
-        self.assertEqual(alone.select_one("[data-pick]").get_text(strip=True), "Same story as…")
+        self.assertEqual(alone.select_one("[data-pick]").get_text(strip=True), "Duplicate of…")
         [proposal] = page.select("#incident-proposals [data-proposal]")
         self.assertEqual(proposal["data-proposal"], "obj-6 obj-7")
         figures = {k.select_one("span").get_text(strip=True): k.b.get_text() for k in page.select(".record-hero .record-kpi")}
-        self.assertEqual((figures["events in the analysis"], figures["without duplicates"]), ("6", "5"))
+        self.assertEqual((figures["sources in the analysis"], figures["without duplicates"]), ("6", "5"))
         self.assertEqual(page.select_one('[data-bulk-incident="join"]').get_text(strip=True), "Mark as duplicates")
 
     def test_the_table_says_how_to_mark_duplicates_and_what_it_suggests(self):
         strip = self.page().select_one("#dataset-duplicates")
-        self.assertIn("Use Same story as… under an event", " ".join(strip.get_text(" ").split()))
+        self.assertIn("Use Duplicate of… under a source", " ".join(strip.get_text(" ").split()))
         suggested = strip.select_one("#incident-proposals")
         self.assertEqual([b.get_text(strip=True) for b in suggested.select("button")], ["Duplicates", "Not duplicates"])
         self.assertNotIn("incident", strip.get_text().lower())
@@ -280,20 +278,25 @@ class Pages(unittest.TestCase):
 
 
 class Elsewhere(unittest.TestCase):
-    def test_the_trend_draft_reads_an_incident_once_with_how_many_report_it(self):
+    def test_the_trend_draft_reads_an_incident_once_as_it_was_triaged(self):
+        """It read the galaxy tags of the sources in the collection cache, so
+        what it drafted could contradict the ranking, and a source the cache
+        no longer had was left out."""
         report = _report(GROUPED)
-        cached = [{"uuid": u, "info": u, "date": "2026-08-01", "tags": [], "galaxy_names": [], "vulnerability_ids": [],
-                   "source_id": "scraper"} for u in ("ev-2", "ev-4", "ev-5")]
         flask_app = Flask(__name__)
         flask_app.register_blueprint(threat_landscape.bp)
         with mock.patch.object(misp_store, "get_tlr", return_value=report), \
-             mock.patch.object(collection_cache, "get_events_by_uuids", return_value=cached) as read, \
+             mock.patch.object(collection_cache, "get_events_by_uuids", return_value=[]) as read, \
              mock.patch("analyser.llm.draft_landscape_trends", return_value={"outlook": "x"}) as llm:
             flask_app.test_client().post("/products/threat-landscape/draft-trends", data={"tlr": UUID})
-        self.assertEqual(sorted(read.call_args.args[0]), ["ev-2", "ev-4", "ev-5"])
+        read.assert_called_once_with([])
         events = {e["title"]: e for e in llm.call_args.args[1]}
-        self.assertEqual(events["ev-2"]["reported_by"], 2)
-        self.assertNotIn("reported_by", events["ev-5"])
+        self.assertEqual(sorted(events), ["Event 2", "Event 4", "Event 5"])
+        self.assertEqual(events["Event 2"], {"title": "Event 2", "date": "2026-08-02", "source": "scraper",
+                                             "threat_type": "Ransomware", "relevance": "moderate",
+                                             "sectors": ["Energy", "Water"], "actors": ["Akira"], "reported_by": 2})
+        self.assertEqual((events["Event 4"]["relevance"], events["Event 4"]["threat_type"]), ("high", "Ransomware"))
+        self.assertNotIn("reported_by", events["Event 5"])
 
     def test_the_navigator_layer_scores_incidents(self):
         report = _report([_entry(1, techniques=["T1486"], incident="g"), _entry(2, techniques=["T1486"], incident="g"),
@@ -304,12 +307,12 @@ class Elsewhere(unittest.TestCase):
             layer = flask_app.test_client().get(f"/products/threat-landscape/{UUID}/navigator.json").get_json()
         self.assertEqual(layer["techniques"][0]["score"], 2)
 
-    def test_the_methodology_says_the_events_are_grouped(self):
+    def test_the_methodology_says_the_sources_are_grouped(self):
         with mock.patch.object(collection_cache, "_build_sources", return_value=[]), \
              mock.patch.object(collection_cache, "get_events_by_uuids", return_value=[]):
             text = threat_landscape._methodology_draft(_report(GROUPED), None, [])
-        self.assertIn("Limitations: events that report the same thing count once: analysts marked the duplicates, "
-                      "so the 4 events count as 3.", text)
+        self.assertIn("Limitations: sources that report the same thing count once: analysts marked the duplicates, "
+                      "so the 4 sources count as 3.", text)
 
 
 if __name__ == "__main__":

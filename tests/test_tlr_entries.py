@@ -1,9 +1,12 @@
 """The dataset of a threat landscape report: its entries, the queue they come from, the counts.
 
 Each source event in a report is a zsazsa-tlr-entry object on the report's own
-event, holding the report's assessment of it. Building a report from the queue
-fills the entries in from the event's tags, and an event a report holds leaves
-the queue. The triage page saves only the entries that changed, refuses a
+event, holding the report's assessment of it. Adding sources from the queue to
+a report not yet approved fills the entries in from their tags. A source a
+report holds stays in the queue, marked with that report, so it can go into
+another one too, and select all leaves it alone. Removing sources from the
+queue page answers its script with the page drawn again. The triage page saves
+only the entries that changed, refuses a
 published report, and counts over the entries left in the analysis. The page
 opens with a banner summing the dataset up (outside the scope, without a threat
 type, PIR gaps), always posts a relevance for each row, and gives each count
@@ -32,19 +35,20 @@ UUID = "5f0c7a3e-1b2c-4d5e-8f90-a1b2c3d4e5f6"
 
 def _cached(uuid, tags=(), source_id="scraper", date="2026-09-01"):
     return {"uuid": uuid, "info": f"Event {uuid}", "date": date, "tags": list(tags),
-            "source_id": source_id, "galaxy_names": [], "vulnerability_ids": []}
+            "source_id": source_id, "galaxy_names": [], "vulnerability_ids": [], "in_reports": []}
 
 
 def _entry(event_uuid, **fields):
     data = {key: "" for key in misp_store.TLR_ENTRY_FIELDS}
     data.update({key: [] for key in misp_store.TLR_ENTRY_LISTS})
-    data.update(event_uuid=event_uuid, excluded=False, no_classification=False, uuid=f"obj-{event_uuid}")
+    data.update(event_uuid=event_uuid, tlp="amber", cves=[], excluded=False, no_classification=False,
+                uuid=f"obj-{event_uuid}")
     data.update(fields)
     return SimpleNamespace(**data)
 
 
-def _report(entries=(), review_state="draft"):
-    return SimpleNamespace(uuid=UUID, tlr_id="TLR-00007", title="Q3", review_state=review_state,
+def _report(entries=(), review_state="draft", tlp="amber"):
+    return SimpleNamespace(uuid=UUID, tlr_id="TLR-00007", title="Q3", review_state=review_state, tlp=tlp,
                            entries=list(entries))
 
 
@@ -66,10 +70,14 @@ class EntryObject(unittest.TestCase):
             self.assertEqual(stored[key], value, key)
         self.assertEqual(stored["threat_actors"], [])
 
+    def test_a_relevance_saved_as_medium_reads_as_moderate(self):
+        stored = misp_store._tlr_entry(misp_store._tlr_entry_obj({"event_uuid": "e1", "relevance": "medium"}))
+        self.assertEqual(stored["relevance"], "moderate")
+
     def test_the_template_declares_every_field(self):
         relations = {a.object_relation for a in misp_store._tlr_entry_obj(
             {key: "x" for key in misp_store.TLR_ENTRY_FIELDS}
-            | {key: ["x"] for key in misp_store.TLR_ENTRY_LISTS} | {"excluded": True}).attributes}
+            | {key: ["x"] for key in misp_store.TLR_ENTRY_LISTS} | {"cves": ["x"], "excluded": True}).attributes}
         template = misp_store._build_obj("zsazsa-tlr-entry")._definition["attributes"]
         self.assertEqual(relations - set(template), set())
 
@@ -77,7 +85,8 @@ class EntryObject(unittest.TestCase):
 class StoreWrites(unittest.TestCase):
     def setUp(self):
         self.misp = mock.create_autospec(PyMISP, instance=True)
-        objs = []
+        self.report = misp_store._tlr_obj({"tlr_id": "TLR-00007"})
+        objs = [self.report]
         for event_uuid, relevance in (("e1", "high"), ("e2", "")):
             obj = misp_store._tlr_entry_obj({"event_uuid": event_uuid, "relevance": relevance})
             obj.uuid = f"obj-{event_uuid}"
@@ -102,6 +111,29 @@ class StoreWrites(unittest.TestCase):
         update.assert_called_once()
         self.assertEqual(update.call_args.args[1].uuid, "obj-e2")
 
+    def test_removing_deletes_only_the_entries_the_report_holds(self):
+        with mock.patch.object(misp_store, "_check"):
+            removed = misp_store.remove_tlr_entries(UUID, {"obj-e2", "obj-elsewhere"})
+        self.assertEqual(removed, 1)
+        self.misp.delete_object.assert_called_once_with("obj-e2")
+
+    def test_an_approved_report_takes_no_change_to_its_entries(self):
+        """The routes check it too, but on a report read before the approval."""
+        self.report.get_attributes_by_relation("review-state")[0].value = "approved"
+        for write in (lambda: misp_store.add_tlr_entries(UUID, [{"event_uuid": "e3"}]),
+                      lambda: misp_store.update_tlr_entries(UUID, {"obj-e2": {"relevance": "low"}}),
+                      lambda: misp_store.remove_tlr_entries(UUID, {"obj-e2"})):
+            with self.assertRaisesRegex(RuntimeError, "approved"):
+                write()
+        self.misp.add_object.assert_not_called()
+        self.misp.delete_object.assert_not_called()
+
+    def test_a_deleted_entry_is_not_read(self):
+        deleted = misp_store._tlr_entry_obj({"event_uuid": "e9"})
+        deleted.deleted = True
+        event = SimpleNamespace(objects=[self.report, deleted])
+        self.assertEqual(misp_store._tlr_entry_objs(event), [])
+
 
 class UsedIn(unittest.TestCase):
     def test_a_report_holding_the_event_is_listed(self):
@@ -117,11 +149,19 @@ class UsedIn(unittest.TestCase):
 
 
 class Queue(unittest.TestCase):
-    def test_an_event_a_report_holds_leaves_the_queue(self):
-        with mock.patch.object(threat_landscape.collection_cache, "get_events", return_value=[]) as get, \
+    def queue(self, tlrs, cached, limit=threat_landscape.QUEUE_SIZE):
+        def get_events(source_ids, tags, limit, exclude=()):
+            return [ev for ev in cached if ev["uuid"] not in exclude][:limit]
+
+        with mock.patch.object(threat_landscape.collection_cache, "get_events", side_effect=get_events), \
              mock.patch.object(threat_landscape.collection_cache, "source_ids", return_value=["scraper"]):
-            threat_landscape._queued_events([_report([_entry("e1")])])
-        self.assertEqual(get.call_args.kwargs["exclude"], {"e1"})
+            return threat_landscape._queued_events(tlrs, limit), threat_landscape._unused_events(tlrs)
+
+    def test_a_source_a_report_holds_stays_in_the_queue_with_that_report(self):
+        report = _report([_entry("e1")])
+        queued, unused = self.queue([report], [_cached("e1"), _cached("e2")])
+        self.assertEqual([(ev["uuid"], ev["in_reports"]) for ev in queued], [("e1", [report]), ("e2", [])])
+        self.assertEqual([ev["uuid"] for ev in unused], ["e2"], "a new report starts from the unused sources only")
 
     def test_the_filters_narrow_the_queue(self):
         queued = [_cached("e1", ['misp-galaxy:sector="Energy"'], date="2026-07-01"),
@@ -141,13 +181,15 @@ class Build(unittest.TestCase):
             _cached("e1", ['misp-galaxy:sector="Energy"', 'misp-galaxy:threat-actor="APT29"',
                            'misp-galaxy:mitre-attack-pattern="Phishing - T1566"',
                            'admiralty-scale:source-reliability="b"',
-                           'admiralty-scale:information-credibility="2"']),
-            _cached("e2", source_id="manual-isac"),
+                           'admiralty-scale:information-credibility="2"',
+                           'cti-evaluation:relevance="very-high"']),
+            _cached("e2", ['cti-evaluation:relevance="medium"'], source_id="manual-isac"),
         ]
         self.tlrs = [_report()]
         sources = [SimpleNamespace(name="isac", source_reliability="C")]
         for patcher in (
             mock.patch.object(threat_landscape.misp_store, "list_tlrs", return_value=self.tlrs),
+            mock.patch.object(threat_landscape.misp_store, "get_tlr", return_value=self.tlrs[0]),
             mock.patch.object(threat_landscape.misp_store, "list_collection_sources", return_value=sources),
             mock.patch.object(threat_landscape, "_queued_events", return_value=self.queued),
             mock.patch.object(threat_landscape.audit, "record"),
@@ -157,24 +199,43 @@ class Build(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def post(self, **form):
-        def create(data):
-            data["tlr_id"] = "TLR-00008"
-            return "new-uuid"
-        with mock.patch.object(threat_landscape.misp_store, "create_tlr", side_effect=create) as create_tlr, \
+        # Patched to show the queue no longer makes a report of its own.
+        with mock.patch.object(threat_landscape.misp_store, "create_tlr") as create_tlr, \
              mock.patch.object(threat_landscape.misp_store, "add_tlr_entries", return_value=2) as add:
             reply = self.client.post("/products/threat-landscape/build", data=form)
         return reply, create_tlr, add
 
-    def test_a_new_report_takes_the_events_filled_in_from_their_tags(self):
-        reply, create_tlr, add = self.post(event=["e1", "e2"], title="Q3 2026")
-        self.assertTrue(reply.location.endswith("/products/threat-landscape/new-uuid/entries"))
-        self.assertEqual(create_tlr.call_args.args[0]["title"], "Q3 2026")
+    def messages(self):
+        with self.client.session_transaction() as session:
+            return [message for _category, message in session.get("_flashes", [])]
+
+    def test_the_sources_are_filled_in_from_their_tags(self):
+        reply, create_tlr, add = self.post(event=["e1", "e2"], target=UUID)
+        self.assertTrue(reply.location.endswith(f"/products/threat-landscape/{UUID}/entries"))
+        create_tlr.assert_not_called()
         first, second = add.call_args.args[1]
         self.assertEqual(first["sectors"], ["Energy"])
         self.assertEqual(first["threat_actors"], ["APT29"])
         self.assertEqual(first["techniques"], ["Phishing - T1566"])
         self.assertEqual((first["source_reliability"], first["information_credibility"]), ("B", "2"))
         self.assertEqual(second["source_reliability"], "C", "the manual source's rating fills in")
+        self.assertEqual((first["relevance"], second["relevance"]), ("very-high", ""), "a value off the scale is left out")
+
+    def test_an_entry_keeps_the_tlp_cves_and_threat_report_of_its_source(self):
+        """Read back from the collection cache, they were gone once the cache
+        dropped a source no longer in the queue."""
+        report = "9" * 8 + "-0000-4000-8000-000000000009"
+        self.queued[0]["tags"] += ["tlp:amber", "tlp:red", misp_store.report_tag(report)]
+        self.queued[0]["vulnerability_ids"] = ["cve-2026-0001", "CVE-2026-0001", "not a CVE"]
+        with mock.patch.object(threat_landscape.misp_store, "list_report_documents", return_value=[]), \
+             mock.patch.object(threat_landscape.misp_store, "report_story_details", return_value=None):
+            _reply, _create, add = self.post(event=["e1", "e2"], target=UUID)
+        first, second = add.call_args.args[1]
+        self.assertEqual((first["tlp"], first["cves"], first["report_uuid"]), ("red", ["CVE-2026-0001"], report))
+        self.assertEqual((second["tlp"], second["cves"], second["report_uuid"]), ("amber", [], ""),
+                         "a source without a TLP is read as amber")
+        stored = misp_store._tlr_entry(misp_store._tlr_entry_obj(first))
+        self.assertEqual((stored["tlp"], stored["cves"], stored["report_uuid"]), ("red", ["CVE-2026-0001"], report))
 
     def test_events_can_go_to_an_existing_draft(self):
         _reply, create_tlr, add = self.post(event=["e1"], target=UUID)
@@ -186,15 +247,75 @@ class Build(unittest.TestCase):
         _reply, _create, add = self.post(event=["e1"], target=UUID)
         add.assert_not_called()
 
-    def test_a_new_report_needs_a_title(self):
-        _reply, create_tlr, add = self.post(event=["e1"])
+    def test_without_a_report_to_add_to_nothing_is_made(self):
+        for form in ({"event": ["e1"]}, {"event": ["e1"], "target": "", "title": "Q3 2026"},
+                     {"event": ["e1"], "target": "unknown"}):
+            _reply, create_tlr, add = self.post(**form)
+            create_tlr.assert_not_called()
+            add.assert_not_called()
+
+    def test_an_event_no_longer_queued_is_ignored(self):
+        _reply, create_tlr, add = self.post(event=["gone"], target=UUID)
         create_tlr.assert_not_called()
         add.assert_not_called()
 
-    def test_an_event_no_longer_queued_is_ignored(self):
-        _reply, create_tlr, add = self.post(event=["gone"], title="Q3")
-        create_tlr.assert_not_called()
-        add.assert_not_called()
+    def test_a_source_the_report_holds_already_is_not_added_or_logged_again(self):
+        self.tlrs[0].entries = [_entry("e1")]
+        with mock.patch.object(threat_landscape.misp_store, "add_tlr_entries", return_value=1) as add, \
+             mock.patch.object(threat_landscape.product_log, "log_product_sources") as log:
+            self.client.post("/products/threat-landscape/build", data={"event": ["e1", "e2"], "target": UUID})
+        self.assertEqual([entry["event_uuid"] for entry in add.call_args.args[1]], ["e2"])
+        self.assertEqual(log.call_args.args[0], ["e2"])
+        self.assertEqual(self.messages(), ["1 source(s) added to TLR-00007. 1 was in it already. Triage them below."])
+
+
+    def test_a_stricter_source_raises_the_tlp_of_the_report(self):
+        added = _report([_entry("e1", tlp="red")])
+        with mock.patch.object(threat_landscape.misp_store, "get_tlr", return_value=added), \
+             mock.patch.object(threat_landscape.misp_store, "set_tlr_tlp") as raise_tlp:
+            self.post(event=["e1"], target=UUID)
+        raise_tlp.assert_called_once_with(UUID, "red")
+        self.assertIn("TLR-00007 is now TLP:RED, as a source in its analysis is.", self.messages())
+
+    def test_a_tlp_that_cannot_be_raised_is_said(self):
+        added = _report([_entry("e1", tlp="red")])
+        with mock.patch.object(threat_landscape.misp_store, "get_tlr", return_value=added), \
+             mock.patch.object(threat_landscape.misp_store, "set_tlr_tlp", side_effect=RuntimeError("refused")), \
+             self.assertLogs(threat_landscape.logger, level="WARNING"):
+            self.post(event=["e1"], target=UUID)
+        self.assertIn("The TLP of the report could not be raised to that of its sources. Raise it before it is "
+                      "approved.", self.messages())
+
+
+class RemoveEntries(unittest.TestCase):
+    def setUp(self):
+        self.client = _client()
+        patcher = mock.patch.object(threat_landscape.audit, "record")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def post(self, report, entries):
+        with mock.patch.object(threat_landscape.misp_store, "get_tlr", return_value=report), \
+             mock.patch.object(threat_landscape.misp_store, "remove_tlr_entries", return_value=1) as remove:
+            reply = self.client.post(f"/products/threat-landscape/{UUID}/entries/remove", data={"entry": entries})
+        self.assertTrue(reply.location.endswith(f"/products/threat-landscape/{UUID}/entries"))
+        return remove
+
+    def messages(self):
+        with self.client.session_transaction() as session:
+            return [message for _category, message in session.get("_flashes", [])]
+
+    def test_a_source_added_by_mistake_is_taken_out(self):
+        remove = self.post(_report([_entry("e1"), _entry("e2")]), ["obj-e2", "obj-unknown"])
+        remove.assert_called_once_with(UUID, {"obj-e2"})
+        self.assertEqual(self.messages(), ["1 source(s) removed from TLR-00007. They remain in Data collection."])
+
+    def test_an_approved_report_keeps_its_sources(self):
+        self.post(_report([_entry("e1")], review_state="approved"), ["obj-e1"]).assert_not_called()
+
+    def test_nothing_is_removed_without_a_source_of_the_report(self):
+        self.post(_report([_entry("e1")]), ["obj-unknown"]).assert_not_called()
+        self.assertEqual(self.messages(), ["Select at least one source of the report."])
 
 
 class Triage(unittest.TestCase):
@@ -245,6 +366,15 @@ class Triage(unittest.TestCase):
         update = self.post(_report([_entry("e1")], review_state="published"), **{"relevance-obj-e1": "low"})
         update.assert_not_called()
 
+    def test_a_source_put_back_in_the_analysis_raises_the_tlp(self):
+        before = _report([_entry("e1", tlp="red", excluded=True)])
+        after = _report([_entry("e1", tlp="red")])
+        with mock.patch.object(threat_landscape.misp_store, "get_tlr", side_effect=[before, after]), \
+             mock.patch.object(threat_landscape.misp_store, "update_tlr_entries"), \
+             mock.patch.object(threat_landscape.misp_store, "set_tlr_tlp") as raise_tlp:
+            self.client.post(f"/products/threat-landscape/{UUID}/entries", data={"relevance-obj-e1": ""})
+        raise_tlp.assert_called_once_with(UUID, "red")
+
 
 class Statistics(unittest.TestCase):
     def test_counts_cover_only_the_events_in_the_analysis(self):
@@ -292,9 +422,11 @@ class Pages(unittest.TestCase):
             mock.patch.object(misp_store, "galaxy_threat_actors", return_value=["APT29"]),
             mock.patch.object(misp_store, "galaxy_mitre_attack_patterns", return_value=["Phishing - T1566"]),
             mock.patch.object(misp_store, "list_veas", return_value=[]),
+            mock.patch.object(collection_cache, "_DB_FILE", str(Path(tmp.name) / "cache.db")),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
+        collection_cache.init_db()
         self.client = create_app().test_client()
         self.report = _report([_entry("e1", event_info="Grid attack", threat_type="Ransomware",
                                       sectors=["Energy"], event_date="2026-09-01"),
@@ -316,39 +448,111 @@ class Pages(unittest.TestCase):
         return BeautifulSoup(reply.data, "html.parser")
 
     def test_the_queue_offers_its_events_and_the_drafts_to_add_them_to(self):
-        page = self.page("/products/threat-landscape/",
+        published = _report(review_state="published")
+        published.uuid = "published-uuid"
+        page = self.page("/products/threat-landscape/", tlrs=[self.report, published],
                          queued=[_cached("e9", ['misp-galaxy:sector="Energy"'])])
         self.assertEqual([box["value"] for box in page.select("input.tlr-pick")], ["e9"])
-        targets = [o["value"] for o in page.select("select[name=target] option")]
-        self.assertEqual(targets, ["", UUID])
+        self.assertEqual([o["value"] for o in page.select("select[name=target] option")], [UUID],
+                         "only a report not yet approved, and no new one")
+        self.assertIsNone(page.select_one("input[name=title]"))
+        self.assertIsNone(page.select_one("input[name=reporting_period]"))
         self.assertIn("Energy", [o.get_text() for o in page.select("select[name=sector] option")])
-        remove = page.select_one("#tlr-remove-btn")
-        self.assertEqual(remove["formaction"], "/products/threat-landscape/remove-from-queue")
-        self.assertTrue(remove.has_attr("disabled"))
-        self.assertTrue(remove.has_attr("data-submit-confirm"))
-        self.assertIsNotNone(remove.select_one(".fa-arrow-rotate-left"))
-        self.assertIs(remove.find_previous_sibling("button"), page.select_one("#tlr-build-btn"))
-        self.assertEqual(remove.select_one("#tlr-remove-count").get_text(), "0")
-        footer = page.select_one("#tlr-build-form .card-footer")
-        self.assertIn("d-flex", footer["class"])
-        self.assertNotIn("col-12", remove.parent["class"])
-        self.assertIn("width:10rem", page.select_one("#tlr-build-target").parent["style"])
+        build = page.select_one("#tlr-build-btn")
+        self.assertEqual(build.get_text(" ", strip=True), "Add to threat landscape ( 0 )")
+        self.assertTrue(build.has_attr("disabled"))
+        self.assertFalse(page.select_one("#tlr-build-target").has_attr("disabled"))
 
-    def test_a_full_queue_says_more_events_are_waiting(self):
+    def test_without_a_draft_the_queue_says_to_create_a_report(self):
+        published = _report(review_state="published")
+        page = self.page("/products/threat-landscape/", tlrs=[published], queued=[_cached("e9")])
+        target = page.select_one("#tlr-build-target")
+        self.assertTrue(target.has_attr("disabled"))
+        self.assertEqual([o["value"] for o in target.select("option")], [""])
+        self.assertIsNotNone(page.select_one('#tlr-build-form a[href="/products/threat-landscape/new"]'))
+
+    def test_each_source_is_removed_with_its_own_trash_button_or_the_selected_ones_together(self):
+        page = self.page("/products/threat-landscape/", queued=[_cached("e9")])
+        self.assertIsNone(page.find(string=lambda text: "Remove from queue" in text))
+        row = page.select_one("input.tlr-pick").find_parent("tr")
+        trash = row.select_one("button.btn-outline-danger")
+        self.assertEqual((trash["form"], trash["name"], trash["value"]), ("tlr-remove-one", "event", "e9"))
+        self.assertIn("Event e9", trash["data-submit-confirm"])
+        alone = page.select_one("form#tlr-remove-one")
+        self.assertEqual(alone["action"], "/products/threat-landscape/remove-from-queue")
+        self.assertIsNone(alone.find_parent("form"), "a form inside the build form would not submit on its own")
+        toolbar = page.select_one(".card-header #tlr-remove-selected")
+        self.assertIn("display:none", toolbar["style"])
+        self.assertEqual(toolbar.select_one("#tlr-selected-count").get_text(), "0")
+        selected = toolbar.select_one("#tlr-remove-btn")
+        self.assertEqual((selected["form"], selected["formaction"]),
+                         ("tlr-build-form", "/products/threat-landscape/remove-from-queue"))
+        self.assertIsNotNone(selected.select_one(".fa-trash"))
+
+    def test_a_removal_from_the_script_answers_with_the_queue_drawn_again(self):
+        with self.client.session_transaction() as session:
+            session["_csrf_token"] = "tok"
+        queued = [_cached("e1"), _cached("e2"), _cached("e3", source_id="manual-isac")]
+        left = [_cached("e2"), _cached("e3", source_id="manual-isac")]
+        with mock.patch.object(misp_store, "list_tlrs", return_value=[self.report]), \
+             mock.patch.object(threat_landscape, "_queued_events", side_effect=[queued, left]), \
+             mock.patch.object(threat_landscape, "_remove_queued_event", return_value="") as remove, \
+             mock.patch.object(threat_landscape.audit, "record"):
+            reply = self.client.post("/products/threat-landscape/remove-from-queue?source=manual-isac",
+                                     data={"csrf_token": "tok", "event": ["e1"]},
+                                     headers={"X-Requested-With": "XMLHttpRequest"})
+        self.assertEqual(reply.status_code, 200)
+        self.assertEqual([call.args[0]["uuid"] for call in remove.call_args_list], ["e1"])
+        answer = reply.get_json()
+        self.assertEqual(answer["warnings"], [])
+        page = BeautifulSoup(answer["html"], "html.parser")
+        self.assertEqual([box["value"] for box in page.select("#tlr-queue-wrap input.tlr-pick")], ["e3"],
+                         "drawn with the filters of the page it came from")
+        self.assertEqual(page.select_one("#tlr-queue-kpi b").get_text(), "2")
+        for part in ("#tlr-queue-kpi", "#tlr-queue-wrap"):
+            self.assertTrue(page.select_one(part).has_attr("data-live"), part)
+        with self.client.session_transaction() as session:
+            self.assertFalse(session.get("_flashes"), "the script shows what went wrong itself")
+
+    def test_the_last_removal_leaves_an_empty_queue_to_swap_in(self):
+        page = self.page("/products/threat-landscape/", queued=[])
+        self.assertTrue(page.select_one("#tlr-queue-wrap").has_attr("data-live"))
+        self.assertIsNone(page.select_one("#queue"))
+        self.assertEqual(page.select_one("div#tlr-queue-kpi b").get_text(), "0")
+
+    def test_a_source_a_report_holds_is_marked_and_not_ticked_by_select_all(self):
+        held = _cached("e1")
+        held["in_reports"] = [self.report]
+        page = self.page("/products/threat-landscape/", queued=[held, _cached("e2")])
+        first, second = (box.find_parent("tr") for box in page.select("input.tlr-pick"))
+        self.assertIn("queue-held", first["class"])
+        self.assertTrue(first.select_one(".tlr-pick").has_attr("data-held"))
+        chip = first.select_one("a.chip-in-report")
+        self.assertEqual(chip.get_text(strip=True), "In TLR-00007")
+        self.assertEqual(chip["href"], f"/products/threat-landscape/{UUID}/entries")
+        self.assertIn("and in TLR-00007", first.select_one("button[form=tlr-remove-one]")["data-submit-confirm"])
+        self.assertIsNone(second.get("class"))
+        self.assertIsNone(second.select_one(".chip-in-report"))
+
+    def test_a_full_queue_says_more_sources_are_waiting(self):
         queued = [_cached(f"e{i}") for i in range(3)]
         with mock.patch.object(threat_landscape, "QUEUE_SIZE", 2):
             page = self.page("/products/threat-landscape/", queued=queued)
             self.assertEqual(len(page.select("input.tlr-pick")), 2)
-            self.assertIn("More events are waiting than the 2 newest shown here", page.get_text(" ", strip=True))
+            self.assertIn("More sources are waiting than the 2 newest shown here", page.get_text(" ", strip=True))
             page = self.page("/products/threat-landscape/", queued=queued[:2])
-            self.assertNotIn("More events are waiting", page.get_text())
+            self.assertNotIn("More sources are waiting", page.get_text())
 
     def test_the_dataset_page_shows_triage_and_counts(self):
         page = self.page(f"/products/threat-landscape/{UUID}/entries")
-        # One relevance is always ticked, "-" when none is set: the route saves only the rows that post it.
-        ticked = page.select("input[name='relevance-obj-e1'][checked]")
-        self.assertEqual([r["value"] for r in ticked], [""])
-        self.assertEqual([r["value"] for r in page.select("input[name='relevance-obj-e1']")], ["", "high", "medium", "low"])
+        # The route saves only the rows that post their relevance: the dropdown posts "" when none is set.
+        relevance = page.select_one("select[name='relevance-obj-e1']")
+        self.assertEqual([o["value"] for o in relevance.select("option")],
+                         ["", "very-high", "high", "moderate", "low", "very-low"])
+        self.assertEqual([o.get_text() for o in relevance.select("option")][1:], ["Very high", "High", "Moderate", "Low", "Very low"])
+        self.assertEqual(relevance.select("option[selected]"), [])
+        self.assertEqual([o["value"] for o in page.select("#filter-relevance option")][1:-1],
+                         ["very-high", "high", "moderate", "low", "very-low"])
         self.assertTrue(page.select_one("input[name='excluded-obj-e2'][checked]"))
         card = self.stat_card(page, "Threat type")
         self.assertIn("Ransomware", card.get_text())
@@ -370,7 +574,7 @@ class Pages(unittest.TestCase):
         self.assertIn("is-left-out", out["class"])
         self.assertEqual(out.select_one(".dataset-chips .dataset-none").get_text(), "None yet")
         self.assertNotIn("not-set", out.select_one(".dataset-chips")["class"], "a left-out event lacks nothing")
-        self.assertIn("1 of 2 events triaged", " ".join(page.select_one(".dataset-progress").get_text(" ").split()))
+        self.assertIn("1 of 2 sources triaged", " ".join(page.select_one(".dataset-progress").get_text(" ").split()))
 
     def test_a_triaged_event_opens_folded_with_an_arrow_to_open_it(self):
         self.report.entries[0].__dict__.update(relevance="high", source_reliability="B", information_credibility="2")
@@ -393,7 +597,7 @@ class Pages(unittest.TestCase):
         self.report.entries[0].source_reliability, self.report.entries[0].information_credibility = "B", "2"
         page = self.page(f"/products/threat-landscape/{UUID}/entries")
         self.assertEqual([th.get_text(strip=True) for th in page.select(".dataset-table thead th")],
-                         ["", "Left out", "Story", "Relevance and Admiralty", "Threat type", "Classification"])
+                         ["", "Left out", "Source", "Relevance and Admiralty", "Threat type", "Classification"])
         row = page.select_one('tr[data-entry-row="obj-e1"]')
         story = row.select_one(".c-story")
         self.assertEqual(story.select_one("[data-note-text]").get_text(), "From the ISAC call")
@@ -489,7 +693,7 @@ class Pages(unittest.TestCase):
     def test_the_banner_sums_up_the_dataset(self):
         page = self.page(f"/products/threat-landscape/{UUID}/entries")
         figures = {k.select_one("span").get_text(strip=True): k.b.get_text() for k in page.select(".record-hero .record-kpi")}
-        self.assertEqual(figures, {"event in the analysis": "1", "left out": "1", "outside the scope": "0",
+        self.assertEqual(figures, {"source in the analysis": "1", "left out": "1", "outside the scope": "0",
                                    "without a threat type": "0"})
         panel = page.select_one(".dataset-panel").get_text(" ", strip=True)
         self.assertIn("To do 1", panel)
@@ -500,7 +704,7 @@ class Pages(unittest.TestCase):
     def test_a_relevance_not_in_the_list_is_kept(self):
         self.report.entries[0].relevance = "critical"
         page = self.page(f"/products/threat-landscape/{UUID}/entries")
-        self.assertEqual([r["value"] for r in page.select("input[name='relevance-obj-e1'][checked]")], ["critical"])
+        self.assertEqual([o["value"] for o in page.select("select[name='relevance-obj-e1'] option[selected]")], ["critical"])
 
     def test_the_events_outside_the_scope_can_be_shown_and_left_out(self):
         self.report.scope_sectors = ["Health"]
@@ -546,11 +750,29 @@ class Pages(unittest.TestCase):
         self.assertTrue(page.select_one("fieldset[disabled]"))
         self.assertNotIn("Save triage", [b.get_text(strip=True) for b in page.select("button")])
         self.assertIsNone(page.select_one("#classification-modal"))
+        self.assertEqual(page.select('[form="remove-entries"]'), [])
+
+    def test_each_source_and_the_ticked_ones_can_be_removed(self):
+        page = self.page(f"/products/threat-landscape/{UUID}/entries")
+        form = page.select_one("form#remove-entries")
+        self.assertEqual(form["action"], f"/products/threat-landscape/{UUID}/entries/remove")
+        self.assertIsNone(form.find_parent("form"), "a form in the triage form would post the triage")
+        row = page.select_one('tr[data-entry-row="obj-e1"] .dataset-remove')
+        self.assertEqual((row["form"], row["name"], row["value"]), ("remove-entries", "entry", "obj-e1"))
+        self.assertIn("Remove Grid attack from TLR-00007?", row["data-submit-confirm"])
+        self.assertEqual(page.select_one("#bulk-bar #bulk-remove")["form"], "remove-entries")
+
+    def test_each_source_shows_its_tlp_and_the_strictest_is_marked(self):
+        self.report.entries[0].tlp = "red"
+        page = self.page(f"/products/threat-landscape/{UUID}/entries")
+        badge = page.select_one('tr[data-entry-row="obj-e1"] .dataset-meta .tlp-badge')
+        self.assertEqual((badge.get_text(), "is-floor" in badge["class"]), ("TLP:RED", True))
+        self.assertIn("Below its sources, which are TLP:RED", page.select_one(".hero-tlp").get_text())
 
     def test_the_report_page_links_its_dataset(self):
         page = self.page(f"/products/threat-landscape/{UUID}")
         self.assertTrue(page.select_one(f'a[href="/products/threat-landscape/{UUID}/entries"]'))
-        self.assertIn("Events 1 in the analysis, 1 left out", page.get_text(" ", strip=True))
+        self.assertIn("Sources 1 in the analysis, 1 left out", page.get_text(" ", strip=True))
 
     def test_edit_sits_in_the_banner_as_on_the_other_products(self):
         page = self.page(f"/products/threat-landscape/{UUID}")
@@ -573,7 +795,7 @@ class Pages(unittest.TestCase):
         page = self.page(f"/products/threat-landscape/{UUID}/edit")
         self.assertIn("Grid attack", page.get_text())
         self.assertEqual([i["value"] for i in page.select("#tlr-sections input[name=section_title]")], ["Grid"])
-        self.assertIn("Events in the dataset: 1", page.select_one("#tlr-sections .tlr-section-count").get_text())
+        self.assertIn("Sources in the dataset: 1", page.select_one("#tlr-sections .tlr-section-count").get_text())
         self.assertTrue(page.select_one("#tlr-section-template"))
         self.assertTrue(page.select_one("textarea[name=purpose]"))
 
@@ -625,20 +847,17 @@ class Pages(unittest.TestCase):
 
 class DraftTrends(unittest.TestCase):
     def test_editing_drafts_from_the_reports_own_entries(self):
-        report = _report([_entry("e1"), _entry("e2", excluded=True)])
+        report = _report([_entry("e1", event_info="Event e1", tlp="amber"), _entry("e2", tlp="amber", excluded=True)])
         with mock.patch.object(threat_landscape.misp_store, "get_tlr", return_value=report), \
-             mock.patch.object(threat_landscape.collection_cache, "get_events_by_uuids",
-                               return_value=[_cached("e1")]) as rows, \
-             mock.patch.object(threat_landscape, "_queued_events") as queue, \
+             mock.patch.object(threat_landscape, "_unused_events") as queue, \
              mock.patch("analyser.llm.draft_landscape_trends", return_value={"outlook": "x"}) as llm:
             _client().post("/products/threat-landscape/draft-trends", data={"tlr": UUID})
-        rows.assert_called_once_with(["e1"])
         queue.assert_not_called()
         self.assertEqual([ev["title"] for ev in llm.call_args.args[1]], ["Event e1"])
 
     def test_a_story_of_a_deleted_threat_report_is_drafted_as_an_event(self):
         gone = _cached("s1", tags=[misp_store.report_tag("9" * 8 + "-0000-4000-8000-000000000009")])
-        with mock.patch.object(threat_landscape, "_queued_events", return_value=[gone, _cached("e1")]), \
+        with mock.patch.object(threat_landscape, "_unused_events", return_value=[gone, _cached("e1")]), \
              mock.patch.object(threat_landscape.misp_store, "list_tlrs", return_value=[]), \
              mock.patch.object(threat_landscape.misp_store, "list_report_documents", return_value=[]), \
              mock.patch("analyser.llm.draft_landscape_trends", return_value={"outlook": "x"}) as llm:
@@ -649,7 +868,7 @@ class DraftTrends(unittest.TestCase):
     def test_the_stories_of_a_threat_report_that_cannot_be_read_are_drafted_as_events(self):
         report = SimpleNamespace(uuid="9" * 8 + "-0000-4000-8000-000000000009", title="R", provider="P", published="")
         story = _cached("s1", tags=[misp_store.report_tag(report.uuid)])
-        with mock.patch.object(threat_landscape, "_queued_events", return_value=[story]), \
+        with mock.patch.object(threat_landscape, "_unused_events", return_value=[story]), \
              mock.patch.object(threat_landscape.misp_store, "list_tlrs", return_value=[]), \
              mock.patch.object(threat_landscape.misp_store, "list_report_documents", return_value=[report]), \
              mock.patch.object(threat_landscape.misp_store, "report_manifest", side_effect=RuntimeError("gone")), \

@@ -609,9 +609,24 @@ class ReadingASource(CampaignCase):
     def test_only_events_on_data_collection_can_be_added(self):
         collection_cache.insert_event({"source_id": "news", "uuid": A, "event_id": "1", "info": "Story", "date": "2026-11-21",
                                        "tags": ["tlp:green", 'cti-evaluation:relevance="high"'], "galaxy_names": []})
-        found, unknown = campaign_sources.from_cache([(A, "news"), (B, "news"), (A, "other")])
+        with mock.patch.object(misp_store, "list_collection_sources", return_value=[]):
+            found, unknown = campaign_sources.from_cache([(A, "news"), (B, "news"), (A, "other")])
         self.assertEqual([(s["event_uuid"], s["tlp"], s["relevance"]) for s in found], [(A, "green", "high")])
         self.assertEqual(len(unknown), 2)
+
+    def test_a_source_is_rated_as_a_threat_landscape_report_rates_it(self):
+        """Only the report fell back on the rating of the collection source, so
+        one event read B there and had no rating in a campaign."""
+        isac = collection_cache.manual_source_id("isac")
+        for uuid, tags in ((A, []), (B, ['admiralty-scale:source-reliability="a"'])):
+            collection_cache.insert_event({"source_id": isac, "uuid": uuid, "event_id": "1", "info": "Story",
+                                           "date": "2026-11-21", "tags": tags, "galaxy_names": [],
+                                           "vulnerability_ids": ["cve-2026-1234"]})
+        sources = [SimpleNamespace(name="isac", source_reliability="C")]
+        with mock.patch.object(misp_store, "list_collection_sources", return_value=sources):
+            found, _unknown = campaign_sources.from_cache([(A, isac), (B, isac)])
+        self.assertEqual([(s["source_reliability"], s["cves"]) for s in found],
+                         [("C", ["CVE-2026-1234"]), ("A", ["CVE-2026-1234"])], "the event's own rating comes first")
 
     def test_events_that_share_something_are_suggested_until_dismissed(self):
         """A shared indicator counts more than a CVE, unless it was left out."""

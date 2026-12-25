@@ -94,6 +94,14 @@
 {% endmacro %}
 
 
+{# The options of a relevance on the cti-evaluation:relevance scale, the highest
+   first. A value off the scale stays selected, so a save does not drop it. #}
+{% macro relevance_options(current, levels, blank='Not rated') %}
+<option value="">{{ blank }}</option>
+{% if current and current not in levels %}<option value="{{ current }}" selected>{{ current }}</option>{% endif %}
+{% for level in levels | reverse %}<option value="{{ level }}"{{ ' selected' if level == current }}>{{ level | replace('-', ' ') | capitalize }}</option>{% endfor %}
+{% endmacro %}
+
 {% macro audience_badges(audience, limit=None) %}
 {# The roles a product is for, under its title on the product lists. A list
    passes ``limit`` so a product for every role does not make its row tall. #}

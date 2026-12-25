@@ -27,7 +27,7 @@
         <option value="{{ t }}" {{ 'selected' if section.threat_type == t }}>{{ t }}</option>
         {% endfor %}
       </select>
-      <div class="form-text tlr-section-count">{% if type_counts.get(section.threat_type) %}Events in the dataset: {{ type_counts[section.threat_type] }}{% endif %}</div>
+      <div class="form-text tlr-section-count">{% if type_counts.get(section.threat_type) %}Sources in the dataset: {{ type_counts[section.threat_type] }}{% endif %}</div>
     </div>
     <div class="col-md-5">
       <label class="form-label small">Title</label>
@@ -46,7 +46,7 @@
     <div class="col-12">
       <label class="form-label small">Findings</label>
       <textarea name="section_findings" class="form-control form-control-sm" rows="4" data-markdown
-                placeholder="What the events show, and the judgement drawn from them">{{ section.findings }}</textarea>
+                placeholder="What the sources show, and the judgement drawn from them">{{ section.findings }}</textarea>
     </div>
     <div class="col-12">
       <label class="form-label small">Key drivers</label>
@@ -175,14 +175,14 @@
         <div class="card-header d-flex align-items-center"><span class="step-num">3</span>Threat ranking</div>
         <div class="card-body">
           <p class="form-text mt-0">The threat types of the dataset and its most frequent threat actors, as the triage
-            ranks them: the most events of high relevance first, then those that hit the organisation, those growing
-            and the most events. Say why a threat matters to the organisation where it helps the reader; the report
+            ranks them: the most sources of high or very high relevance first, then those that hit the organisation, those growing
+            and the most sources. Say why a threat matters to the organisation where it helps the reader; the report
             shows it beside the threat.</p>
           {% if ranking %}
           <div class="table-responsive">
             <table class="table table-sm small align-middle mb-0 tlr-ranking-form">
               <thead>
-                <tr><th>Threat</th><th class="text-end" title="Duplicates count once">Events</th><th class="text-end" title="Events of high relevance">High</th>
+                <tr><th>Threat</th><th class="text-end" title="Duplicates count once">Sources</th><th class="text-end" title="Sources of high or very high relevance">High</th>
                     <th>Why</th></tr>
               </thead>
               <tbody>
@@ -249,7 +249,7 @@
             </div>
             <div class="col-12 form-text mt-1">
               Without sectors or geography the report covers the whole organisation. With them, the dataset
-              marks the events that fall outside.
+              marks the sources that fall outside.
             </div>
             {% for field, label, items in [('scope_sectors', 'Sectors', sector_items), ('scope_geography', 'Geography', geo_items)] %}
             <div class="col-md-6">
@@ -277,7 +277,7 @@
                 </div>
                 {% endfor %}
               </div>
-              <div class="form-text">The dataset shows how well its events cover the scope of each one.</div>
+              <div class="form-text">The dataset shows how well its sources cover the scope of each one.</div>
               {% else %}
               <div class="form-text">There are no active PIRs to link.</div>
               {% endif %}
@@ -359,7 +359,7 @@
         <div class="card-header d-flex align-items-center"><span class="step-num">11</span>Methodology and limitations</div>
         <div class="card-body">
           <textarea name="methodology" class="form-control" rows="8" data-markdown
-                    placeholder="Sources and period covered, how events were selected and rated, where AI was used, and what the report cannot say…">{{ tlr.methodology if tlr else '' }}</textarea>
+                    placeholder="The period covered, where the sources come from, how they were selected and rated, where AI was used, and what the report cannot say…">{{ tlr.methodology if tlr else '' }}</textarea>
           {% if is_edit and tlr.entries %}
           <div class="d-flex align-items-center gap-2 mt-2 flex-wrap">
             <button type="button" class="btn btn-sm btn-outline-secondary" id="tlr-methodology-draft"
@@ -377,12 +377,12 @@
               The draft is written from the saved dataset, without AI, and replaces what the field holds once you confirm.
               Edit it afterwards. In order, it says:
               <ol class="mb-0 mt-1 ps-3">
-                <li>The period, how many events the report is built from, from which sources with a count each, the
-                  events' dates, and how many were queued but left out at triage.</li>
-                <li>The imported threat reports the events come from, by title and publisher, each counting as one source.</li>
-                <li>How the events were triaged: relevance, Admiralty rating, threat type and galaxy classification, and how
+                <li>The period, how many sources the report is built from, from which collection sources with a count each,
+                  their dates, and how many were queued but left out at triage.</li>
+                <li>The imported threat reports the sources come from, by title and publisher, each counting once.</li>
+                <li>How the sources were triaged: relevance, Admiralty rating, threat type and galaxy classification, and how
                   many still have no rating or no threat type.</li>
-                <li>How many events hit the organisation itself, and from which of its own sources.</li>
+                <li>How many sources hit the organisation itself, and from which of its own records.</li>
                 <li>How the counts compare with the previous published report, and a warning when sources were added or
                   dropped since, as part of the change may come from collection rather than from the threats.</li>
                 <li>Where AI was used: the sections drafted with "Draft with AI", saved or not, and the AI reading of
@@ -417,7 +417,7 @@
             <dt>Period</dt><dd data-preview-text="reporting_period" data-empty="Not set"></dd>
             <dt>Audience</dt><dd data-preview-choice="audience" data-empty="Not set"></dd>
             <dt>State</dt><dd>{{ review_state_badge(tlr.review_state if is_edit else 'draft') }}</dd>
-            <dt>Dataset</dt><dd>{% if is_edit %}{{ tlr.entries | rejectattr('excluded') | list | length }} events{% else %}Built from the queue ({{ queued | length }}){% endif %}</dd>
+            <dt>Dataset</dt><dd>{% if is_edit %}{{ tlr.entries | rejectattr('excluded') | list | length }} sources{% else %}Built from the queue ({{ queued | length }}){% endif %}</dd>
           </dl>
           <div id="figures">
             <span class="form-label d-block small mb-1">Figures in the PDF and the mail</span>
@@ -444,13 +444,17 @@
           <div class="mb-3">
             <span class="form-label d-block">TLP</span>
             {% set current_tlp = tlr.tlp if tlr and tlr.tlp in tlp_levels else 'amber' %}
+            {% set floor_at = tlp_levels.index(tlp_floor) %}
+            {% if tlp_levels.index(current_tlp) < floor_at %}{% set current_tlp = tlp_floor %}{% endif %}
             <div class="choice-group" role="radiogroup" aria-label="TLP">
               {% for lvl in tlp_levels %}
+              {% set below = loop.index0 < floor_at %}
               <input class="btn-check" type="radio" name="tlp" value="{{ lvl }}" id="tlr-tlp-{{ loop.index }}"
-                     {{ 'checked' if lvl == current_tlp }}>
-              <label class="choice" for="tlr-tlp-{{ loop.index }}"><span class="tlp-badge tlp-{{ lvl | slug }}">TLP:{{ lvl | upper }}</span></label>
+                     {{ 'checked' if lvl == current_tlp }}{{ ' disabled' if below }}>
+              <label class="choice" for="tlr-tlp-{{ loop.index }}"{% if below %} title="A source is TLP:{{ tlp_floor | upper }}; the report cannot be less strict."{% endif %}><span class="tlp-badge tlp-{{ lvl | slug }}">TLP:{{ lvl | upper }}</span></label>
               {% endfor %}
             </div>
+            {% if tlp_floor != 'clear' %}<div class="form-text" id="tlr-tlp-floor">At least TLP:{{ tlp_floor | upper }}, because of its sources.</div>{% endif %}
           </div>
           <div>
             <span class="form-label d-block">Audience</span>
@@ -478,8 +482,8 @@
         <div class="ai-actions">
           <button type="button" class="btn-ai" id="tlr-draft-btn" {% if is_edit %}data-tlr="{{ tlr.uuid }}"{% endif %}>
             <i class="fas fa-wand-magic-sparkles"></i>
-            <span>Draft sections from the {{ 'entries' if is_edit else 'queue' }}<small>Reads the events {{ 'included in this report' if is_edit else 'in the queue' }} ({{ draft_count }})
-              and fills the sections that are still empty. Trends are counted from the events; the analyst writes what they mean
+            <span>Draft sections from the {{ 'entries' if is_edit else 'queue' }}<small>Reads the sources {{ 'included in this report' if is_edit else 'in the queue that no report holds yet' }} ({{ draft_count }})
+              and fills the sections that are still empty. Trends are counted from the sources; the analyst writes what they mean
               for the organisation, marked <code>[ANALYST]</code>.</small></span>
           </button>
         </div>
@@ -506,7 +510,7 @@
           </div>
         </div>
         <div class="card-footer text-muted" style="font-size:.75rem;">
-          Events tagged <code>zsazsa:product="threat-landscape-report"</code> in the collection view.
+          Sources in the threat landscape queue that no report holds yet.
         </div>
       </div>
       {% endif %}
@@ -526,7 +530,7 @@
               <li class="list-group-item px-3 py-2">
                 <div class="small fw-semibold text-truncate" title="{{ e.event_info }}">{{ e.event_info or '(untitled)' }}</div>
                 <div class="text-muted" style="font-size:.7rem;">
-                  {{ e.event_date or '' }}{% if e.threat_type %} · {{ e.threat_type }}{% endif %}{% if e.relevance %} · {{ e.relevance }} relevance{% endif %}
+                  {{ e.event_date or '' }}{% if e.threat_type %} · {{ e.threat_type }}{% endif %}{% if e.relevance %} · {{ e.relevance | replace('-', ' ') }} relevance{% endif %}
                 </div>
               </li>
               {% endfor %}
@@ -535,7 +539,7 @@
         </div>
         {% else %}
         <div class="card-body small text-muted">
-          No events in the analysis yet. Pick them from the queue on the
+          No sources in the analysis yet. Pick them from the queue on the
           <a href="{{ url_for('threat_landscape.review') }}">report list</a>.
         </div>
         {% endif %}
@@ -554,7 +558,7 @@
 {% include "_markdown_field_js.html" %}
 <script>
 // Threat assessments: add one from the template, remove one, and show how many
-// events of the dataset have the threat type picked.
+// sources of the dataset have the threat type picked.
 (function() {
   var list = document.getElementById('tlr-sections');
   var template = document.getElementById('tlr-section-template');
@@ -570,7 +574,7 @@
     if (!e.target.classList.contains('tlr-section-type')) return;
     var count = e.target.closest('.tlr-section').querySelector('.tlr-section-count');
     var n = JSON.parse(list.dataset.counts)[e.target.value];
-    count.textContent = n ? 'Events in the dataset: ' + n : '';
+    count.textContent = n ? 'Sources in the dataset: ' + n : '';
   });
 })();
 
@@ -626,7 +630,7 @@ function zsazsaMarkAiDrafted(name) {
 
   btn.addEventListener('click', function() {
     btn.disabled = true;
-    status.textContent = 'Reading the events and drafting…';
+    status.textContent = 'Reading the sources and drafting…';
     var body = new FormData();
     body.append('reporting_period', document.querySelector('[name="reporting_period"]').value.trim());
     if (btn.dataset.tlr) body.append('tlr', btn.dataset.tlr);
@@ -671,7 +675,7 @@ function zsazsaMarkAiDrafted(name) {
         drafted.push('Key judgements');
       }
       status.textContent = drafted.length
-        ? 'Drafted and highlighted: ' + drafted.join(', ') + ', from ' + data.event_count + ' events'
+        ? 'Drafted and highlighted: ' + drafted.join(', ') + ', from ' + data.event_count + ' sources'
           + (data.document_count ? ' and ' + data.document_count + ' imported threat report' + (data.document_count === 1 ? '' : 's') : '')
           + '. Review before saving.'
         : 'Nothing to draft: every section already has content.';
