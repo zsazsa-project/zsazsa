@@ -425,7 +425,7 @@
         <div class="mb-3">
           <span class="form-label d-block">Priority (MoSCoW)</span>
           {# A stored priority the list no longer has falls back to the first one, as the drop-down did. #}
-          {% set current_priority = pir.priority if is_edit else 'Should have' %}
+          {% set current_priority = pir.priority if is_edit else defaults.priority %}
           {% if current_priority not in priorities %}{% set current_priority = priorities[0] %}{% endif %}
           <div class="choice-group" role="radiogroup" aria-label="Priority">
             {% for p in priorities %}
@@ -446,7 +446,7 @@
             <label class="form-label" for="pir-time-sensitivity">Time sensitivity</label>
             <select name="time_sensitivity" id="pir-time-sensitivity" class="form-select">
               {% for t in time_sensitivities %}
-              <option value="{{ t }}" {{ 'selected' if is_edit and pir.time_sensitivity == t else ('selected' if not is_edit and t == 'Standard (<1 month)') }}>{{ t }}</option>
+              <option value="{{ t }}" {{ 'selected' if is_edit and pir.time_sensitivity == t else ('selected' if not is_edit and t == defaults.time_sensitivity) }}>{{ t }}</option>
               {% endfor %}
             </select>
           </div>

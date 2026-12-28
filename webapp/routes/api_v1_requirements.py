@@ -30,6 +30,7 @@ from webapp.models import (
     INTEL_LEVELS,
     MOSCOW_PRIORITIES,
     PIR_STATUSES,
+    REQUIREMENT_DEFAULTS,
     REVIEW_CYCLES,
     TIME_SENSITIVITIES,
     cti_products,
@@ -54,7 +55,6 @@ from webapp.utils import dedup_lower, matching
 # two at once would leave a mix of both.
 _write_lock = threading.Lock()
 
-_TRIAGE_KEYS = [key for key, _ in pages.PIR_TRIAGE_CHECKLIST]
 _TIMEFRAMES = [key for key, _ in pages.SCOPE_PREVIEW_TIMEFRAME_OPTIONS]
 
 # The scope fields that are chosen from a MISP galaxy.
@@ -180,16 +180,12 @@ _CHANGE_ONLY_FIELDS = {
     "pir": {
         "status": _one_of(PIR_STATUSES),
         "resolution_note": _text,
-        "triage_checklist": _some_of(_TRIAGE_KEYS),
+        "triage_checklist": _some_of(pages.PIR_TRIAGE_KEYS),
     },
     "gir": {"status": _one_of(GIR_STATUSES)},
 }
 _REQUIRED = {"pir": ("question", "intel_level"), "gir": ("topic", "intel_level")}
-# What the form has selected until something else is chosen.
-_DEFAULTS = {
-    "pir": {"priority": "Should have", "time_sensitivity": "Standard (<1 month)"},
-    "gir": {"review_cycle": "Quarterly"},
-}
+_CHOICES = {"priority": MOSCOW_PRIORITIES, "time_sensitivity": TIME_SENSITIVITIES, "review_cycle": REVIEW_CYCLES}
 _SORT = {"sort": ("id", "text", "status", "next_review"), "dir": ("asc", "desc")}
 _FILTERS = {
     "pir": {"status": [*PIR_STATUSES, "Rejected"], "intel_level": INTEL_LEVELS, "priority": MOSCOW_PRIORITIES,
@@ -320,7 +316,7 @@ def _store(kind, fields, made=()):
     """Store a new requirement and return its UUID and id. ``made`` names those
     made before it in the same call, which a refusal has to mention."""
     # The store gives it its id.
-    data = {**_DEFAULTS[kind], **fields, f"{kind}_id": "", "status": "Pending"}
+    data = {**REQUIREMENT_DEFAULTS[kind], **fields, f"{kind}_id": "", "status": "Pending"}
     data["focus_points"] = pages.scope_focus_points(data)
     try:
         uuid = misp_store.create_pir(data) if kind == "pir" else misp_store.create_gir(data)
@@ -530,12 +526,11 @@ def _from_markdown(kind, raw, notes):
             fields[name] = [level for level in INTEL_LEVELS if level.lower() in " ".join(value).lower()]
             notes += [f"intel_level: {entry} was left out, as it is not one of {', '.join(INTEL_LEVELS)}."
                       for entry in value if not any(level.lower() in entry.lower() for level in INTEL_LEVELS)]
-        elif name in ("priority", "time_sensitivity", "review_cycle"):
-            choices = {"priority": MOSCOW_PRIORITIES, "time_sensitivity": TIME_SENSITIVITIES,
-                       "review_cycle": REVIEW_CYCLES}[name]
+        elif name in _CHOICES:
+            choices = _CHOICES[name]
             fields[name] = requirement_markdown.pick(value, choices)
             if not fields[name]:
-                fields[name] = _DEFAULTS[kind][name]
+                fields[name] = REQUIREMENT_DEFAULTS[kind][name]
                 notes.append(f"{name}: {value} is not one of {', '.join(choices)}; it is {fields[name]}.")
         elif name == "output_format":
             fields[name] = []
@@ -587,15 +582,17 @@ def import_markdown(kind):
                  for r in _every(f"{kind}s", misp_store.list_pirs if kind == "pir" else misp_store.list_girs)}
         answers, made = [], []
         for fields, notes in read:
-            answer = {"result": "read", "uuid": "", "id": "", "fields": fields, "notes": notes}
             text = _comparable(fields[main])
             if text in known:
-                answer["result"], (answer["uuid"], answer["id"]) = "exists", known[text]
-            elif not body.get("dry_run"):
-                known[text] = answer["uuid"], answer["id"] = _store(kind, fields, made)
-                answer["result"] = "created"
-                made.append(answer["id"])
-            answers.append(answer)
+                result, (uuid, label) = "exists", known[text]
+            elif body.get("dry_run"):
+                result, uuid, label = "read", "", ""
+            else:
+                uuid, label = _store(kind, fields, made)
+                result = "created"
+                known[text] = uuid, label
+                made.append(label)
+            answers.append({"result": result, "uuid": uuid, "id": label, "fields": fields, "notes": notes})
     return jsonify({"requirements": answers}), 201 if made else 200
 
 
@@ -658,7 +655,7 @@ for _kind in ("pir", "gir"):
 def triage_pir(uuid):
     _refuse_unless_can_write()
     body = _read_body({"decision": _one_of(pages.TRIAGE_DECISIONS), "reason": _text, "linked_pir_uuid": _text,
-                       "triage_checklist": _some_of(_TRIAGE_KEYS)})
+                       "triage_checklist": _some_of(pages.PIR_TRIAGE_KEYS)})
     if "decision" not in body:
         abort(422, "decision is required.")
     with _write_lock:

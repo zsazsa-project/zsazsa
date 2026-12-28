@@ -315,7 +315,7 @@ def list_requirements(kind: Kind, status: str = "", intel_level: str = "", prior
     """
     arguments = _given(kind=kind, status=status, intel_level=intel_level, priority=priority,
                        review_cycle=review_cycle, include_closed=include_closed, page=page)
-    if priority and kind == "gir" or review_cycle and kind == "pir":
+    if (priority and kind == "gir") or (review_cycle and kind == "pir"):
         raise ToolError("priority is for PIRs only, and review_cycle for GIRs only.")
     return _requirement("list_requirements", arguments, "GET", f"/{kind}s", status=status, intel_level=intel_level,
                         priority=priority, review_cycle=review_cycle, page=page,

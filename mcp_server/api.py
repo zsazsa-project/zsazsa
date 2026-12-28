@@ -36,14 +36,14 @@ def call(method: str, path: str, body: dict | None = None, **query) -> dict:
     """The API's JSON answer to a call. An export is text, and comes back as {"markdown": text}."""
     if not getattr(config, "API_ENABLED", False):
         raise ApiError("The API is switched off in zsazsa, under Settings, Connections, API. Requirements need it.")
-    session = requests.Session()
-    # The call stays on this host, so no proxy from the environment.
-    session.trust_env = False
     try:
-        # The certificate is for zsazsa's public name, not for this address.
-        reply = session.request(method, _address() + path, json=body, verify=False, timeout=_TIMEOUT,
-                                params={k: v for k, v in query.items() if v != ""}, allow_redirects=False,
-                                headers={"Authorization": os.environ.get(AUTHKEY_ENV, "").strip()})
+        with requests.Session() as session:
+            # The call stays on this host, so no proxy from the environment.
+            session.trust_env = False
+            # The certificate is for zsazsa's public name, not for this address.
+            reply = session.request(method, _address() + path, json=body, verify=False, timeout=_TIMEOUT,
+                                    params={k: v for k, v in query.items() if v != ""}, allow_redirects=False,
+                                    headers={"Authorization": os.environ.get(AUTHKEY_ENV, "").strip()})
     except requests.Timeout as exc:
         logger.warning("MCP: the API did not answer %s %s in time: %s", method, path, exc)
         raise ApiError("zsazsa did not answer in time. "

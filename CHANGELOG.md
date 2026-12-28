@@ -10,7 +10,7 @@
 - Add a filter for events or reports with minimal number of attributes/indicators in data collection.
 - On Data collection, a button to set CTI evaluation relevance to high.
 - An API, accessible with a MISP key. It is off until enabled under Settings > Connections.
-- PIRs and GIRs can be created, listed, changed, triaged and deleted through the API, as on their pages. They can also be exported as Markdown and imported from it.
+- PIRs and GIRs can be created, listed, changed, triaged, deleted, change in scope items and notifying the distribution via the API. They can also be exported as Markdown.
 - A newsletter parser for the Kraven Security weekly post, *Triaging the Week*.
 - An MCP server, `run_mcp.py`, to search zsazsa's products and collected stories (#98). With the API on, it can also create and manage PIRs and GIRs. It requires the MISP authkey of a user in zsazsa's organisation, and is switched on and limited to a TLP under Settings, System, MCP server.
 - The Docker setup can install a second zsazsa on the same host, under a project name of its own.

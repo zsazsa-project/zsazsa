@@ -16,6 +16,7 @@ from webapp.models import (
     PIR_INTAKE_STATUSES,
     PIR_STATUSES,
     GIR_STATUSES,
+    REQUIREMENT_DEFAULTS,
     REVIEW_CYCLES,
     TIME_SENSITIVITIES,
 )
@@ -272,8 +273,8 @@ def _pir_form_data(form, stakeholders, focus_points=()):
         "deadline": form.get("deadline"),
         "priority_justification": form.get("priority_justification"),
         "sub_questions": _sub_questions(form),
-        "priority": form.get("priority", "Should have"),
-        "time_sensitivity": form.get("time_sensitivity", "Standard (<1 month)"),
+        "priority": form.get("priority", REQUIREMENT_DEFAULTS["pir"]["priority"]),
+        "time_sensitivity": form.get("time_sensitivity", REQUIREMENT_DEFAULTS["pir"]["time_sensitivity"]),
         "geographic_scope": dedup_lower(form.getlist("geographic_scope")),
         "time_frame": form.get("time_frame"),
         "threat_types": form.getlist("threat_types"),
@@ -309,7 +310,7 @@ def _gir_form_data(form, stakeholders, focus_points=()):
         "owner_uuid": owner_uuid,
         "owner_name": owner_name,
         "owner_role": owner_role,
-        "review_cycle": form.get("review_cycle", "Quarterly"),
+        "review_cycle": form.get("review_cycle", REQUIREMENT_DEFAULTS["gir"]["review_cycle"]),
         "collection_sources": form.getlist("collection_sources"),
         "geographic_scope": dedup_lower(form.getlist("geographic_scope")),
         "sectors": dedup_lower(form.getlist("sectors")),
@@ -344,6 +345,7 @@ PIR_TRIAGE_CHECKLIST = [
     ("priority_realistic", "The priority level and time sensitivity are realistic given current team capacity."),
     ("sources_available", "Collection sources are available or can be identified to address the question."),
 ]
+PIR_TRIAGE_KEYS = [key for key, _ in PIR_TRIAGE_CHECKLIST]
 
 
 # A PIR that was rejected or already merged away cannot take another one in.
@@ -462,6 +464,7 @@ def pir_new():
 
     return render_template(
         "requirements/pir_form.html",
+        defaults=REQUIREMENT_DEFAULTS["pir"],
         org_focus=_org_focus_points(),
         pir=None,
         prefill=prefill,
@@ -523,8 +526,7 @@ def pir_edit(id):
         # answers given at triage can be corrected here.
         data = {**misp_store.pir_to_data(pir),
                 **_pir_form_data(request.form, stakeholders, pir.focus_points)}
-        triage_keys = [key for key, _ in PIR_TRIAGE_CHECKLIST]
-        data["triage_checklist"] = [k for k in request.form.getlist("triage_checklist") if k in triage_keys]
+        data["triage_checklist"] = [k for k in request.form.getlist("triage_checklist") if k in PIR_TRIAGE_KEYS]
         if not data["intel_level"]:
             flash(INTEL_LEVEL_REQUIRED, "warning")
         else:
@@ -540,6 +542,7 @@ def pir_edit(id):
 
     return render_template(
         "requirements/pir_form.html",
+        defaults=REQUIREMENT_DEFAULTS["pir"],
         org_focus=_org_focus_points(),
         pir=pir,
         girs=linkable_girs(pir.linked_gir_uuids),
@@ -813,6 +816,7 @@ def gir_new():
 
     return render_template(
         "requirements/gir_form.html",
+        defaults=REQUIREMENT_DEFAULTS["gir"],
         org_focus=_org_focus_points(),
         gir=None,
         prefill=prefill,
@@ -879,6 +883,7 @@ def gir_edit(id):
 
     return render_template(
         "requirements/gir_form.html",
+        defaults=REQUIREMENT_DEFAULTS["gir"],
         org_focus=_org_focus_points(),
         gir=gir,
         stakeholders=stakeholders,
