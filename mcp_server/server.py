@@ -11,13 +11,15 @@ it over stdio.
 
 import json
 import logging
-from typing import Literal, TypedDict
+from typing import Literal
 from uuid import UUID
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import ConfigDict
+# Pydantic refuses typing.TypedDict for a tool's parameters before Python 3.12.
+from typing_extensions import TypedDict
 
 from mcp_server import access, api, search
 from webapp import audit
