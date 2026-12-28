@@ -1291,6 +1291,9 @@
     return sel;
   }
 
+  // For the campaign dialog (_campaign_modal.html).
+  window.zsazsaCampaignEvents = getSelectedEvents;
+
   var csrfMeta = document.querySelector('meta[name="csrf-token"]');
   var csrfToken = csrfMeta ? csrfMeta.content : '';
 

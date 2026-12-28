@@ -3,7 +3,8 @@
 An alert, an advisory or a detection engineering request was always created
 with workflow:state="draft", and saving it never moved the tag: only approving,
 rejecting or submitting it from a list did. One submitted for review as it was
-written, or from its edit page, stayed a draft in MISP.
+written, or from its edit page, stayed a draft in MISP. An approved request
+whose status moves on is published again, as writing it unpublished it.
 
 MISP is an autospec of PyMISP; nothing is written anywhere.
 
@@ -75,6 +76,23 @@ class WorkflowTag(unittest.TestCase):
                 misp = self.misp(build({"title": "Stored", "review_state": "pending-review"}))
                 review(UUID, "approved")
                 self.assertIn('workflow:state="complete"', [c.args[1] for c in misp.tag.call_args_list])
+
+    def test_an_approved_request_is_published_again_once_its_status_moves(self):
+        """Moving it to In Dev rewrote its event, which MISP then showed as
+        unpublished, while its workflow state still said complete."""
+        misp = self.misp(misp_store._der_obj({"title": "Stored", "review_state": "approved"}))
+        misp_store.change_der(UUID, {"status": misp_store.DER_STATUS_IN_DEV})
+        misp.publish.assert_called_once_with(UUID, alert=False)
+
+    def test_approval_publishes_a_request_once(self):
+        misp = self.misp(misp_store._der_obj({"title": "Stored", "review_state": "pending-review"}))
+        misp_store.publish_der(UUID)
+        misp.publish.assert_called_once_with(UUID, alert=False)
+
+    def test_a_request_not_yet_approved_is_not_published_by_a_change(self):
+        misp = self.misp(misp_store._der_obj({"title": "Stored", "review_state": "pending-review"}))
+        misp_store.change_der(UUID, {"title": "Renamed"})
+        misp.publish.assert_not_called()
 
 
 if __name__ == "__main__":

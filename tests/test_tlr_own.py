@@ -43,7 +43,7 @@ def _report(entries=(), **fields):
                                               published=False, date=None))
 
 
-ENTRIES = [_entry(1, source_id=SOC, threat_type="Ransomware", relevance="medium", impact="Two days of outage"),
+ENTRIES = [_entry(1, source_id=SOC, threat_type="Ransomware", relevance="very-high", impact="Two days of outage"),
            _entry(2, threat_type="Ransomware", incident="ev-2"), _entry(3, source_id=SOC, incident="ev-2"),
            _entry(4, threat_type="Malware"), _entry(5, source_id=SOC, threat_type="Malware", excluded=True)]
 
@@ -94,10 +94,10 @@ class Report(unittest.TestCase):
         with mock.patch.object(collection_cache, "_build_sources", return_value=[]), \
              mock.patch.object(collection_cache, "get_events_by_uuids", return_value=[]):
             text = threat_landscape._methodology_draft(report, None, [], INTERNAL)
-        self.assertIn("2 of the events hit the organisation itself, from its own records: SOC detections.", text)
+        self.assertIn("2 of the sources hit the organisation itself, from its own records: SOC detections.", text)
         mail = misp_store.render_tlr_markdown(report, own=threat_landscape._own_incidents(report, INTERNAL))
-        self.assertIn("## What hit us\n\n2 of the events hit the organisation itself.", mail)
-        self.assertIn("- 2026-08-01: **Event 1** (Ransomware, medium relevance). Two days of outage", mail)
+        self.assertIn("## What hit us\n\n2 of the sources hit the organisation itself.", mail)
+        self.assertIn("- 2026-08-01: **Event 1** (Ransomware, very high relevance). Two days of outage", mail)
 
     def test_without_own_sources_nothing_is_ours(self):
         self.assertEqual(threat_landscape._own_incidents(_report(ENTRIES), {}), [])

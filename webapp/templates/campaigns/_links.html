@@ -1,0 +1,36 @@
+{# The linked products card of a campaign, loaded by its overview. #}
+{% import "campaigns/_parts.html" as cp with context %}
+{% macro product(p, action, title, icon) %}
+<div class="cp-link">
+  <div style="min-width:0;">
+    <a href="{{ p.url }}" class="fw-semibold text-decoration-none">{{ p.title or p.id }}</a>
+    <div class="cp-note">{{ p.kind }} · {{ p.id }} · {{ p.state | replace('-', ' ') }} · TLP:{{ p.tlp | upper }}{% if p.shared %} · {{ p.shared }} source{{ 's' if p.shared != 1 }} in common{% endif %}</div>
+  </div>
+  {% if not locked %}
+  <form method="post" action="{{ url_for('campaigns.link', id=campaign.uuid, action=action) }}">{{ cp.token() }}
+    <input type="hidden" name="product" value="{{ p.uuid }}">
+    <button class="btn btn-xs btn-outline-{{ 'primary' if action == 'add' else 'secondary' }}" title="{{ title }}" aria-label="{{ title }}: {{ p.title or p.id }}"><i class="fas fa-{{ icon }}"></i></button>
+  </form>
+  {% endif %}
+</div>
+{% endmacro %}
+{% for p in linked %}{{ product(p, 'remove', 'Remove the link', 'xmark') }}{% else %}<p class="cp-note">No product is linked yet.</p>{% endfor %}
+{% if related %}
+<div class="chart-label mt-3 mb-1">Made from the same sources</div>
+{% for p in related %}{{ product(p, 'add', 'Link to this campaign', 'link') }}{% endfor %}
+{% endif %}
+{% if others and not locked %}
+<form method="post" action="{{ url_for('campaigns.link', id=campaign.uuid, action='add') }}" class="input-group input-group-sm mt-3">{{ cp.token() }}
+  <select name="product" class="form-select" required aria-label="Link an existing product">
+    <option value="">Link an existing product…</option>
+    {% for p in others %}<option value="{{ p.uuid }}">{{ p.id }} {{ p.title }}</option>{% endfor %}
+  </select>
+  <button class="btn btn-outline-secondary">Link</button>
+</form>
+{% endif %}
+{% if campaign.sources %}
+<div class="d-grid gap-2 mt-3">
+  <a href="{{ url_for('campaigns.make', id=campaign.uuid, what='alert') }}" class="btn btn-sm btn-outline-primary text-start"><i class="fas fa-bolt me-2"></i>New flash intel alert from this campaign</a>
+  <a href="{{ url_for('campaigns.make', id=campaign.uuid, what='advisory') }}" class="btn btn-sm btn-outline-primary text-start"><i class="fas fa-bug me-2"></i>New vulnerability advisory</a>
+</div>
+{% endif %}

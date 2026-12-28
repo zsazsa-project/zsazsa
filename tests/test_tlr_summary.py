@@ -137,21 +137,21 @@ class Methodology(unittest.TestCase):
                           _entry(2, source_id="partner", event_date="2026-09-20"),
                           _entry(3, source_id="manual-isac-feed", excluded=True)])
         text = self.draft(report)
-        self.assertIn("This report covers 2026-07-01 to 2026-09-30. It is built from 2 events collected by zsazsa from "
-                      "2 sources: MISP scraper (1), Partner MISP (1).", text)
-        self.assertIn("The events are dated 2026-08-01 to 2026-09-20.", text)
+        self.assertIn("This report covers 2026-07-01 to 2026-09-30. It is built from 2 sources collected by zsazsa from "
+                      "2 collection sources: MISP scraper (1), Partner MISP (1).", text)
+        self.assertIn("The sources are dated 2026-08-01 to 2026-09-20.", text)
         self.assertIn("1 more was queued for it and left out at triage", text)
         self.assertIn("threat type from the prime threats of the ENISA Threat Landscape", text)
-        self.assertIn("Of the events in the analysis, 1 has no Admiralty rating and 1 has no threat type.", text)
+        self.assertIn("Of the sources in the analysis, 1 has no Admiralty rating and 1 has no threat type.", text)
         self.assertIn("no section was drafted with AI", text)
-        self.assertIn("Limitations: no events are marked as duplicates, so what several sources report counts once "
+        self.assertIn("Limitations: no sources are marked as duplicates, so what several of them report counts once "
                       "for each of them.", text)
 
     def test_a_change_in_collection_since_the_previous_report_is_named(self):
         report = _report([_entry(1), _entry(2, source_id="partner")])
         previous = _report([_entry(1, source_id="manual-isac-feed"), _entry(2), _entry(3)], tlr_id="TLR-00006")
         text = self.draft(report, previous)
-        self.assertIn("Counts are compared with TLR-00006, which had 3 events against 2 here. The collection changed in "
+        self.assertIn("Counts are compared with TLR-00006, which had 3 sources against 2 here. The collection changed in "
                       "between (Partner MISP added; isac feed no longer used)", text)
 
     def test_the_same_collection_has_no_caveat(self):
@@ -161,14 +161,14 @@ class Methodology(unittest.TestCase):
         self.assertNotIn("collection changed", text)
 
     def test_it_says_what_the_ai_drafted_and_of_the_imported_reports(self):
-        story = {"uuid": "ev-1", "tags": [misp_store.report_tag("rep-1")]}
         reports = {"rep-1": SimpleNamespace(uuid="rep-1", title="State of Security", provider="Recorded Future")}
-        with mock.patch.object(collection_cache, "get_events_by_uuids", return_value=[story]), \
-             mock.patch.object(threat_landscape, "_reports_of", return_value=reports):
-            text = self.draft(_report([_entry(1), _entry(2)]), ai_drafted=["executive_summary", "outlook"])
-        self.assertIn("it draws on 1 imported threat report: State of Security by Recorded Future (1 story)", text)
-        self.assertIn("AI drafted the executive summary and outlook from the events", text)
-        self.assertIn("AI named the stories of the imported threat reports", text)
+        with mock.patch.object(threat_landscape, "_reports_of", return_value=reports):
+            text = self.draft(_report([_entry(1, report_uuid="rep-1"), _entry(2)]),
+                              ai_drafted=["executive_summary", "outlook"])
+        self.assertIn("Among the sources are parts of 1 imported threat report: State of Security by Recorded Future "
+                      "(1 source)", text)
+        self.assertIn("AI drafted the executive summary and outlook from the sources", text)
+        self.assertIn("AI split the imported threat reports into parts", text)
 
 
 class Pages(unittest.TestCase):
@@ -270,7 +270,7 @@ class Pages(unittest.TestCase):
             reply = self.client.post(f"/products/threat-landscape/{UUID}/draft-methodology",
                                      data={"ai_drafted": "outlook"}, headers={"X-CSRF-Token": "tok"})
         text = reply.get_json()["text"]
-        self.assertIn("AI drafted the top threats and outlook from the events", text)
+        self.assertIn("AI drafted the top threats and outlook from the sources", text)
 
     def test_a_report_without_events_or_gone_has_no_draft(self):
         empty = _report()

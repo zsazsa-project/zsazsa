@@ -46,6 +46,19 @@
   function zsazsaErrorText(err) {
     return (err && err.message) ? err.message : String(err);
   }
+  // A warning over the page, as a flashed one, for what a script could not do.
+  // It stays until it is closed.
+  function zsazsaWarn(text) {
+    var box = document.createElement('div'), close = document.createElement('button');
+    box.className = 'alert alert-warning alert-dismissible fade show alert-flash';
+    box.setAttribute('role', 'alert');
+    close.type = 'button';
+    close.className = 'btn-close';
+    close.dataset.bsDismiss = 'alert';
+    close.setAttribute('aria-label', 'Close');
+    box.append(text, close);
+    document.getElementById('flash-container').append(box);
+  }
   </script>
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.2/css/bootstrap.min.css" integrity="sha512-b2QcS5SsA8tZodcDtGRELiGv5SaKSk1vDHDaQRda0htPYWZ6046lr3kJ5bAAQdpV2mmA/4v0wQF9MyU6/pDIAg==" crossorigin="anonymous" referrerpolicy="no-referrer">
@@ -63,7 +76,7 @@
 
 {% set stakeholders_section_active = request.blueprint in ('stakeholders', 'community') and request.endpoint != 'stakeholders.matrix' %}
 {% set requirements_section_active = (request.endpoint and request.endpoint.startswith('requirements.')) or request.blueprint == 'rfi' %}
-{% set products_section_active = request.blueprint in ('data_collection', 'daily_briefing', 'threat_landscape', 'flash_intel', 'vea', 'products', 'indicator_feed', 'threat_actor_profile', 'detection_eng') %}
+{% set products_section_active = request.blueprint in ('data_collection', 'daily_briefing', 'threat_landscape', 'flash_intel', 'vea', 'products', 'indicator_feed', 'threat_actor_profile', 'detection_eng', 'campaigns') %}
 {% set reporting_section_active = request.blueprint == 'pipeline' or request.endpoint in ('stats.index', 'stats.scope', 'stats.pewpew_map', 'stats.collection_plan_page', 'logs.index', 'stakeholders.matrix') %}
 {% set settings_section_active = request.endpoint == 'config_page.index' or request.blueprint in ('collection_sources', 'setup_wizard') %}
 
@@ -128,6 +141,7 @@
           <li><a href="{{ url_for('flash_intel.review') }}" class="dropdown-item {{ 'active' if request.blueprint == 'flash_intel' }}"><i class="fas fa-bolt fa-fw"></i> Flash intel alerts</a></li>
           <li><a href="{{ url_for('vea.review') }}" class="dropdown-item {{ 'active' if request.blueprint == 'vea' }}"><i class="fas fa-bug fa-fw"></i> Vuln advisories</a></li>
           <li><a href="{{ url_for('threat_actor_profile.review') }}" class="dropdown-item {{ 'active' if request.blueprint == 'threat_actor_profile' }}"><i class="fas fa-user-secret fa-fw"></i> Threat actor profiles</a></li>
+          <li><a href="{{ url_for('campaigns.review') }}" class="dropdown-item {{ 'active' if request.blueprint == 'campaigns' }}"><i class="fas fa-chess-knight fa-fw"></i> Campaign profiles</a></li>
           <li><a href="{{ url_for('indicator_feed.index') }}" class="dropdown-item {{ 'active' if request.blueprint == 'indicator_feed' }}"><i class="fas fa-satellite-dish fa-fw"></i> Indicator feeds</a></li>
           <li><a href="{{ url_for('detection_eng.review') }}" class="dropdown-item {{ 'active' if request.blueprint == 'detection_eng' }}"><i class="fas fa-crosshairs fa-fw"></i> Detection eng. requests</a></li>
           <li><hr class="dropdown-divider"></li>
@@ -285,6 +299,11 @@
       <li>
         <a href="{{ url_for('threat_actor_profile.review') }}" class="{{ 'active' if request.blueprint == 'threat_actor_profile' }}">
           <i class="fas fa-user-secret fa-fw"></i> Threat actor profiles
+        </a>
+      </li>
+      <li>
+        <a href="{{ url_for('campaigns.review') }}" class="{{ 'active' if request.blueprint == 'campaigns' }}">
+          <i class="fas fa-chess-knight fa-fw"></i> Campaign profiles
         </a>
       </li>
       <li>

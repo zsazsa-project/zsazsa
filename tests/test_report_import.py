@@ -582,7 +582,7 @@ class ListAndDelete(App):
         self.assertIn("threat landscape reports", page.select_one(".record-kpis").text)
         self.assertEqual(page.select_one('a.btn-hero-ghost[href$="/collection/reports/"]').text.strip(),
                          "Imported threat reports")
-        self.assertEqual(page.select_one('#tlr-build-target option[value=""]').text, "A new threat landscape report")
+        self.assertEqual(page.select_one('#tlr-build-target option[value=""]').text, "No threat landscape report open for sources")
 
 
 class Record(unittest.TestCase):
@@ -878,10 +878,10 @@ class Queue(App):
         self.assertEqual([r.get("class") for r in rows],
                          [["queue-report"], ["queue-story"], ["queue-story", "queue-story-last"], ["queue-others"], None])
         self.assertIn("2026 State of Security", rows[0].text)
-        self.assertIn("2 stories · one source", rows[0].text)
+        self.assertIn("2 sources · one threat report", rows[0].text)
         self.assertEqual([r.select_one(".tlr-pick").has_attr("data-unticked") for r in rows[1:3] + rows[4:]],
                          [False, True, False])
-        self.assertEqual(rows[3].text.strip(), "Other queued events")
+        self.assertEqual(rows[3].text.strip(), "Other queued sources")
         self.assertEqual(rows[2].select_one(".story-kind").text, "outlook")
 
 

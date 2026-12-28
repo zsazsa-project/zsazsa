@@ -1,0 +1,201 @@
+{
+    "name": "zsazsa-campaign",
+    "meta-category": "intelligence",
+    "description": "A campaign profile of zsazsa: a set of articles and MISP events about the same activity, with the analyst's assessment",
+    "uuid": "487a9351-fdb1-4187-86d7-df02e322d40e",
+    "version": 1,
+    "attributes": {
+        "campaign-id": {
+            "misp-attribute": "text",
+            "ui-priority": 0,
+            "description": "Campaign profile id, CP-#####",
+            "disable_correlation": true
+        },
+        "title": {
+            "misp-attribute": "text",
+            "ui-priority": 1,
+            "description": "Name of the campaign",
+            "disable_correlation": true
+        },
+        "status": {
+            "misp-attribute": "text",
+            "ui-priority": 2,
+            "description": "Status of the campaign: active, dormant or concluded",
+            "disable_correlation": true
+        },
+        "tlp": {
+            "misp-attribute": "text",
+            "ui-priority": 3,
+            "description": "TLP of the profile, at least that of its strictest source",
+            "disable_correlation": true
+        },
+        "audience": {
+            "misp-attribute": "text",
+            "ui-priority": 4,
+            "description": "Stakeholder roles the profile is for",
+            "disable_correlation": true
+        },
+        "author": {
+            "misp-attribute": "text",
+            "ui-priority": 5,
+            "description": "Author of the profile",
+            "disable_correlation": true
+        },
+        "review-state": {
+            "misp-attribute": "text",
+            "ui-priority": 6,
+            "description": "draft, pending-review, approved or rejected",
+            "disable_correlation": true
+        },
+        "rejection-reason": {
+            "misp-attribute": "text",
+            "ui-priority": 7,
+            "description": "Why the profile was rejected",
+            "disable_correlation": true
+        },
+        "revision": {
+            "misp-attribute": "text",
+            "ui-priority": 8,
+            "description": "How many times the profile was approved and sent",
+            "disable_correlation": true
+        },
+        "executive-summary": {
+            "misp-attribute": "text",
+            "ui-priority": 9,
+            "description": "Executive summary (Markdown)",
+            "disable_correlation": true
+        },
+        "scope-scale": {
+            "misp-attribute": "text",
+            "ui-priority": 10,
+            "description": "Scope and scale (Markdown)",
+            "disable_correlation": true
+        },
+        "primary-threat": {
+            "misp-attribute": "text",
+            "ui-priority": 11,
+            "description": "Primary threat to the organisation (Markdown)",
+            "disable_correlation": true
+        },
+        "current-status": {
+            "misp-attribute": "text",
+            "ui-priority": 12,
+            "description": "Current status (Markdown)",
+            "disable_correlation": true
+        },
+        "recommendations": {
+            "misp-attribute": "text",
+            "ui-priority": 13,
+            "description": "Top recommendations (Markdown)",
+            "disable_correlation": true
+        },
+        "targeting": {
+            "misp-attribute": "text",
+            "ui-priority": 14,
+            "description": "Who is targeted and how targets are chosen (Markdown)",
+            "disable_correlation": true
+        },
+        "attribution": {
+            "misp-attribute": "text",
+            "ui-priority": 15,
+            "description": "Who the activity is attributed to (JSON list)",
+            "disable_correlation": true
+        },
+        "attribution-confidence": {
+            "misp-attribute": "text",
+            "ui-priority": 16,
+            "description": "Confidence in the attribution: low, moderate or high",
+            "disable_correlation": true
+        },
+        "context": {
+            "misp-attribute": "text",
+            "ui-priority": 17,
+            "description": "Context elements the analyst added to the campaign (JSON list)",
+            "disable_correlation": true
+        },
+        "left-out": {
+            "misp-attribute": "text",
+            "ui-priority": 18,
+            "description": "Keys of the context elements and proposals the analyst left out (JSON list)",
+            "disable_correlation": true
+        },
+        "left-out-indicators": {
+            "misp-attribute": "text",
+            "ui-priority": 19,
+            "description": "Values of the indicators the analyst left out (JSON list)",
+            "disable_correlation": true
+        },
+        "moments": {
+            "misp-attribute": "text",
+            "ui-priority": 20,
+            "description": "Dated moments of observed activity (JSON list)",
+            "disable_correlation": true
+        },
+        "cve-details": {
+            "misp-attribute": "text",
+            "ui-priority": 21,
+            "description": "What Vulnerability-Lookup says of the CVEs of the sources (JSON object)",
+            "disable_correlation": true
+        },
+        "linked-products": {
+            "misp-attribute": "text",
+            "ui-priority": 22,
+            "description": "UUIDs of the linked alerts and advisories (JSON list)",
+            "disable_correlation": true
+        },
+        "linked-pir-uuid": {
+            "misp-attribute": "text",
+            "ui-priority": 23,
+            "description": "UUID of the PIR the profile answers",
+            "disable_correlation": true
+        },
+        "notes": {
+            "misp-attribute": "text",
+            "ui-priority": 24,
+            "description": "Analyst notes, not delivered",
+            "disable_correlation": true
+        },
+        "ai-sections": {
+            "misp-attribute": "text",
+            "ui-priority": 25,
+            "description": "Written parts drafted by AI that no analyst checked yet (JSON list)",
+            "disable_correlation": true
+        },
+        "ai-edited": {
+            "misp-attribute": "text",
+            "ui-priority": 25,
+            "description": "Written parts drafted by AI that an analyst changed since (JSON list)",
+            "disable_correlation": true
+        },
+        "dismissed-events": {
+            "misp-attribute": "text",
+            "ui-priority": 26,
+            "description": "UUIDs of the suggested events the analyst dismissed (JSON list)",
+            "disable_correlation": true
+        },
+        "last-source-number": {
+            "misp-attribute": "text",
+            "ui-priority": 27,
+            "description": "Highest number given to a source, so a citation never moves to another one",
+            "disable_correlation": true
+        },
+        "creator": {
+            "misp-attribute": "text",
+            "ui-priority": 28,
+            "description": "User who created the record",
+            "disable_correlation": true
+        },
+        "approved-by": {
+            "misp-attribute": "text",
+            "ui-priority": 29,
+            "description": "User who approved it",
+            "disable_correlation": true
+        },
+        "collections": {
+            "misp-attribute": "text",
+            "ui-priority": 30,
+            "description": "JSON: what is left out of the MISP collection of the campaign, per MISP server",
+            "disable_correlation": true
+        }
+    }
+}

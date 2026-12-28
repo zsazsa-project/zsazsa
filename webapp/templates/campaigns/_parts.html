@@ -1,0 +1,224 @@
+{# What the pages of a campaign share. A context element looks different by
+   where it comes from: solid from the sources, with how many name it, dashed
+   when it was added to the campaign, dotted when the AI proposes it. #}
+
+{% macro token(origin='') %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% if origin %}<input type="hidden" name="from" value="{{ origin }}">{% endif %}{% endmacro %}
+
+{% macro cites(numbers) %}{% for n in numbers %}<span class="cp-cite">{{ n }}</span>{% endfor %}{% endmacro %}
+
+{% macro element_name(e) %}{% if e.code %}<b>{{ e.code }}</b> {% endif %}{{ e.name }}{% endmacro %}
+
+{# Where an element comes from, in words. #}
+{% macro came_from(e) %}
+{% if e.sources %}<div>In the tags of source {{ cites(e.sources) }}</div>{% endif %}
+{% if e.ai %}<div><i class="fas fa-wand-magic-sparkles me-1" style="color:var(--accent-purple);" aria-hidden="true"></i>Read by the AI in the text{% if e.read_from %} of source {{ cites([e.read_from]) }}{% endif %}</div>{% endif %}
+{% if e.quote %}<div class="cp-quote" title="{{ e.quote }}">“{{ e.quote }}”</div>{% endif %}
+{% if e.own %}<div><i class="fas fa-pen me-1" style="color:var(--accent-orange);" aria-hidden="true"></i>Added{{ ' by ' ~ e.by if e.by }}</div>{% endif %}
+{% endmacro %}
+
+{% macro element(e, campaign, editable=False, origin='') %}
+<span class="cp-el{{ ' own' if e.own }}" title="{{ came_from(e) | striptags }}">
+  {% if e.own %}<i class="fas fa-pen" aria-hidden="true"></i>{% endif %}<span>{{ element_name(e) }}</span>{% if e.sources %}<span class="c">{{ e.sources | length }}</span>{% endif %}
+  {% if editable %}{{ remove_element(e, campaign, origin) }}{% endif %}
+</span>
+{% endmacro %}
+
+{% macro remove_element(e, campaign, origin='') %}
+<form method="post" action="{{ url_for('campaigns.context', id=campaign.uuid, action='remove') }}" data-cp-remove>{{ token(origin) }}
+  <input type="hidden" name="key" value="{{ e.key }}">
+  <button title="{{ 'Leave out of the campaign' if e.sources else 'Remove from the campaign' }}" aria-label="Take {{ e.value }} out" data-name="{{ e.value }}"><i class="fas fa-xmark"></i></button>
+</form>
+{% endmacro %}
+
+{% macro proposal_buttons(p, campaign, origin='') %}
+{% for action, icon, title in [('take', 'check', 'Add to the campaign'), ('dismiss', 'xmark', 'Dismiss')] %}
+<form method="post" action="{{ url_for('campaigns.proposal', id=campaign.uuid, number=p.id, action=action) }}">{{ token(origin) }}
+  <button title="{{ title }}" aria-label="{{ title }}: {{ p.value or p.text }}"><i class="fas fa-{{ icon }}"></i></button>
+</form>
+{% endfor %}
+{% endmacro %}
+
+{# The elements of the campaign by kind. #}
+{% macro context_groups(campaign, groups, kinds, proposals=[], editable=False, origin='') %}
+{% for kind, label, icon in kinds %}
+{% set waiting = proposals | selectattr('what', 'equalto', 'element') | selectattr('kind', 'equalto', kind) | list %}
+<div class="cp-grp">
+  <span><i class="fas fa-{{ icon }}" aria-hidden="true"></i> {{ label }}</span>
+  <div class="cp-els">
+    {% for e in groups[kind] %}{{ element(e, campaign, editable, origin) }}{% endfor %}
+    {% for p in waiting if editable %}
+    <span class="cp-el ai" title="Source {{ p.source }}: {{ p.quote }}"><i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i><span>{{ p.value }}</span>{{ proposal_buttons(p, campaign, origin) }}</span>
+    {% endfor %}
+    {% if not groups[kind] and not (waiting and editable) %}<span class="cp-note">none yet</span>{% endif %}
+    {% if editable %}
+    <details class="cp-add">
+      <summary class="btn btn-xs btn-outline-secondary"><i class="fas fa-plus" aria-hidden="true"></i> Add</summary>
+      {{ add_form(kind, label, campaign, origin) }}
+    </details>
+    {% endif %}
+  </div>
+</div>
+{% endfor %}
+{% endmacro %}
+
+{# Search the MISP galaxies for names of one kind, tick one or more, or type one
+   that is in none of them. The chosen ones are in the form as ``name``.
+   Needs _picker_js.html and picker_data() on the page. #}
+{% macro picker(kind, name, label, values=[]) %}
+<div class="cp-pick" data-kind="{{ kind }}" data-name="{{ name }}">
+  <input type="text" class="form-control form-control-sm" maxlength="200" autocomplete="off"
+         placeholder="Search the MISP galaxies, or type a name" aria-label="{{ label }}">
+  <div class="cp-pick-list gms-list" role="group" aria-label="What was found" hidden></div>
+  <div class="cp-pick-chosen cp-els">{% for v in values %}<input type="hidden" name="{{ name }}" value="{{ v }}">{% endfor %}</div>
+</div>
+{% endmacro %}
+
+{% macro add_form(kind, label, campaign, origin='') %}
+<form method="post" action="{{ url_for('campaigns.context', id=campaign.uuid, action='add') }}" class="cp-pick-form" data-busy="Adding…">{{ token(origin) }}
+  <input type="hidden" name="kind" value="{{ kind }}">
+  {{ picker(kind, 'value', 'Add to ' ~ label | lower) }}
+  <button class="btn btn-sm btn-outline-primary">Add</button>
+</form>
+{% endmacro %}
+
+{# What the campaign has already, which the pickers mark and list first. #}
+{% macro picker_data(groups) %}
+{% set has = {} %}
+{% for kind, elements in groups.items() %}{% set rows = [] %}{% for e in elements %}{% set _ = rows.append({'key': e.key, 'value': e.value}) %}{% endfor %}{% set _ = has.update({kind: rows}) %}{% endfor %}
+<script type="application/json" id="cp-has" data-live>{{ has | tojson }}</script>
+{% endmacro %}
+
+{# The elements of the sources that were left out, to put back. #}
+{% macro left_out_list(campaign, left_out) %}
+<div id="cp-left-out" data-live>
+{% if left_out %}
+<div class="chart-label mt-3 mb-1">Left out</div>
+<div class="cp-els">
+  {% for e in left_out %}
+  <span class="cp-el off"><span>{{ e.value }}</span><form method="post" action="{{ url_for('campaigns.context', id=campaign.uuid, action='restore') }}">{{ token() }}<input type="hidden" name="key" value="{{ e.key }}"><button title="Put back" aria-label="Put {{ e.value }} back"><i class="fas fa-rotate-left"></i></button></form></span>
+  {% endfor %}
+</div>
+{% endif %}
+</div>
+{% endmacro %}
+
+{% macro elements_kpi(groups) %}
+{% set n = groups.values() | map('length') | sum %}
+<div class="record-kpi" id="cp-kpi-elements" data-live><b>{{ n }}</b><span>context element{{ 's' if n != 1 }}</span></div>
+{% endmacro %}
+
+{# The number on the tab "Context and indicators": both of them together. #}
+{% macro evidence_count(groups, kept) %}
+{%- set n = groups.values() | map('length') | sum -%}
+<span class="n" id="cp-evidence-count" data-live title="{{ n }} context element{{ 's' if n != 1 }} and {{ kept | length }} indicator{{ 's' if kept | length != 1 }}">{{ n + kept | length }}</span>
+{%- endmacro %}
+
+{% macro type_chart(types) %}
+{% if types %}
+<div class="cp-bars">
+  {% for label, n in types %}<span>{{ label }}</span><div class="bar"><span class="cp-c1" style="flex:0 0 {{ [(n / types[0][1] * 100) | round, 12] | max }}%;">{{ n }}</span></div>{% endfor %}
+</div>
+{% else %}<p class="text-muted mb-0"><em>No indicators.</em></p>{% endif %}
+{% endmacro %}
+
+{# The publisher of a source, for a place with little room. #}
+{% macro from_where(s) %}{{ s.publisher or s.source_label or 'Unknown' }}{% endmacro %}
+
+{# What a moment changes: the dates in the banner and the Activity card. Put in
+   place again by _live_js.html after a moment is added or removed. #}
+{% macro observed(activity) %}
+<div id="cp-first-observed" data-live><span>First observed</span>{{ activity.first or '-' }}</div>
+<div id="cp-latest-activity" data-live><span>Latest activity</span>{{ activity.latest or '-' }}</div>
+{% endmacro %}
+
+{% macro activity_body(campaign, activity, proposals, editable) %}
+<div class="card-body" id="cp-activity" data-live>
+  {% if activity.chart %}{{ activity_chart(activity) }}{% endif %}
+  <p class="cp-note mt-2 mb-0">{{ activity_text(activity) }}</p>
+  {{ moments(campaign, proposals, editable) }}
+</div>
+{% endmacro %}
+
+{% macro moments(campaign, proposals=[], editable=False) %}
+{% set waiting = proposals | selectattr('what', 'equalto', 'moment') | list if editable else [] %}
+{% if campaign.moments or waiting %}
+<ul class="cp-moments mt-3 mb-0">
+  {% for m in campaign.moments %}
+  <li><b>{{ m.start }}{{ ' to ' ~ m.end if m.end }}</b><span>{{ m.text }} {% if m.source %}{{ cites([m.source]) }}{% endif %}</span>
+    {% if editable %}<form method="post" action="{{ url_for('campaigns.moments', id=campaign.uuid, action='remove') }}" class="cp-el-btn">{{ token() }}{% for field in ('start', 'end', 'text') %}<input type="hidden" name="{{ field }}" value="{{ m[field] }}">{% endfor %}<button title="Remove" aria-label="Remove this moment"><i class="fas fa-xmark"></i></button></form>{% endif %}</li>
+  {% endfor %}
+  {% for p in waiting %}
+  <li class="ai"><b>{{ p.start }}{{ ' to ' ~ p.end if p.end }}</b><span title="Source {{ p.source }}: {{ p.quote }}"><i class="fas fa-wand-magic-sparkles me-1" aria-hidden="true"></i>{{ p.text }} {{ cites([p.source]) }}</span>
+    <div class="cp-el-btn text-nowrap">{{ proposal_buttons(p, campaign, 'overview') }}</div></li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% if editable %}
+<details class="cp-add mt-3">
+  <summary class="btn btn-xs btn-outline-secondary"><i class="fas fa-plus" aria-hidden="true"></i> Add a moment</summary>
+  <form method="post" action="{{ url_for('campaigns.moments', id=campaign.uuid, action='add') }}" class="cp-moment-form" data-busy="Adding…">{{ token() }}
+    <input name="start" class="form-control form-control-sm" required placeholder="YYYY-MM-DD" pattern="\d{4}-\d{2}(-\d{2})?" title="YYYY-MM-DD, or YYYY-MM when only the month is known" aria-label="From">
+    <input name="end" class="form-control form-control-sm" placeholder="to (optional)" pattern="\d{4}-\d{2}(-\d{2})?" title="YYYY-MM-DD, or YYYY-MM when only the month is known" aria-label="To">
+    <input name="text" class="form-control form-control-sm" required maxlength="300" placeholder="What was seen" aria-label="What was seen">
+    <button class="btn btn-sm btn-outline-primary">Add</button>
+  </form>
+  <p class="cp-note mt-1 mb-0">When the activity itself took place, beside the first and last seen dates of the MISP attributes.</p>
+</details>
+{% endif %}
+{% endmacro %}
+
+{% macro key(proposals=False) %}
+<div class="cp-key mt-2">
+  <span><span class="cp-el"><span>name</span><span class="c">2</span></span> from the sources, in how many</span>
+  <span><span class="cp-el own"><i class="fas fa-pen" aria-hidden="true"></i><span>name</span></span> added to the campaign</span>
+  {% if proposals %}<span><span class="cp-el ai"><i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i><span>name</span></span> proposed from the text, not in yet</span>{% endif %}
+</div>
+{% endmacro %}
+
+{# Pointing at one name, in a bar or in the legend, fades the others (app.css, by data-c). #}
+{% macro contribution_chart(contribution) %}
+<div class="cp-contribution">
+<div class="cp-bars">
+  {% for label, counts in contribution.rows %}
+  <span>{{ label }}</span>
+  <div class="bar">
+    {%- for n in counts %}{% if n %}<span class="cp-c{{ loop.index }}" data-c="{{ loop.index }}" style="flex:{{ n }};" title="{{ contribution.contributors[loop.index0] }}: {{ n }}">{{ n }}</span>{% endif %}{% endfor -%}
+  </div>
+  {% endfor %}
+</div>
+<div class="cp-key mt-3">
+  {% for name in contribution.contributors %}<span data-c="{{ loop.index }}"><span class="chart-swatch cp-c{{ loop.index }}"></span>{{ name }}</span>{% endfor %}
+  {% if contribution.contributors | length > 1 %}<span>{{ contribution.shared }} of the context elements and indicators come{{ 's' if contribution.shared == 1 }} from more than one</span>{% endif %}
+</div>
+</div>
+{% endmacro %}
+
+{% macro activity_key() %}
+<span class="cp-key"><span><span class="chart-swatch cp-c1"></span>activity observed</span><span><span class="chart-swatch cp-c2"></span>public reporting</span></span>
+{% endmacro %}
+
+{% macro activity_chart(activity) %}
+<div class="cp-activity" role="img" aria-label="Activity per {{ activity.unit }}. Most in the {{ activity.unit }} of {{ activity.peak.start }}.">
+  {% for b in activity.chart %}
+  <div title="{{ 'Week of ' ~ b.start if activity.unit == 'week' else b.start.strftime('%B %Y') }}: {{ b.observed }} observed, {{ b.reported }} reported">
+    {% if b.reported %}<span class="cp-c2" style="height:{{ (b.reported / activity.top * 100) | round(1) }}%;"></span>{% endif %}
+    {% if b.observed %}<span class="cp-c1" style="height:{{ (b.observed / activity.top * 100) | round(1) }}%;"></span>{% endif %}
+  </div>
+  {% endfor %}
+</div>
+<div class="cp-axis">{% for b in activity.chart %}<div>{% if b.label %}<span>{{ b.label }}</span>{% endif %}</div>{% endfor %}</div>
+{% endmacro %}
+
+{% macro activity_text(activity) %}
+{%- if activity.first %}First observed {{ activity.first }}, latest {{ activity.latest }}.{% else %}No date of the activity itself is known yet.{% endif %}
+{% if activity.reported_first %}Reported {{ 'on ' ~ activity.reported_first if activity.reported_first == activity.reported_last else 'from ' ~ activity.reported_first ~ ' to ' ~ activity.reported_last }}.{% endif %}
+{% if activity.undated %}{{ activity.undated }} source{{ 's have' if activity.undated != 1 else ' has' }} no known publication date and count{{ 's' if activity.undated == 1 }} on the day {{ 'they were' if activity.undated != 1 else 'it was' }} collected.{% endif %}
+{%- endmacro %}
+
+{% macro rating(value, levels) %}
+{% set level = levels.index(value) + 1 if value in levels else 0 %}
+<span class="cp-rate" aria-hidden="true">{% for _ in levels %}<i{% if loop.index <= level %} class="f"{% endif %}></i>{% endfor %}</span>
+<span class="cp-rate-l">{{ value | replace('-', ' ') or 'not rated' }}</span>
+{% endmacro %}
+
+{% macro tlp(level) %}<span class="tlp-badge tlp-{{ level | slug }}">TLP:{{ level | upper }}</span>{% endmacro %}

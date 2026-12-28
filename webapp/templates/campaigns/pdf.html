@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en" data-tlp="{{ campaign.tlp | slug }}">
+<head>
+  <meta charset="utf-8">
+  <title>{{ campaign.cp_id }} - {{ campaign.title }}</title>
+  <link rel="stylesheet" href="{{ css_url }}">
+  <style>
+    :root { --c1: {{ brand.color1 }}; --c2: {{ brand.color2 }}; --c3: {{ brand.color3 }}; }
+    .cp-chart { display: flex; align-items: flex-end; height: 70pt; border-bottom: .6pt solid #999; }
+    .cp-chart > div { flex: 1; margin-right: 1.5pt; display: flex; flex-direction: column; justify-content: flex-end; height: 70pt; }
+    .cp-chart span { display: block; }
+    .cp-axis { display: flex; height: 11pt; font-size: 7pt; color: #555; }
+    .cp-axis > div { flex: 1; margin-right: 1.5pt; white-space: nowrap; }
+    .cp-o { background: #0f6378; } .cp-r { background: #b45309; }
+    .cp-swatch { display: inline-block; width: 7pt; height: 7pt; margin: 0 3pt 0 8pt; }
+    .cp-small { font-size: 8pt; color: #555; }
+    table.cp { width: 100%; border-collapse: collapse; font-size: 8pt; }
+    table.cp th, table.cp td { padding: 3pt 4pt; border-bottom: .4pt solid #ccc; text-align: left; vertical-align: top; }
+    table.cp td.v { font-family: monospace; font-size: 7.5pt; word-break: break-all; }
+  </style>
+</head>
+<body>
+{% import "_pdf_header.html" as header %}
+{% macro cites(numbers) %}{% for n in numbers %}[{{ n }}]{% endfor %}{% endmacro %}
+
+{{ header.doc_header(brand, doc_label='Campaign profile', title=campaign.title, tlp=campaign.tlp, doc_id=campaign.cp_id,
+                     subtitle='Update ' ~ campaign.update_number if campaign.update_number else '') }}
+
+<div class="meta-block">
+  <div class="meta-grid">
+    {{ header.meta_item('ID', campaign.cp_id) }}
+    {{ header.meta_item('Date', campaign.published_at.strftime('%Y-%m-%d') if campaign.published_at else (campaign.created_at.strftime('%Y-%m-%d') if campaign.created_at else '-')) }}
+    {{ header.meta_item('Author', campaign.author or '-') }}
+    {{ header.tlp_meta_item(campaign.tlp) }}
+    {{ header.meta_item('Campaign status', campaign.status) }}
+    {{ header.meta_item('Review', campaign.review_state | replace('-', ' ')) }}
+    {% if activity.first %}{{ header.meta_item('First observed', activity.first) }}{{ header.meta_item('Latest', activity.latest) }}{% endif %}
+  </div>
+  {% if campaign.attribution %}{{ header.wide_meta_item('Attributed to', campaign.attributed_to) }}{% endif %}
+  {{ header.wide_meta_item('Audience', campaign.audience or '-') }}
+</div>
+
+{% for label, html in parts %}
+<div class="section-heading">{{ label }}</div>
+<div class="section-box prose">{{ html | safe }}</div>
+{% endfor %}
+
+{% if activity.chart %}
+<div class="section-heading">Activity</div>
+<div class="section-box">
+  <div class="cp-chart">{% for b in activity.chart %}<div>{% if b.reported %}<span class="cp-r" style="height:{{ (b.reported / activity.top * 66) | round(1) }}pt;"></span>{% endif %}{% if b.observed %}<span class="cp-o" style="height:{{ (b.observed / activity.top * 66) | round(1) }}pt;"></span>{% endif %}</div>{% endfor %}</div>
+  <div class="cp-axis">{% for b in activity.chart %}<div>{{ b.label }}</div>{% endfor %}</div>
+  <p class="cp-small"><span class="cp-swatch cp-o" style="margin-left:0;"></span>observed<span class="cp-swatch cp-r"></span>reported, per {{ activity.unit }}</p>
+  {% if campaign.moments %}<ul>{% for m in campaign.moments %}<li><strong>{{ m.start }}{{ ' to ' ~ m.end if m.end }}:</strong> {{ m.text }}</li>{% endfor %}</ul>{% endif %}
+</div>
+{% endif %}
+
+{% if groups.values() | select | list %}
+<div class="section-heading">Context</div>
+<div class="section-box">
+  <ul>{% for kind, label, _icon in kinds if groups[kind] %}<li><strong>{{ label }}:</strong> {% for e in groups[kind] %}{{ e.code ~ ' ' if e.code }}{{ e.name }} <span class="cp-small">{{ cites(e.sources) or '(added by the analyst)' }}</span>{{ ', ' if not loop.last }}{% endfor %}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+{% if cves %}
+<div class="section-heading">Vulnerabilities</div>
+<div class="section-box">
+  <table class="cp"><thead><tr><th>CVE</th><th>Title</th><th>CVSS</th><th>Known exploited</th><th>Sources</th></tr></thead>
+    <tbody>{% for v in cves %}<tr><td>{{ v.cve }}</td><td>{{ v.title or '-' }}</td><td>{{ v.score or '-' }}</td><td>{{ 'yes' if v.kev else '-' }}</td><td>{{ cites(v.sources) }}</td></tr>{% endfor %}</tbody></table>
+</div>
+{% endif %}
+
+{% if indicators %}
+<div class="section-heading">Indicators</div>
+<div class="section-box">
+  <p class="cp-small">{{ indicators | length }} in all: {% for label, n in types %}{{ n }} {{ label }}{{ ', ' if not loop.last }}{% endfor %}.{% if indicators | length > 200 %} The 200 that most sources name are listed, the others are in the download.{% endif %}</p>
+  <table class="cp"><thead><tr><th>Indicator</th><th>Type</th><th>Sources</th></tr></thead>
+    <tbody>{% for i in indicators[:200] %}<tr><td class="v">{{ i.shown }}</td><td>{{ i.type }}</td><td>{{ cites(i.sources) }}</td></tr>{% endfor %}</tbody></table>
+</div>
+{% endif %}
+
+<div class="section-heading">Sources</div>
+<div class="section-box">
+  <table class="cp"><thead><tr><th></th><th>Title</th><th>From</th><th>Published</th><th>TLP</th><th>Relevance</th></tr></thead>
+    <tbody>{% for s in campaign.sources %}<tr><td>[{{ s.number }}]</td><td>{{ s.title or 'No title' }}</td><td>{{ s.publisher or s.source_label }}</td><td>{{ s.published_date or '-' }}</td><td>{{ s.tlp | upper }}</td><td>{{ s.relevance | replace('-', ' ') or '-' }}</td></tr>
+    {% else %}<tr><td colspan="6">None recorded.</td></tr>{% endfor %}</tbody></table>
+</div>
+</body>
+</html>

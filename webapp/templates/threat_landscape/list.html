@@ -21,9 +21,9 @@
       <div class="record-kpi"><b>{{ count.review }}</b><span>in review</span></div>
       <div class="record-kpi"><b>{{ count.published }}</b><span>published</span></div>
       {% if queued %}
-      <a href="#queue" class="record-kpi warn"><b>{{ queued | length }}{{ '+' if more_waiting }}</b><span>event{{ 's' if queued | length != 1 }} in the queue</span></a>
+      <a href="#queue" class="record-kpi warn" id="tlr-queue-kpi" data-live><b>{{ queued | length }}{{ '+' if more_waiting }}</b><span>source{{ 's' if queued | length != 1 }} in the queue</span></a>
       {% else %}
-      <div class="record-kpi"><b>0</b><span>events in the queue</span></div>
+      <div class="record-kpi" id="tlr-queue-kpi" data-live><b>0</b><span>sources in the queue</span></div>
       {% endif %}
     </div>
     <div class="hero-actions">
@@ -58,7 +58,7 @@
           <th style="width:110px;">ID</th>
           <th>Title</th>
           <th>Period</th>
-          <th>Events</th>
+          <th>Sources</th>
           <th>TLP</th>
           <th>State</th>
           <th>Author</th>
@@ -147,7 +147,7 @@
                 <span class="btn btn-xs btn-outline-danger btn-ghost" aria-hidden="true"><i class="fas fa-trash"></i></span>
                 {% else %}
                 <form method="post" action="{{ url_for('threat_landscape.delete', id=t.uuid) }}" data-busy="Deleting…"
-                      class="d-inline" data-submit-confirm="Delete {{ t.tlr_id }}? Its events go back to the queue.">
+                      class="d-inline" data-submit-confirm="Delete {{ t.tlr_id }}? Its sources stay in Data collection.">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                   <button class="btn btn-xs btn-outline-danger" title="Delete">
                     <i class="fas fa-trash"></i>
@@ -196,17 +196,28 @@
     {% endif %}
   </div>
 </div>
+{# A removal from the queue draws the page again, and the script takes this and the queue figure above from it. #}
+<div id="tlr-queue-wrap" data-live>
 {% if queued %}
 <div class="card content-card mb-4 rise rise-2" id="queue">
   <div class="card-header d-flex justify-content-between align-items-center">
     <span><i class="fas fa-map me-2"></i>Queue <span class="badge text-bg-secondary ms-1">{{ queued | length }}{{ '+' if more_waiting }}</span></span>
-    <span class="text-muted small">An event leaves the queue once a threat landscape report holds it, or you remove it.</span>
+    <span class="d-flex gap-2 align-items-center">
+      {# Shown once a source is ticked. It submits the boxes of the form below to the removal. #}
+      <span id="tlr-remove-selected" class="align-items-center gap-1" style="display:none;">
+        <span class="badge text-bg-secondary"><span id="tlr-selected-count">0</span> selected</span>
+        <button type="submit" form="tlr-build-form" formaction="{{ url_for('threat_landscape.remove_from_queue') }}" formnovalidate
+                class="btn btn-xs btn-outline-danger" id="tlr-remove-btn"
+                title="Remove the selected sources from the queue" aria-label="Remove the selected sources from the queue"><i class="fas fa-trash"></i></button>
+      </span>
+      <span class="text-muted small">A source stays in the queue until you remove it, also once a report holds it.</span>
+    </span>
   </div>
   {% if more_waiting %}
   <div class="alert alert-warning small rounded-0 border-start-0 border-end-0 mb-0">
     <i class="fas fa-triangle-exclamation me-1"></i>
-    More events are waiting than the {{ queued | length }} newest shown here, and the filters only search these.
-    The older ones appear as these go into a report.
+    More sources are waiting than the {{ queued | length }} newest shown here, and the filters only search these.
+    The older ones appear as these are removed from the queue.
   </div>
   {% endif %}
 
@@ -238,7 +249,7 @@
 
   <form method="post" action="{{ url_for('threat_landscape.build') }}" id="tlr-build-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <div class="card-body p-0" style="max-height:420px;overflow-y:auto;">
+    <div class="card-body p-0" id="tlr-queue-list" style="max-height:420px;overflow-y:auto;">
       <table class="table table-sm zsazsa-table mb-0">
         <thead>
           <tr>
@@ -248,90 +259,99 @@
             <th>Sectors</th>
             <th>Threat actors</th>
             <th>Source</th>
+            <th></th>
           </tr>
         </thead>
         <tbody>
           {% macro queue_row(ev, report=none, last=false) %}
           {% set unticked = ev.story_kind in unticked_kinds %}
-          <tr{% if report %} class="queue-story{{ ' queue-story-last' if last }}"{% endif %}>
+          {% set classes = ['queue-story' if report, 'queue-story-last' if report and last, 'queue-held' if ev.in_reports] | select | list %}
+          <tr{% if classes %} class="{{ classes | join(' ') }}"{% endif %}>
             <td><input type="checkbox" class="form-check-input tlr-pick" name="event" value="{{ ev.uuid }}"
-                       {% if report %}data-report="{{ report.uuid }}"{% endif %}{% if unticked %} data-unticked{% endif %}></td>
+                       {% if report %}data-report="{{ report.uuid }}"{% endif %}{% if unticked %} data-unticked{% endif %}{% if ev.in_reports %} data-held{% endif %}></td>
             <td class="text-muted small" style="white-space:nowrap;">{{ ev.date or '-' }}</td>
             <td>
-              <a href="{{ url_for('data_collection.detail', uuid=ev.uuid, source=ev.source_id or None) }}" class="text-decoration-none">
+              <a href="{{ url_for('data_collection.detail', uuid=ev.uuid, source=ev.source_id or None) }}" class="text-decoration-none queue-title">
                 {{ ev.info or '(untitled)' }}
               </a>
-              {% if ev.story_kind %}<span class="story-kind k-{{ ev.story_kind }}"{% if unticked %} title="Not ticked by select all, as Settings has it for this kind of story"{% endif %}>{{ ev.story_kind }}</span>{% endif %}
+              {% if ev.story_kind %}<span class="story-kind k-{{ ev.story_kind }}"{% if unticked %} title="Not ticked by select all, as Settings has it for this kind of source"{% endif %}>{{ ev.story_kind }}</span>{% endif %}
+              {# A report is amber unless the analyst says otherwise, so these are the sources that raise one. #}
+              {% if ev.tlp in ('amber+strict', 'red') %}<span class="tlp-badge tlp-{{ ev.tlp | slug }} queue-tlp"
+                    title="A report this source is added to becomes at least TLP:{{ ev.tlp | upper }}">TLP:{{ ev.tlp | upper }}</span>{% endif %}
+              {% for t in ev.in_reports %}
+              <a href="{{ url_for('threat_landscape.entries', id=t.uuid) }}" class="chip-in-report"
+                 title="Already in {{ t.tlr_id }}: {{ t.title or 'No title' }}. Select all does not tick it."><i class="fas fa-map me-1"></i>In {{ t.tlr_id }}</a>
+              {% endfor %}
             </td>
             <td class="small">{{ ev.context.sectors | join(', ') or '-' }}</td>
             <td class="small">{{ ev.context.threat_actors | join(', ') or '-' }}</td>
             <td class="text-muted small">{{ ev.source_id or '-' }}</td>
+            <td class="text-end">
+              <button type="submit" form="tlr-remove-one" name="event" value="{{ ev.uuid }}" class="btn btn-xs btn-outline-danger"
+                      title="Remove from the queue" aria-label="Remove {{ ev.info or 'this source' }} from the queue"
+                      data-submit-confirm="Remove {{ ev.info or 'this source' }} from the threat landscape queue? It remains in Data collection{{ ' and in ' ~ (ev.in_reports | map(attribute='tlr_id') | join(', ')) if ev.in_reports }}."><i class="fas fa-trash"></i></button>
+            </td>
           </tr>
           {% endmacro %}
           {% for row in rows %}
             {% if row[0] == 'report' %}
-            {% set report, stories = row[1], row[2] %}
-            {% set kinds = stories | map(attribute='story_kind') | list %}
+            {% set report, from_report = row[1], row[2] %}
+            {% set kinds = from_report | map(attribute='story_kind') | list %}
             <tr class="queue-report">
               <td><input type="checkbox" class="form-check-input tlr-report" data-report="{{ report.uuid }}"
-                         title="Tick the stories of this threat report that select all ticks" aria-label="Tick the stories of {{ report.title }}"></td>
-              <td colspan="5">
+                         title="Tick the sources from this threat report that select all ticks" aria-label="Tick the sources from {{ report.title }}"></td>
+              <td colspan="6">
                 <a href="{{ url_for('report_import.detail', uuid=report.uuid) }}" class="fw-semibold text-decoration-none">{{ report.title }}</a>
                 <span class="text-muted small ms-1">{{ report.provider }}{% if report.published %} · published {{ report.published }}{% endif %}</span>
                 <span class="queue-report-kinds">
-                  <span class="badge text-bg-light border">{{ stories | length }} stor{{ 'y' if stories | length == 1 else 'ies' }} · one source</span>
+                  <span class="badge text-bg-light border">{{ from_report | length }} source{{ 's' if from_report | length != 1 }} · one threat report</span>
                   {% for kind in kinds | select | unique %}
                   <span class="story-kind k-{{ kind }}">{{ kinds | select('equalto', kind) | list | length }} {{ kind }}</span>
                   {% endfor %}
                 </span>
               </td>
             </tr>
-            {% for ev in stories %}{{ queue_row(ev, report, loop.last) }}{% endfor %}
+            {% for ev in from_report %}{{ queue_row(ev, report, loop.last) }}{% endfor %}
             {% else %}
-            {# The events after a threat report's stories, set apart from them. #}
+            {# The sources after those from a threat report, set apart from them. #}
             {% if loop.previtem and loop.previtem[0] == 'report' %}
-            <tr class="queue-others"><td colspan="6">Other queued events</td></tr>
+            <tr class="queue-others"><td colspan="7">Other queued sources</td></tr>
             {% endif %}
             {{ queue_row(row[1]) }}
             {% endif %}
           {% else %}
-          <tr><td colspan="6" class="text-muted small p-3">No queued event matches these filters.</td></tr>
+          <tr><td colspan="7" class="text-muted small p-3">No queued source matches these filters.</td></tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
     <div class="card-footer d-flex flex-wrap gap-2 align-items-end">
-      <div style="width:10rem;max-width:100%;">
-        <label class="form-label small mb-1">Add to</label>
-        <select name="target" class="form-select form-select-sm" id="tlr-build-target">
-          <option value="">A new threat landscape report</option>
+      <div style="width:16rem;max-width:100%;">
+        <label class="form-label small mb-1" for="tlr-build-target">Add to</label>
+        <select name="target" class="form-select form-select-sm" id="tlr-build-target"{% if not drafts %} disabled{% endif %}>
           {% for t in drafts %}
           <option value="{{ t.uuid }}">{{ t.tlr_id }}: {{ t.title or '(no title)' }}</option>
+          {% else %}
+          <option value="">No threat landscape report open for sources</option>
           {% endfor %}
         </select>
       </div>
-      <div class="tlr-new-only flex-grow-1" style="flex-basis:12rem;min-width:0;">
-        <label class="form-label small mb-1">Title</label>
-        <input type="text" name="title" class="form-control form-control-sm" placeholder="e.g. Q3 2026 Threat Landscape">
-      </div>
-      <div class="tlr-new-only" style="width:8rem;max-width:100%;">
-        <label class="form-label small mb-1">Reporting period</label>
-        <input type="text" name="reporting_period" class="form-control form-control-sm" placeholder="e.g. Q3 2026">
-      </div>
-      <div class="d-flex flex-wrap gap-2">
-        <button type="submit" class="btn btn-sm btn-primary" id="tlr-build-btn" disabled>
-          <i class="fas fa-layer-group me-1"></i>Build from selection (<span id="tlr-pick-count">0</span>)
-        </button>
-        <button type="submit" class="btn btn-sm btn-outline-secondary" id="tlr-remove-btn" disabled
-                formaction="{{ url_for('threat_landscape.remove_from_queue') }}" formnovalidate
-                data-submit-confirm="Remove the selected stories from the threat landscape queue? They remain in Data collection.">
-          <i class="fas fa-arrow-rotate-left me-1"></i>Remove from queue (<span id="tlr-remove-count">0</span>)
-        </button>
-      </div>
+      <button type="submit" class="btn btn-sm btn-primary" id="tlr-build-btn" disabled>
+        <i class="fas fa-layer-group me-1"></i>Add to threat landscape (<span id="tlr-pick-count">0</span>)
+      </button>
+      {% if not drafts %}
+      <span class="small text-muted align-self-center">Sources go into a report that is not yet approved.
+        <a href="{{ url_for('threat_landscape.wizard_new') }}">Create a threat landscape</a> first.</span>
+      {% endif %}
     </div>
+  </form>
+  {# The trash button of a row submits here, with its own source only. #}
+  <form method="post" action="{{ url_for('threat_landscape.remove_from_queue') }}" id="tlr-remove-one">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   </form>
 </div>
 {% endif %}
+</div>
 {% include "_published_delete_note.html" %}
 {% include "_recipients_modal.html" %}
 
@@ -379,6 +399,7 @@
 {% block scripts %}
 {% include "_indicator_lookup.html" %}
 {% include "_preview_toggle_js.html" %}
+{% include "_live_swap_js.html" %}
 <script>
 // The preview renders its Markdown the first time it opens.
 document.getElementById('feedback-modal').addEventListener('show.bs.modal', function(e) {
@@ -389,49 +410,114 @@ document.getElementById('feedback-modal').addEventListener('show.bs.modal', func
 });
 
 (function() {
-  var form = document.getElementById('tlr-build-form');
-  if (!form) return;
-  var picks = form.querySelectorAll('.tlr-pick');
-  var all = document.getElementById('tlr-select-all');
-  var button = document.getElementById('tlr-build-btn');
-  var removeButton = document.getElementById('tlr-remove-btn');
-  var target = document.getElementById('tlr-build-target');
+  // The queue is drawn again after each removal, so these listen on the page
+  // rather than on the boxes of the moment.
 
-  // A story of a kind Settings leaves unticked, such as an outlook or the
-  // background, is ticked by hand only: it is not what happened.
-  function tickable(box) { return !box.hasAttribute('data-unticked'); }
+  // A source of a kind Settings leaves unticked, such as an outlook or the
+  // background, is ticked by hand only: it is not what happened. So is a source
+  // a report holds already, which select all would otherwise add again.
+  function tickable(box) { return !box.hasAttribute('data-unticked') && !box.hasAttribute('data-held'); }
+  // The boxes of the rows shown: a row being removed is hidden.
+  function picks() {
+    return Array.from(document.querySelectorAll('#tlr-build-form .tlr-pick')).filter(function(box) { return !box.closest('tr').hidden; });
+  }
   function update() {
-    var count = form.querySelectorAll('.tlr-pick:checked').length;
+    var form = document.getElementById('tlr-build-form');
+    if (!form) return;
+    var button = document.getElementById('tlr-build-btn'), removeButton = document.getElementById('tlr-remove-btn');
+    var boxes = picks();
+    var count = boxes.filter(function(box) { return box.checked; }).length;
     document.getElementById('tlr-pick-count').textContent = count;
-    document.getElementById('tlr-remove-count').textContent = count;
-    button.disabled = count === 0;
-    removeButton.disabled = count === 0;
-    var usual = Array.prototype.filter.call(picks, tickable);
-    all.checked = usual.length > 0 && usual.every(function(box) { return box.checked; });
+    document.getElementById('tlr-selected-count').textContent = count;
+    button.disabled = count === 0 || document.getElementById('tlr-build-target').disabled;
+    document.getElementById('tlr-remove-selected').style.display = count ? 'inline-flex' : 'none';
+    removeButton.dataset.submitConfirm = 'Remove ' + (count === 1 ? '1 source' : count + ' sources')
+      + ' from the threat landscape queue? They remain in Data collection, and in the reports that hold them.';
+    var usual = boxes.filter(tickable);
+    document.getElementById('tlr-select-all').checked = usual.length > 0 && usual.every(function(box) { return box.checked; });
     form.querySelectorAll('.tlr-report').forEach(function(group) {
-      var own = Array.prototype.filter.call(picks, function(box) { return box.dataset.report === group.dataset.report && tickable(box); });
+      var own = usual.filter(function(box) { return box.dataset.report === group.dataset.report; });
       group.checked = own.length > 0 && own.every(function(box) { return box.checked; });
     });
   }
-  all.addEventListener('change', function() {
-    picks.forEach(function(box) { box.checked = all.checked && tickable(box); });
+  document.addEventListener('change', function(e) {
+    var box = e.target;
+    if (!box.closest('#tlr-build-form')) return;
+    if (box.id === 'tlr-select-all') {
+      picks().forEach(function(pick) { pick.checked = box.checked && tickable(pick); });
+    } else if (box.classList.contains('tlr-report')) {
+      picks().forEach(function(pick) {
+        if (pick.dataset.report === box.dataset.report) pick.checked = box.checked && tickable(pick);
+      });
+    }
     update();
   });
-  form.querySelectorAll('.tlr-report').forEach(function(group) {
-    group.addEventListener('change', function() {
-      picks.forEach(function(box) {
-        if (box.dataset.report === group.dataset.report) box.checked = group.checked && tickable(box);
-      });
-      update();
-    });
-  });
-  picks.forEach(function(box) { box.addEventListener('change', update); });
   update();
 
-  // Title and period only mean something for a new report.
-  target.addEventListener('change', function() {
-    form.querySelectorAll('.tlr-new-only').forEach(function(el) { el.hidden = !!target.value; });
+  // A removal goes at once on the page, and MISP is told in the background,
+  // one request at a time. Each answer is the page drawn again, so the counts,
+  // the groups of a threat report's sources and the filters follow it, while
+  // what is ticked and where the list is scrolled stay as they were.
+  var pending = Promise.resolve(), waiting = 0, going = new Set();
+  function rowOf(uuid) {
+    var box = document.querySelector('#tlr-build-form .tlr-pick[value="' + CSS.escape(uuid) + '"]');
+    return box && box.closest('tr');
+  }
+  function hideGoing() {
+    going.forEach(function(uuid) {
+      var row = rowOf(uuid);
+      if (!row) return;
+      row.hidden = true;
+      row.querySelector('.tlr-pick').checked = false;
+    });
+    update();
+  }
+  function swap(html) {
+    var list = document.getElementById('tlr-queue-list'), top = list ? list.scrollTop : 0;
+    var ticked = picks().filter(function(box) { return box.checked; }).map(function(box) { return box.value; });
+    zsazsaSwapLive(html);
+    ticked.forEach(function(uuid) { var row = rowOf(uuid); if (row) row.querySelector('.tlr-pick').checked = true; });
+    list = document.getElementById('tlr-queue-list');
+    if (list) list.scrollTop = top;
+    hideGoing();
+  }
+  function remove(uuids) {
+    var form = document.getElementById('tlr-remove-one'), data = new FormData(form);
+    uuids.forEach(function(uuid) { data.append('event', uuid); going.add(uuid); });
+    hideGoing();
+    waiting++;
+    pending = pending.then(function() {
+      return fetch(form.action + location.search, {method: 'POST', redirect: 'manual', body: data,
+                                                   headers: {'X-Requested-With': 'XMLHttpRequest'}})
+        .then(zsazsaReadJson).then(function(answer) {
+          if (!answer.html) throw new Error(answer.error || 'the server did not send the queue back');
+          uuids.forEach(function(uuid) { going.delete(uuid); });
+          swap(answer.html);
+          answer.warnings.forEach(zsazsaWarn);
+        }).catch(function(err) {
+          uuids.forEach(function(uuid) {
+            going.delete(uuid);
+            var row = rowOf(uuid);
+            if (row) row.hidden = false;
+          });
+          update();
+          zsazsaWarn('The queue was not changed: ' + zsazsaErrorText(err));
+        }).then(function() { waiting--; });
+    });
+  }
+  // After base.html's confirmation, which captures, so a cancelled one is left alone.
+  document.addEventListener('submit', function(e) {
+    var button = e.submitter;
+    if (e.defaultPrevented || !button) return;
+    if (button.form && button.form.id === 'tlr-remove-one') {
+      e.preventDefault();
+      remove([button.value]);
+    } else if (button.id === 'tlr-remove-btn') {
+      e.preventDefault();
+      remove(picks().filter(function(box) { return box.checked; }).map(function(box) { return box.value; }));
+    }
   });
+  window.addEventListener('beforeunload', function(e) { if (waiting) e.preventDefault(); });
 })();
 </script>
 {% endblock %}

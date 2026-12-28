@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import galaxy_multiselect, review_state_badge %}
+{% from "_macros.html" import galaxy_multiselect, relevance_options, review_state_badge %}
 {% import "_charts.html" as charts with context %}
 
 {% block title %}{{ tlr.tlr_id }} dataset | zsazsa CTI{% endblock %}
@@ -8,7 +8,7 @@
 {% block topbar_actions %}
 <div class="d-flex flex-wrap gap-2">
   <a href="{{ url_for('threat_landscape.review') }}#queue" class="btn btn-sm btn-light border shadow-sm"
-     title="The events waiting for a threat landscape report">
+     title="The sources waiting for a threat landscape report">
     <i class="fas fa-inbox me-1"></i> Threat landscape queue
   </a>
   <a href="{{ url_for('threat_landscape.detail', id=tlr.uuid) }}" class="btn btn-sm btn-light border shadow-sm">
@@ -33,13 +33,12 @@
   ('threat_actors', 'Actors', threat_actor_items, 'fa-user-secret'),
   ('techniques', 'Techniques', mitre_items, 'fa-crosshairs'),
 ] %}
-{% set relevance_looks = {'high': ('High', 'danger'), 'medium': ('Medium', 'warning'), 'low': ('Low', 'success')} %}
 {% set reliability_titles = {'A': 'completely reliable', 'B': 'usually reliable', 'C': 'fairly reliable',
                              'D': 'not usually reliable', 'E': 'unreliable', 'F': 'reliability cannot be judged'} %}
 {% set credibility_titles = {'1': 'confirmed by other sources', '2': 'probably true', '3': 'possibly true',
                              '4': 'doubtful', '5': 'improbable', '6': 'truth cannot be judged'} %}
 
-{# Where an event or a set of duplicates stands. The page script writes the same words. #}
+{# Where a source or a set of duplicates stands. The page script writes the same words. #}
 {% macro triage_state(lacks, out, grouped=false) -%}
 {% if out %}<span class="dataset-state-out"><i class="fas fa-eye-slash me-1"></i>Left out, counts as triaged</span>
 {%- elif lacks %}<span class="dataset-state-todo"><i class="fas fa-circle-exclamation me-1"></i>To do{{ ' with its duplicates' if grouped }}: {{ lacks | join(', ') }}</span>
@@ -47,15 +46,15 @@
 {%- endif %}
 {%- endmacro %}
 
-{# The header of a set of duplicates: its number, how many events, where it stands. #}
+{# The header of a set of duplicates: its number, how many sources, where it stands. #}
 {% macro group_line(number, size, lacks, out) -%}
 <div class="dataset-group-line">
   <span class="name"><i class="fas fa-clone me-1"></i>Duplicates <span data-group-number>{{ number }}</span></span>
-  <span><span data-group-size>{{ size }}</span> events report the same story and count once.</span>
+  <span><span data-group-size>{{ size }}</span> sources report the same thing and count once.</span>
   <span class="dataset-state" data-group-state>{{ triage_state(lacks, out) }}</span>
   <span class="text-muted" data-group-hint {% if not lacks %}hidden{% endif %}>A field set on any one of them is enough.</span>
   <button type="button" class="btn btn-xs btn-outline-secondary ms-auto" data-split
-          title="Each of these events reports something else, and counts on its own"><i class="fas fa-object-ungroup me-1"></i>Not duplicates</button>
+          title="Each of these sources reports something else, and counts on its own"><i class="fas fa-object-ungroup me-1"></i>Not duplicates</button>
 </div>
 {%- endmacro %}
 
@@ -84,7 +83,7 @@
   .dataset-table .col-assess { width: 17.5rem; }
   .dataset-table .col-type { width: 12.5rem; }
   .dataset-table .col-class { width: 14rem; }
-  /* The left edge says where an event stands: triaged, to do or left out. */
+  /* The left edge says where a source stands: triaged, to do or left out. */
   .dataset-table tr[data-entry-row] > td:first-child { box-shadow: inset 4px 0 var(--edge, transparent); }
   .dataset-table tr.is-done { --edge: var(--accent-green); }
   .dataset-table tr.is-todo { --edge: var(--accent-orange); }
@@ -104,7 +103,7 @@
     color: var(--icon-color); background: color-mix(in srgb, var(--icon-color) 14%, transparent); }
   .dataset-story-body { display: flex; flex-direction: column; gap: .15rem; min-width: 0; }
   .dataset-head { display: flex; align-items: flex-start; gap: .3rem; }
-  /* A triaged event folds to its title and threat type; the arrow opens it again. */
+  /* A triaged source folds to its title and threat type; the arrow opens it again. */
   .dataset-fold { display: none; flex: none; place-items: center; width: 1.1rem; height: 1.1rem; margin-top: .1rem; border-radius: 4px;
     font-size: .62rem; color: var(--text-muted); cursor: pointer; }
   .dataset-fold:hover, .dataset-fold:focus-visible { color: var(--accent-blue); background: var(--surface-tint); outline: none; }
@@ -113,7 +112,7 @@
   .dataset-table tr:not(.is-collapsed) .dataset-fold i { transform: rotate(90deg); }
   .dataset-table tr.is-collapsed .dataset-story-body > :not(.dataset-head),
   .dataset-table tr.is-collapsed > td:is(.c-out, .c-assess, .c-class) > * { display: none; }
-  /* While "Same story as…" picks the other event, a folded one still offers to be picked. */
+  /* While "Duplicate of…" picks the other source, a folded one still offers to be picked. */
   .dataset-table tr.is-collapsed .dataset-story-body > .dataset-actions:has([data-join]:not([hidden])) { display: flex; }
   .dataset-story .entry-title { font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; line-height: 1.35; text-decoration: none; }
   .dataset-story .entry-title:hover { color: var(--accent-blue); text-decoration: underline; }
@@ -134,18 +133,14 @@
   .dataset-assess { display: flex; flex-direction: column; gap: .3rem; }
   .dataset-line { display: flex; align-items: center; gap: .35rem; }
   .dataset-line-label { flex: 0 0 4.4rem; font-size: .6rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted); }
-  .dataset-relevance .btn { padding: .1rem .42rem; font-size: .7rem; font-weight: 600; }
-  /* Medium in the app's orange: Bootstrap's yellow is hard to read on white. */
-  .dataset-relevance .btn-outline-warning { --bs-btn-color: var(--accent-orange); --bs-btn-border-color: var(--accent-orange);
-    --bs-btn-hover-bg: var(--accent-orange); --bs-btn-hover-border-color: var(--accent-orange); --bs-btn-hover-color: #fff;
-    --bs-btn-active-bg: var(--accent-orange); --bs-btn-active-border-color: var(--accent-orange); --bs-btn-active-color: #fff; }
+  .dataset-relevance { width: 6.9rem; }
   .dataset-admiralty { display: flex; gap: .3rem; }
   .dataset-admiralty .form-select { width: 3.3rem; padding-right: 1.3rem; background-position: right .3rem center; font-weight: 700; }
   .dataset-grade { font-size: .68rem; line-height: 1.25; color: var(--text-muted); }
   .dataset-grade b { color: var(--text-primary); }
   .dataset-type { width: 100%; }
   .dataset-table .not-set { border-color: var(--accent-orange); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-orange) 45%, transparent); }
-  .dataset-relevance.not-set, .dataset-chips.not-set { border-radius: var(--bs-border-radius-sm); }
+  .dataset-chips.not-set { border-radius: var(--bs-border-radius-sm); }
   .dataset-chips { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem; padding: .1rem; }
   .dataset-chip { display: inline-flex; align-items: center; gap: .25rem; max-width: 100%; padding: .02rem .45rem; border-radius: 999px;
     overflow: hidden; text-overflow: ellipsis; font-size: .68rem; white-space: nowrap; background: color-mix(in srgb, var(--chip) 12%, transparent);
@@ -177,7 +172,7 @@
   .dataset-progress-head b { font-size: 1.1rem; font-variant-numeric: tabular-nums; }
   .dataset-progress .chart-filter { padding: 0; border: 0; background: none; font-size: inherit; }
 
-  /* Narrow screens: each event becomes a card. */
+  /* Narrow screens: each source becomes a card. */
   .dataset-out-label { display: none; }
   @media (max-width: 1100px) {
     .dataset-table thead { display: none; }
@@ -216,7 +211,7 @@
 {% if not tlr.entries %}
 <div class="card content-card">
   <div class="card-body text-muted">
-    This report has no events yet. Pick them from the queue on the
+    This report has no sources yet. Pick them from the queue on the
     <a href="{{ url_for('threat_landscape.review') }}">report list</a>.
   </div>
 </div>
@@ -238,18 +233,18 @@
         </div>
       </div>
       <div class="record-kpis">
-        <div class="record-kpi"><b>{{ summary.used }}</b><span>event{{ 's' if summary.used != 1 }} in the analysis</span></div>
+        <div class="record-kpi"><b>{{ summary.used }}</b><span>source{{ 's' if summary.used != 1 }} in the analysis</span></div>
         {% if summary.own %}
-        <div class="record-kpi" title="Events from the organisation's own sources, duplicates once"><b>{{ summary.own }}</b><span>of our own</span></div>
+        <div class="record-kpi" title="Sources from the organisation's own records, duplicates once"><b>{{ summary.own }}</b><span>of our own</span></div>
         {% endif %}
         {% if summary.incidents != summary.used %}
-        <div class="record-kpi" title="Events that report the same thing count once"><b>{{ summary.incidents }}</b><span>without duplicates</span></div>
+        <div class="record-kpi" title="Sources that report the same thing count once"><b>{{ summary.incidents }}</b><span>without duplicates</span></div>
         {% endif %}
         <div class="record-kpi"><b>{{ summary.left_out }}</b><span>left out</span></div>
         <button type="button" class="record-kpi dataset-kpi{{ ' warn' if summary.outside }}" data-show="outside"
-                title="Show only the events outside the scope"><b>{{ summary.outside }}</b><span>outside the scope</span></button>
+                title="Show only the sources outside the scope"><b>{{ summary.outside }}</b><span>outside the scope</span></button>
         <button type="button" class="record-kpi dataset-kpi{{ ' warn' if summary.unclassified }}" data-show="unclassified"
-                title="Show only the events without a threat type"><b>{{ summary.unclassified }}</b><span>without a threat type</span></button>
+                title="Show only the sources without a threat type"><b>{{ summary.unclassified }}</b><span>without a threat type</span></button>
         {% if coverage %}
         <a href="#pir-coverage" class="record-kpi{{ ' warn' if summary.gaps }}"><b>{{ summary.gaps }}</b><span>PIR gap{{ 's' if summary.gaps != 1 }}</span></a>
         {% endif %}
@@ -261,20 +256,22 @@
       <a href="{{ url_for('threat_landscape.wizard_edit', id=tlr.uuid) }}" class="btn btn-sm btn-hero-ghost"><i class="fas fa-pen me-1"></i> Edit the report</a>
       {% endif %}
       <a href="{{ url_for('threat_landscape.navigator_layer', id=tlr.uuid) }}" class="btn btn-sm btn-hero-ghost"
-         title="The techniques of the events, as a layer for the MITRE ATT&amp;CK Navigator"><i class="fas fa-download me-1"></i> ATT&amp;CK layer</a>
+         title="The techniques of the sources, as a layer for the MITRE ATT&amp;CK Navigator"><i class="fas fa-download me-1"></i> ATT&amp;CK layer</a>
     </div>
   </div>
 
   <div class="hero-tlp">
     <span>Shared as</span>
     <span class="tlp-badge tlp-{{ tlr.tlp | slug }}">TLP:{{ tlr.tlp | upper }}</span>
+    {% if tlp_below %}<span class="hero-tlp-floor"><i class="fas fa-triangle-exclamation me-1"></i>Below its sources, which are TLP:{{ tlp_floor | upper }}</span>
+    {% elif tlp_floor != 'clear' %}<span class="hero-tlp-floor">At least TLP:{{ tlp_floor | upper }}, because of its sources</span>{% endif %}
   </div>
 
   <div class="record-panel dataset-panel" aria-label="Triage">
     {% set looks = [('done', 'Triaged', 'var(--accent-green)'), ('todo', 'To do', 'var(--accent-orange)'), ('out', 'Left out', 'var(--neutral-400)')] %}
     <div class="dataset-progress" aria-live="polite">
       <div class="dataset-progress-head">
-        <span><b data-progress-triaged>{{ summary.triage.done + summary.triage.out }}</b> of <b>{{ tlr.entries | length }}</b> events triaged</span>
+        <span><b data-progress-triaged>{{ summary.triage.done + summary.triage.out }}</b> of <b>{{ tlr.entries | length }}</b> sources triaged</span>
         <span class="small text-muted" data-progress-left>{{ summary.triage.todo ~ ' still to do' if summary.triage.todo else 'all done' }}</span>
       </div>
       <div class="chart-segbar my-1">
@@ -282,7 +279,7 @@
       </div>
       <div class="chart-legend">
         {% for key, label, color in looks %}
-        <button type="button" class="chart-filter" data-state-filter="{{ key }}" title="Show only these events">
+        <button type="button" class="chart-filter" data-state-filter="{{ key }}" title="Show only these sources">
           <span class="chart-swatch" style="background:{{ color }};"></span>{{ label }} <strong data-progress="{{ key }}">{{ summary.triage[key] }}</strong>
         </button>
         {% endfor %}
@@ -307,8 +304,8 @@
     <span class="stat-icon icon-xs" style="--icon-color:var(--accent-orange);"><i class="fas fa-signal"></i></span>
     <select class="form-select form-select-sm" id="filter-relevance" aria-label="Relevance">
       <option value="">All relevance</option>
-      {% for level in relevance_levels %}<option value="{{ level }}">{{ level | capitalize }}</option>{% endfor %}
-      <option value="-">Not assessed</option>
+      {% for level in relevance_levels | reverse %}<option value="{{ level }}">{{ level | replace('-', ' ') | capitalize }}</option>{% endfor %}
+      <option value="-">Not rated</option>
     </select>
   </div>
   <div class="filter" title="Source">
@@ -333,11 +330,17 @@
     <label class="form-check-label" for="filter-left-out">Show the left out</label>
   </div>
   <div class="shown">
-    <span id="dataset-shown">{{ tlr.entries | length }} event{{ 's' if tlr.entries | length != 1 }}</span>
+    <span id="dataset-shown">{{ tlr.entries | length }} source{{ 's' if tlr.entries | length != 1 }}</span>
     <button type="button" class="btn btn-xs btn-outline-secondary" id="filter-clear" hidden>Clear</button>
   </div>
 </div>
 
+{% if not locked %}
+{# The trash buttons of the table post this form, which is outside the triage form. #}
+<form method="post" action="{{ url_for('threat_landscape.remove_entries', id=tlr.uuid) }}" id="remove-entries">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+</form>
+{% endif %}
 <form method="post" id="triage-form" data-unsaved-warning>
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <div class="card content-card rise rise-2 mb-4">
@@ -352,16 +355,19 @@
       {% if not locked %}
       <span class="bulk-bar small" id="bulk-bar" hidden>
         <span class="text-muted"><b id="bulk-count">0</b> ticked:</span>
-        <select class="form-select form-select-sm w-auto" data-bulk="relevance" aria-label="Relevance for the ticked events">{{ options(relevance_levels, '', 'Relevance') }}</select>
-        <select class="form-select form-select-sm w-auto" data-bulk="threat_type" aria-label="Threat type for the ticked events">{{ options(threat_types, '', 'Threat type') }}</select>
+        <select class="form-select form-select-sm w-auto" data-bulk="relevance" aria-label="Relevance for the ticked sources">{{ relevance_options('', relevance_levels, 'Relevance') }}</select>
+        <select class="form-select form-select-sm w-auto" data-bulk="threat_type" aria-label="Threat type for the ticked sources">{{ options(threat_types, '', 'Threat type') }}</select>
         <button type="button" class="btn btn-sm btn-outline-secondary" data-bulk-exclude="1"><i class="fas fa-eye-slash me-1"></i>Leave out</button>
         <button type="button" class="btn btn-sm btn-outline-secondary" data-bulk-exclude="0"><i class="fas fa-eye me-1"></i>Include</button>
         <button type="button" class="btn btn-sm btn-outline-secondary" data-bulk-incident="join"
-                title="The ticked events report the same story, and count once"><i class="fas fa-clone me-1"></i>Mark as duplicates</button>
+                title="The ticked sources report the same thing, and count once"><i class="fas fa-clone me-1"></i>Mark as duplicates</button>
+        <button type="submit" form="remove-entries" class="btn btn-sm btn-outline-danger" id="bulk-remove"
+                data-submit-confirm="Remove the ticked sources from {{ tlr.tlr_id }}? They remain in Data collection."
+                title="Remove the ticked sources from the report"><i class="fas fa-trash me-1"></i>Remove</button>
       </span>
       {% if summary.outside %}
       <button type="button" class="btn btn-sm btn-outline-warning" id="exclude-outside-scope"
-              title="Tick Left out for every event outside the report's scope">
+              title="Tick Left out for every source outside the report's scope">
         <i class="fas fa-filter-circle-xmark me-1"></i>Leave out the {{ summary.outside }} outside the scope
       </button>
       {% endif %}
@@ -373,7 +379,7 @@
       <div class="dataset-dups-head">
         <span class="lead-label"><i class="fas fa-clone me-1"></i>Duplicates</span>
         <span class="how">When several sources report the same attack or disclosure, mark them as duplicates: they count once and
-          are triaged together. Use <b>Same story as…</b> under an event and pick the other one, or tick two or more and press
+          are triaged together. Use <b>Duplicate of…</b> under a source and pick the other one, or tick two or more and press
           <b>Mark as duplicates</b>.</span>
         {% if not proposals %}<span class="text-muted"><i class="fas fa-wand-magic-sparkles me-1"></i>No suggested duplicates right now.</span>{% endif %}
       </div>
@@ -392,9 +398,9 @@
           </div>
           <div class="d-flex gap-2">
             <button type="button" class="btn btn-sm btn-outline-primary" data-proposal-join
-                    title="These events report the same story, and count once"><i class="fas fa-clone me-1"></i>Duplicates</button>
+                    title="These sources report the same thing, and count once"><i class="fas fa-clone me-1"></i>Duplicates</button>
             <button type="button" class="btn btn-sm btn-outline-secondary" data-proposal-apart
-                    title="These events report different things, each counts, and they are not suggested again">Not duplicates</button>
+                    title="These sources report different things, each counts, and they are not suggested again">Not duplicates</button>
           </div>
         </div>
         {% endfor %}
@@ -411,8 +417,8 @@
         <thead>
           <tr>
             <th class="col-tick"><input type="checkbox" class="form-check-input" id="entry-select-all" title="Tick all shown" aria-label="Tick all shown"></th>
-            <th class="col-out" title="Leave the event out of the analysis">Left out</th>
-            <th>Story</th>
+            <th class="col-out" title="Leave the source out of the analysis">Left out</th>
+            <th>Source</th>
             <th class="col-assess" title="Relevance, and the Admiralty source reliability and information credibility">Relevance and Admiralty</th>
             <th class="col-type">Threat type</th>
             <th class="col-class">Classification</th>
@@ -436,11 +442,11 @@
           <tr class="{{ 'is-left-out' if e.excluded else 'is-todo' if lacks else 'is-done is-collapsed' }}{{ ' is-dup' if number }}"
               data-entry-row="{{ e.uuid }}" data-event="{{ e.event_uuid }}" data-source="{{ source }}"
               {% if e.uuid in outside_scope %}data-outside-scope{% endif %}>
-            <td class="keep c-tick"><input type="checkbox" class="form-check-input entry-pick" aria-label="Tick {{ e.event_info or 'this event' }}"></td>
+            <td class="keep c-tick"><input type="checkbox" class="form-check-input entry-pick" aria-label="Tick {{ e.event_info or 'this source' }}"></td>
             <td class="keep c-out">
               <div class="form-check form-switch mb-0">
                 <input class="form-check-input" type="checkbox" role="switch" name="excluded-{{ e.uuid }}" id="excluded-{{ e.uuid }}"
-                       aria-label="Leave out {{ e.event_info or 'this event' }}" {{ 'checked' if e.excluded }}>
+                       aria-label="Leave out {{ e.event_info or 'this source' }}" {{ 'checked' if e.excluded }}>
                 <label class="form-check-label small text-muted dataset-out-label" for="excluded-{{ e.uuid }}">Left out</label>
               </div>
             </td>
@@ -451,15 +457,21 @@
                   <div class="dataset-head">
                     {# Not a button: a locked report disables the fieldset, and this must still open. #}
                     <span class="dataset-fold" role="button" tabindex="0" data-fold aria-expanded="false"
-                          title="Show the triage" aria-label="Triage of {{ e.event_info or 'this event' }}"><i class="fas fa-chevron-right"></i></span>
+                          title="Show the triage" aria-label="Triage of {{ e.event_info or 'this source' }}"><i class="fas fa-chevron-right"></i></span>
                     <a href="{{ url_for('data_collection.detail', uuid=e.event_uuid, source=e.source_id or None) }}" class="entry-title"
                        target="_blank" rel="noopener" data-preview="{{ url_for('data_collection.preview', uuid=e.event_uuid, source=e.source_id or None) }}">{{ e.event_info or '(untitled)' }}</a>
                   </div>
                   <div class="dataset-meta">
                     <span>{{ e.event_date or '-' }} · {{ source or '-' }}</span>
+                    {% if e.tlp %}<span class="tlp-badge tlp-{{ e.tlp | slug }}{{ ' is-floor' if e.tlp == tlp_floor and not e.excluded }}"
+                          {% if e.tlp == tlp_floor and not e.excluded and tlp_floor != 'clear' %}title="The report cannot be less strict than this source"{% endif %}>TLP:{{ e.tlp | upper }}</span>{% endif %}
                     {% if e.uuid in outside_scope %}<span class="badge text-bg-warning">outside the scope</span>{% endif %}
                     {% if source in internal %}<span class="badge tlr-ours" title="From the organisation's own records">ours</span>{% endif %}
                     <span class="badge dataset-unsaved" data-unsaved hidden>unsaved</span>
+                    {% if not locked %}<button type="submit" form="remove-entries" name="entry" value="{{ e.uuid }}"
+                            class="btn btn-link btn-sm p-0 ms-auto text-danger dataset-remove" title="Remove from the report"
+                            aria-label="Remove {{ e.event_info or 'this source' }} from the report"
+                            data-submit-confirm="Remove {{ e.event_info or 'this source' }} from {{ tlr.tlr_id }}? It remains in Data collection."><i class="fas fa-trash"></i></button>{% endif %}
                   </div>
                   <div class="dataset-state" data-state>{{ triage_state(lacks, e.excluded, grouped) }}</div>
                   <div class="dataset-note" data-note {% if not e.note %}hidden{% endif %}>
@@ -472,10 +484,10 @@
                   <div class="dataset-actions">
                     <button type="button" class="dataset-link" data-note-add {% if e.note %}hidden{% endif %}><i class="fas fa-plus me-1"></i>Add a note</button>
                     <button type="button" class="dataset-link dup" data-pick {% if number or e.excluded %}hidden{% endif %}
-                            title="Pick another event that reports the same story"><i class="fas fa-clone me-1"></i>Same story as…</button>
+                            title="Pick another source that reports the same thing"><i class="fas fa-clone me-1"></i>Duplicate of…</button>
                     <button type="button" class="dataset-link dup" data-undup {% if not number %}hidden{% endif %}
-                            title="This event reports something else, and counts on its own"><i class="fas fa-xmark me-1"></i>Not a duplicate</button>
-                    <button type="button" class="btn btn-xs dataset-join" data-join hidden><i class="fas fa-clone me-1"></i>Same story</button>
+                            title="This source reports something else, and counts on its own"><i class="fas fa-xmark me-1"></i>Not a duplicate</button>
+                    <button type="button" class="btn btn-xs dataset-join" data-join hidden><i class="fas fa-clone me-1"></i>Duplicate</button>
                   </div>
                   {% endif %}
                   <input type="hidden" name="incident-{{ e.uuid }}" value="{{ e.incident }}" data-field="incident">
@@ -486,17 +498,9 @@
               <div class="dataset-assess">
                 <div class="dataset-line">
                   <span class="dataset-line-label">Relevance</span>
-                  {# Always one ticked, "-" when not assessed: the route saves only the rows that post their relevance. #}
-                  <div class="btn-group dataset-relevance{{ ' not-set' if 'relevance' in lacks }}" role="group" aria-label="Relevance">
-                    {% set levels = [''] + relevance_levels + ([e.relevance] if e.relevance and e.relevance not in relevance_levels else []) %}
-                    {% for level in levels %}
-                    {% set label, style = relevance_looks.get(level, (level or '-', 'secondary')) %}
-                    <input type="radio" class="btn-check" name="relevance-{{ e.uuid }}" id="relevance-{{ e.uuid }}-{{ loop.index }}"
-                           value="{{ level }}" data-field="relevance" autocomplete="off" {{ 'checked' if (e.relevance or '') == level }}>
-                    <label class="btn btn-outline-{{ style }}" for="relevance-{{ e.uuid }}-{{ loop.index }}"
-                           title="{{ label if level else 'Not assessed' }}">{{ label }}</label>
-                    {% endfor %}
-                  </div>
+                  {# Posted for every row, "" when not rated: the route saves only the rows that post their relevance. #}
+                  <select name="relevance-{{ e.uuid }}" class="form-select form-select-sm dataset-relevance{{ ' not-set' if 'relevance' in lacks }}"
+                          data-field="relevance" aria-label="Relevance">{{ relevance_options(e.relevance, relevance_levels) }}</select>
                 </div>
                 <div class="dataset-line">
                   <span class="dataset-line-label">Admiralty</span>
@@ -554,7 +558,7 @@
     {% if not locked %}
     <div class="card-footer d-flex justify-content-between align-items-center gap-3 flex-wrap">
       <span class="text-muted small">
-        Click a story to read it beside the table. The pencil edits the sectors, places, actors and techniques, and the
+        Click a source to read it beside the table. The pencil edits the sectors, places, actors and techniques, and the
         affected assets, impact, motivation and mitigation. Changes here stay with this report.
       </span>
       <button type="submit" class="btn btn-sm btn-primary"><i class="fas fa-floppy-disk me-1"></i>Save triage</button>
@@ -563,10 +567,10 @@
   </div>
 </form>
 {% if not locked %}
-{# While "Same story as…" waits for the other event: in view wherever the table is scrolled. #}
+{# While "Duplicate of…" waits for the other source: in view wherever the table is scrolled. #}
 <div class="dataset-pick" id="pick-bar" role="status" hidden>
   <i class="fas fa-clone"></i>
-  <span>Pick the event that reports the same story as <b id="pick-title"></b>.</span>
+  <span>Pick the source that reports the same thing as <b id="pick-title"></b>.</span>
   <button type="button" class="btn btn-sm" id="pick-cancel">Cancel</button>
 </div>
 {% endif %}
@@ -576,7 +580,7 @@
 </div>
 <p class="small text-danger mt-2" id="dataset-stats-error" hidden></p>
 
-{# The story of an event, read beside the table as on Data collection. #}
+{# A source, read beside the table as on Data collection. #}
 <div class="offcanvas offcanvas-end" tabindex="-1" id="entry-preview" aria-labelledby="entry-preview-title" style="width:min(90vw,760px);">
   <div class="offcanvas-header border-bottom py-2 gap-2">
     <div style="min-width:0;">
@@ -584,8 +588,8 @@
       <small class="text-muted" id="entry-preview-meta"></small>
     </div>
     <div class="d-flex gap-1 align-items-center flex-shrink-0">
-      <button type="button" class="btn btn-sm btn-outline-secondary" id="entry-preview-prev" title="Previous story (k)" aria-label="Previous story"><i class="fas fa-chevron-up"></i></button>
-      <button type="button" class="btn btn-sm btn-outline-secondary" id="entry-preview-next" title="Next story (j)" aria-label="Next story"><i class="fas fa-chevron-down"></i></button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" id="entry-preview-prev" title="Previous source (k)" aria-label="Previous source"><i class="fas fa-chevron-up"></i></button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" id="entry-preview-next" title="Next source (j)" aria-label="Next source"><i class="fas fa-chevron-down"></i></button>
       <a href="#" id="entry-preview-detail" class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener" title="Open the full page in a new tab">
         <i class="fas fa-external-link-alt me-1"></i>Detail</a>
       <button type="button" class="btn-close ms-1" data-bs-dismiss="offcanvas" aria-label="Close"></button>
@@ -634,7 +638,7 @@
         <div class="form-check me-auto">
           <input class="form-check-input" type="checkbox" id="classification-none">
           <label class="form-check-label small" for="classification-none"><b>None relevant</b>: nothing above applies to this
-            story, and its classification is done. Ticking it clears what is chosen above.</label>
+            source, and its classification is done. Ticking it clears what is chosen above.</label>
         </div>
         <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
         <button type="button" class="btn btn-sm btn-primary" id="classification-apply">Apply</button>
@@ -649,7 +653,7 @@
 {% block scripts %}
 {% include "_indicator_lookup.html" %}
 <script>
-/* ── Triage: where each event stands, duplicates, filters and ticks ── */
+/* ── Triage: where each source stands, duplicates, filters and ticks ── */
 (function() {
   var table = document.querySelector('.dataset-table');
   if (!table) return;
@@ -676,7 +680,7 @@
     leftOut: document.getElementById('filter-left-out')
   };
   var only = '';        // done, todo or out, from the banner's legend
-  var picking = null;   // the row "Same story as…" was clicked on
+  var picking = null;   // the row "Duplicate of…" was clicked on
   var grouping = '';    // the duplicates the table is drawn for
 
   // What a row would post, to tell a changed row from one as it was saved.
@@ -688,8 +692,8 @@
   var saved = new Map(rows.map(function(row) { return [row, posted(row)]; }));
 
   function value(row, field) {
-    var input = row.querySelector('[data-field="' + field + '"]:checked') || row.querySelector('select[data-field="' + field + '"]');
-    return input ? input.value : '';
+    var select = row.querySelector('select[data-field="' + field + '"]');
+    return select ? select.value : '';
   }
   function leftOut(row) { return row.querySelector('[name^="excluded-"]').checked; }
   function classified(row) {
@@ -714,7 +718,7 @@
     return found;
   }
 
-  // What an event, or a set of duplicates, lacks to count as triaged, as the
+  // What a source, or a set of duplicates, lacks to count as triaged, as the
   // report counts it: a field set on any of them is enough. Null when every
   // one of them is left out.
   function lacks(members) {
@@ -816,7 +820,7 @@
     }, 400);
   }
 
-  // A triaged event folds to its title and threat type, and opens again with
+  // A triaged source folds to its title and threat type, and opens again with
   // its arrow or as soon as it lacks something.
   function fold(row, folded) {
     row.classList.toggle('is-collapsed', folded);
@@ -926,7 +930,7 @@
       button.classList.toggle('selected', button.dataset.stateFilter === only);
     });
     document.getElementById('dataset-shown').textContent =
-      (shown === rows.length ? '' : shown + ' of ') + rows.length + ' event' + (rows.length === 1 ? '' : 's');
+      (shown === rows.length ? '' : shown + ' of ') + rows.length + ' source' + (rows.length === 1 ? '' : 's');
     document.getElementById('filter-clear').hidden = !(filters.type.value || filters.relevance.value || filters.source.value
       || (filters.outside && filters.outside.checked) || filters.todo.checked || only || !filters.leftOut.checked);
   }
@@ -940,7 +944,7 @@
     only = '';
     show();
   });
-  // The banner's figures show the events they count.
+  // The banner's figures show the sources they count.
   document.querySelectorAll('[data-show]').forEach(function(button) {
     button.addEventListener('click', function() {
       if (button.dataset.show === 'outside' && filters.outside) filters.outside.checked = true;
@@ -984,7 +988,7 @@
     members.forEach(function(row) { row.querySelector('[data-field="incident"]').value = ALONE; });
   }
 
-  // "Same story as…", then "Same story" on the other event.
+  // "Duplicate of…", then "Duplicate" on the other source.
   function pick(row) {
     picking = picking === row ? null : row;
     pickBar.hidden = !picking;
@@ -1043,11 +1047,7 @@
       select.addEventListener('change', function() {
         if (!select.value) return;
         picked().forEach(function(row) {
-          if (select.dataset.bulk === 'relevance') {
-            row.querySelector('[data-field="relevance"][value="' + select.value + '"]').checked = true;
-          } else {
-            row.querySelector('select[data-field="' + select.dataset.bulk + '"]').value = select.value;
-          }
+          row.querySelector('select[data-field="' + select.dataset.bulk + '"]').value = select.value;
         });
         select.value = '';
         refresh();
@@ -1056,6 +1056,24 @@
     bar.querySelector('[data-bulk-incident="join"]').addEventListener('click', function() {
       joinIncident(picked());
       refresh();
+    });
+    // The trash buttons submit #remove-entries, which is outside the triage
+    // form and its ticks. The bulk one sends the ticked rows; that of a row
+    // sends its own value only, so what a cancelled bulk removal left is cleared.
+    var removeForm = document.getElementById('remove-entries');
+    function toRemove(members) {
+      removeForm.querySelectorAll('input[name="entry"]').forEach(function(input) { input.remove(); });
+      members.forEach(function(row) {
+        var input = document.createElement('input');
+        input.type = 'hidden';
+        input.name = 'entry';
+        input.value = row.dataset.entryRow;
+        removeForm.appendChild(input);
+      });
+    }
+    document.getElementById('bulk-remove').addEventListener('click', function() { toRemove(picked()); });
+    table.addEventListener('click', function(event) {
+      if (event.target.closest('.dataset-remove')) toRemove([]);
     });
     bar.querySelectorAll('[data-bulk-exclude]').forEach(function(button) {
       button.addEventListener('click', function() {
@@ -1251,7 +1269,7 @@
   });
 })();
 
-/* ── The story panel ── */
+/* ── The source panel ── */
 (function() {
   var panel = document.getElementById('entry-preview');
   var table = document.querySelector('.dataset-table');
@@ -1334,17 +1352,17 @@
       .then(function(data) {
         if (current !== row) return;
         loading.hidden = true;
-        if (!data.ok) { content.replaceChildren(el('p', 'text-danger small', data.error || 'Could not load the event.')); return; }
+        if (!data.ok) { content.replaceChildren(el('p', 'text-danger small', data.error || 'Could not load the source.')); return; }
         cache[url] = data;
         draw(data);
       })
       .catch(function() {
         if (current !== row) return;
         loading.hidden = true;
-        content.replaceChildren(el('p', 'text-danger small', 'Could not load the event.'));
+        content.replaceChildren(el('p', 'text-danger small', 'Could not load the source.'));
       });
   }
-  // The next or previous event the table shows.
+  // The next or previous source the table shows.
   function step(by) {
     var shown = Array.prototype.filter.call(table.querySelectorAll('tr[data-entry-row]'), function(row) { return !row.hidden; });
     var next = shown[shown.indexOf(current) + by];

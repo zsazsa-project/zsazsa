@@ -1,0 +1,63 @@
+{# Keeping what was ticked for the MISP collections. A box changes at once and is
+   saved in the background, with the ones ticked right after it in the same
+   request. Needs _boxes.html. #}
+<script>
+(function() {
+  var url = {{ url_for('campaigns.choose_members', id=campaign.uuid) | tojson }};
+  // Everything changed on this page, as a list that is drawn again has what the
+  // server knew when it was asked.
+  var made = [], waiting = [], busy = false, timer = null;
+
+  function boxes(change) {
+    return Array.from(document.querySelectorAll('.cp-box')).filter(function(b) {
+      return b.dataset.server === change.server && b.dataset.kind === change.kind
+        && (!change.key || b.dataset.key === change.key) && !b.dataset.state;
+    });
+  }
+  function paint(change) { boxes(change).forEach(function(b) { b.checked = change.on; }); }
+  function paintAll(states) {
+    document.querySelectorAll('.cp-box[data-state]').forEach(function(b) {
+      var state = states ? (states[b.dataset.kind] || {})[b.dataset.server] || b.dataset.state : b.dataset.state;
+      b.dataset.state = state;
+      b.checked = state === 'on';
+      b.indeterminate = state === 'some';
+    });
+  }
+  function save() {
+    if (busy || !waiting.length) return;
+    var sent = waiting;
+    waiting = [];
+    busy = true;
+    fetch(url, {
+      method: 'POST', redirect: 'manual',
+      headers: {'Content-Type': 'application/json', 'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content},
+      body: JSON.stringify({changes: sent})
+    }).then(zsazsaReadJson).then(function(data) {
+      if (!data.ok) throw new Error(data.error);
+      sent.forEach(function(c) { boxes(c).forEach(function(b) { b.defaultChecked = c.on; }); });
+      if (!waiting.length) paintAll(data.boxes);
+      document.dispatchEvent(new CustomEvent('cp:chosen', {detail: sent.map(function(c) { return c.server; })}));
+    }).catch(function(err) {
+      made = made.filter(function(c) { return sent.indexOf(c) === -1; });
+      sent.forEach(function(c) { boxes(c).forEach(function(b) { b.checked = b.defaultChecked; }); });
+      made.forEach(paint);
+      paintAll();
+      zsazsaWarn('What goes in the MISP collections was not saved: ' + zsazsaErrorText(err));
+    }).finally(function() { busy = false; save(); });
+  }
+  document.addEventListener('change', function(e) {
+    var b = e.target;
+    if (!b.matches('.cp-box')) return;
+    var change = {server: b.dataset.server, kind: b.dataset.kind, key: b.dataset.key || '', on: b.checked};
+    made.push(change);
+    waiting.push(change);
+    paint(change);
+    clearTimeout(timer);
+    timer = setTimeout(save, 500);
+  });
+  // After a part of the page was replaced (cpSwap).
+  document.addEventListener('cp:swapped', function() { made.forEach(paint); paintAll(); });
+  window.addEventListener('beforeunload', function(e) { if (busy || waiting.length) e.preventDefault(); });
+  paintAll();
+})();
+</script>

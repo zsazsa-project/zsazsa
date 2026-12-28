@@ -1126,6 +1126,7 @@ def collection_used_in(uuid):
         "flash-intel": "flash_intel.detail",
         "vea": "vea.detail",
         "threat-landscape": "threat_landscape.detail",
+        "campaign": "campaigns.detail",
     }
     for product in products:
         endpoint = endpoints.get(product["type"])

@@ -180,7 +180,8 @@
               aria-pressed="{{ 'true' if _relevance_high else 'false' }}"
               title="CTI evaluation: relevance high. Click to add the tag, or to remove it when highlighted"><i class="fas fa-bullseye"></i></button>
     </div>
-    {%- if e.vulnerability_ids or e.req_matches or xr %}
+    {%- set in_campaigns = campaigns_by_event.get(e.uuid, []) if campaigns_by_event is defined else [] %}
+    {%- if e.vulnerability_ids or e.req_matches or xr or in_campaigns %}
     <div class="req-match-badges mt-1">
       {%- if xr %}
       {#- The MISP event this article was extracted into: on the server it was pushed to last, or its draft in review. #}
@@ -191,6 +192,10 @@
          aria-label="{{ ('MISP event on ' ~ xr.pushed_to) if xr.pushed_to else 'MISP event in review' }}">
         <img src="{{ url_for('static', filename='misp-logo.png') }}" alt="">MISP</a>
       {%- endif %}
+      {%- for c in in_campaigns %}
+      <a href="{{ url_for('campaigns.detail', id=c.uuid) }}" class="badge me-1 text-decoration-none chip-campaign" style="font-size:.68rem;"
+         title="In the campaign {{ c.title }}"><i class="fas fa-chess-knight fa-xs me-1"></i>{{ c.title | truncate(40) }}</a>
+      {%- endfor %}
       {%- if e.vulnerability_ids %}
       <span class="badge me-1 vuln-advisory-badge"
             style="font-size:.68rem;"

@@ -327,10 +327,10 @@ def wizard_edit(id):
         if action == "publish" and not data["audience"].strip():
             flash("A target audience is required before publishing. Select an audience first.", "warning")
             action = "save"
+        # publish_der approves the request; saved as approved here first, it
+        # would be published twice.
         if action == "submit":
             data["review_state"] = misp_store.DER_REVIEW_PENDING
-        elif action == "publish":
-            data["review_state"] = misp_store.DER_REVIEW_APPROVED
         try:
             misp_store.update_der(id, data)
             audit.record("update", "detection_eng", entity_id=id, entity_label=der.der_id)

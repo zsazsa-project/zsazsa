@@ -22,6 +22,8 @@
     <li><a class="dropdown-item create-product-item" href="#" data-product-action="detection-eng"><i class="fas fa-crosshairs me-2"></i>Detection engineering request</a></li>
     <li><hr class="dropdown-divider"></li>
     <li><a class="dropdown-item create-product-item" href="#" data-product-action="threat-landscape-report"><i class="fas fa-map me-2"></i>Add to threat landscape queue</a></li>
+    <li><button type="button" class="dropdown-item campaign-item" data-campaign-mode="new"><i class="fas fa-chess-knight me-2"></i>Start new campaign</button></li>
+    <li><button type="button" class="dropdown-item campaign-item" data-campaign-mode="existing"><i class="fas fa-chess-knight me-2"></i>Add to existing campaign</button></li>
     <li><hr class="dropdown-divider"></li>
     <li><button type="button" class="dropdown-item" id="create-misp-event-item" data-url="{{ url_for('article_events.start') }}">
       <i class="fas fa-diagram-project me-2"></i>Create a MISP event

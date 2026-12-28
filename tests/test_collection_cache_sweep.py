@@ -39,6 +39,7 @@ class Sweep(unittest.TestCase):
         for patcher in (mock.patch.object(job_store, "_command", return_value=None),
                         mock.patch.object(collection_cache, "refresh_indicator_stats"),
                         mock.patch.object(collection_cache, "refresh_extractions"),
+                        mock.patch.object(collection_cache, "refresh_campaigns"),
                         mock.patch.object(collection_cache, "locate_ips"),
                         mock.patch.object(collection_cache, "_manual_sources", return_value=[]),
                         mock.patch.object(collection_cache, "_forget_removed_sources")):
@@ -132,6 +133,7 @@ class RemovedManualSource(unittest.TestCase):
                         mock.patch.object(collection_cache, "scraper_enabled", return_value=True),
                         mock.patch.object(collection_cache, "refresh_indicator_stats"),
                         mock.patch.object(collection_cache, "refresh_extractions"),
+                        mock.patch.object(collection_cache, "refresh_campaigns"),
                         mock.patch.object(collection_cache, "locate_ips")):
             patcher.start()
             self.addCleanup(patcher.stop)

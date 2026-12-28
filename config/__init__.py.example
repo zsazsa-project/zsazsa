@@ -202,6 +202,7 @@ TAG_TLR         = 'zsazsa:ctiproduct="threat-landscape-report"'
 TAG_INDICATOR_FEED = 'zsazsa:ctiproduct="indicator-feed"'
 TAG_DETECTION_ENG = 'zsazsa:ctiproduct="detection-eng-request"'
 TAG_THREAT_ACTOR_PROFILE = 'zsazsa:ctiproduct="threat-actor-profile"'
+TAG_CAMPAIGN = 'zsazsa:ctiproduct="campaign-profile"'
 TAG_COLLECTION_FOLLOWUP = 'zsazsa:collection="follow-up"'
 TAG_COLLECTION_DISMISSED = 'zsazsa:event="dismiss"'
 

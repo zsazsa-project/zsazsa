@@ -3,10 +3,10 @@
    here, so they print in the PDF as they show on the page; their colours are
    given, as a PDF has no theme to take them from. #}
 
-{% set movement_marks = {'up': ('↑', 'More events than in the previous report'),
-                         'down': ('↓', 'Fewer events than in the previous report'),
+{% set movement_marks = {'up': ('↑', 'More sources than in the previous report'),
+                         'down': ('↓', 'Fewer sources than in the previous report'),
                          'new': ('new', 'Not in the previous report'),
-                         'stable': ('=', 'As many events as in the previous report')} %}
+                         'stable': ('=', 'As many sources as in the previous report')} %}
 
 {% macro movement(m) -%}
 {% if m %}<span class="tlr-move tlr-move-{{ m }}" title="{{ movement_marks[m][1] }}">{{ movement_marks[m][0] }}</span>{% endif %}
@@ -14,20 +14,20 @@
 
 {% macro incidents_cell(r) -%}
 {{ r.incidents }}{% if r.previous is not none %} <span class="tlr-before">({{ r.previous }} before)</span>{% endif %} {{ movement(r.movement) }}
-{%- if r.ours %} <span class="tlr-ours" title="Events that hit the organisation itself">{{ r.ours }} ours</span>{% endif %}
+{%- if r.ours %} <span class="tlr-ours" title="Sources that hit the organisation itself">{{ r.ours }} ours</span>{% endif %}
 {%- endmacro %}
 
-{# The events that hit the organisation itself, as its own sources recorded them. #}
+{# The sources that hit the organisation itself, as its own records have them. #}
 {% macro own_rows(own, table_class) %}
 <table class="{{ table_class }}">
-  <thead><tr><th>Date</th><th>Event</th><th>Threat type</th><th>Relevance</th><th>Impact</th></tr></thead>
+  <thead><tr><th>Date</th><th>Source</th><th>Threat type</th><th>Relevance</th><th>Impact</th></tr></thead>
   <tbody>
     {% for i in own %}
     <tr>
       <td class="text-nowrap">{{ i.event_date or '-' }}</td>
       <td>{{ i.event_info or '(untitled)' }}</td>
       <td>{{ i.threat_type or '-' }}</td>
-      <td>{{ i.relevance or '-' }}</td>
+      <td>{{ i.relevance | replace('-', ' ') or '-' }}</td>
       <td>{{ i.impact or '-' }}</td>
     </tr>
     {% endfor %}
@@ -77,7 +77,7 @@
    to the advisories, in the PDF without. #}
 {% macro vulnerability_rows(v, links=true, limit=15) %}
 <table class="{{ 'table table-sm small mb-2 tlr-vulnerabilities' if links else 'grid-table' }}">
-  <thead><tr><th>CVE</th><th>Product</th><th>CVSS</th><th>Exploitation</th><th>Ours</th><th>Events</th></tr></thead>
+  <thead><tr><th>CVE</th><th>Product</th><th>CVSS</th><th>Exploitation</th><th>Ours</th><th>Sources</th></tr></thead>
   <tbody>
     {% for r in v.rows[:limit] %}
     <tr>
@@ -99,12 +99,12 @@
 organisation runs; {{ v.advisories }} vulnerability advisor{{ 'y' if v.advisories == 1 else 'ies' }}.
 {%- endmacro %}
 
-{# The techniques of the events against the detections for them. On the
+{# The techniques of the sources against the detections for them. On the
    report page each request links to its page, and a gap can be asked for. #}
 {% set coverage_looks = {'covered': ('Covered', 'covered'), 'in progress': ('In progress', 'medium'), 'gap': ('Gap', 'critical')} %}
 {% macro detection_rows(rows, page=true) %}
 <table class="{{ 'table table-sm small mb-0 tlr-detection' if page else 'grid-table' }}">
-  <thead><tr><th>Technique</th><th>Events</th><th>Detection</th><th>Requests</th>{% if page %}<th></th>{% endif %}</tr></thead>
+  <thead><tr><th>Technique</th><th>Sources</th><th>Detection</th><th>Requests</th>{% if page %}<th></th>{% endif %}</tr></thead>
   <tbody>
     {% for r in rows %}
     {% set label, look = coverage_looks[r.state] %}
@@ -126,7 +126,7 @@ organisation runs; {{ v.advisories }} vulnerability advisor{{ 'y' if v.advisorie
           <input type="hidden" name="prefill_only" value="1">
           <input type="hidden" name="technique" value="{{ r.name }}">
           {% for token in r.events %}<input type="hidden" name="source" value="{{ token }}">{% endfor %}
-          <button class="btn btn-xs btn-outline-primary" title="A new detection engineering request, from the events that use {{ r.technique }}">
+          <button class="btn btn-xs btn-outline-primary" title="A new detection engineering request, from the sources that use {{ r.technique }}">
             <i class="fas fa-plus me-1"></i>Request a detection</button>
         </form>
         {% endif %}

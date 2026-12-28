@@ -1,0 +1,147 @@
+{
+    "name": "zsazsa-campaign-source",
+    "meta-category": "intelligence",
+    "description": "One source event of a zsazsa campaign profile, with what it contributes",
+    "uuid": "5d4cf303-7cc1-49e7-81f6-96a5f2f7a8b8",
+    "version": 1,
+    "attributes": {
+        "number": {
+            "misp-attribute": "text",
+            "ui-priority": 0,
+            "description": "Number the profile cites the source by",
+            "disable_correlation": true
+        },
+        "event-uuid": {
+            "misp-attribute": "text",
+            "ui-priority": 1,
+            "description": "UUID of the source event, which may live on another MISP server",
+            "disable_correlation": true
+        },
+        "source-id": {
+            "misp-attribute": "text",
+            "ui-priority": 2,
+            "description": "Collection source the event came from",
+            "disable_correlation": true
+        },
+        "source-label": {
+            "misp-attribute": "text",
+            "ui-priority": 3,
+            "description": "Name of the collection source",
+            "disable_correlation": true
+        },
+        "title": {
+            "misp-attribute": "text",
+            "ui-priority": 4,
+            "description": "Title of the source event",
+            "disable_correlation": true
+        },
+        "event-date": {
+            "misp-attribute": "text",
+            "ui-priority": 5,
+            "description": "Date of the source event",
+            "disable_correlation": true
+        },
+        "published-date": {
+            "misp-attribute": "text",
+            "ui-priority": 6,
+            "description": "Date the article or event was published",
+            "disable_correlation": true
+        },
+        "published-origin": {
+            "misp-attribute": "text",
+            "ui-priority": 7,
+            "description": "Where the published date comes from: event, text or analyst",
+            "disable_correlation": true
+        },
+        "url": {
+            "misp-attribute": "text",
+            "ui-priority": 8,
+            "description": "Link of the article",
+            "disable_correlation": true
+        },
+        "publisher": {
+            "misp-attribute": "text",
+            "ui-priority": 9,
+            "description": "Site or organisation that published it",
+            "disable_correlation": true
+        },
+        "tlp": {
+            "misp-attribute": "text",
+            "ui-priority": 10,
+            "description": "TLP of the source event",
+            "disable_correlation": true
+        },
+        "source-reliability": {
+            "misp-attribute": "text",
+            "ui-priority": 11,
+            "description": "Admiralty source reliability, A to F",
+            "disable_correlation": true
+        },
+        "information-credibility": {
+            "misp-attribute": "text",
+            "ui-priority": 12,
+            "description": "Admiralty information credibility, 1 to 6",
+            "disable_correlation": true
+        },
+        "relevance": {
+            "misp-attribute": "text",
+            "ui-priority": 13,
+            "description": "How much the source contributes to this campaign, on the cti-evaluation:relevance scale",
+            "disable_correlation": true
+        },
+        "context": {
+            "misp-attribute": "text",
+            "ui-priority": 14,
+            "description": "Context elements of the source (JSON list)",
+            "disable_correlation": true
+        },
+        "cves": {
+            "misp-attribute": "text",
+            "ui-priority": 15,
+            "description": "CVEs the source names (JSON list)",
+            "disable_correlation": true
+        },
+        "observed": {
+            "misp-attribute": "text",
+            "ui-priority": 16,
+            "description": "First and last seen dates of its attributes (JSON list)",
+            "disable_correlation": true
+        },
+        "indicator-count": {
+            "misp-attribute": "text",
+            "ui-priority": 17,
+            "description": "Indicators read from the source",
+            "disable_correlation": true
+        },
+        "capped": {
+            "misp-attribute": "text",
+            "ui-priority": 18,
+            "description": "Set when the source has more indicators than were read",
+            "disable_correlation": true
+        },
+        "added-by": {
+            "misp-attribute": "text",
+            "ui-priority": 19,
+            "description": "User who added the source",
+            "disable_correlation": true
+        },
+        "added-at": {
+            "misp-attribute": "text",
+            "ui-priority": 20,
+            "description": "When it was added",
+            "disable_correlation": true
+        },
+        "read-at": {
+            "misp-attribute": "text",
+            "ui-priority": 21,
+            "description": "When it was last read",
+            "disable_correlation": true
+        },
+        "read-error": {
+            "misp-attribute": "text",
+            "ui-priority": 22,
+            "description": "Why the last reading failed",
+            "disable_correlation": true
+        }
+    }
+}

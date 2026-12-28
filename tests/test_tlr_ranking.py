@@ -3,8 +3,8 @@
 The ranking lists the threat types of the dataset, those of the previous report
 it no longer has included, and its five most frequent threat actors, each with
 its incidents beside the previous report's, how that moved, its incidents of
-high relevance and why the analyst says it matters. The most incidents of high
-relevance come first, then those that hit the organisation, those growing and
+high or very high relevance and why the analyst says it matters. The most
+incidents of high or very high relevance come first, then those that hit the organisation, those growing and
 the most incidents; a report saved with an exposure per threat shows none. The
 report page, the PDF, the brief and the mail show the ranking. The charts are SVG drawn from the
 dataset, with every label escaped. The brief is one page of the summary, the
@@ -34,7 +34,7 @@ UUID = "5f0c7a3e-1b2c-4d5e-8f90-a1b2c3d4e5f6"
 
 def _entry(n, **fields):
     data = {"event_uuid": f"ev-{n}", "event_info": f"Event {n}", "event_date": "2026-08-0" + str(n % 9 + 1),
-            "source_id": "scraper", **fields}
+            "source_id": "scraper", "tlp": "amber", **fields}
     return misp_store._tlr_entry_obj(data)
 
 
@@ -48,7 +48,7 @@ NOW = [_entry(1, threat_type="Ransomware", relevance="high", threat_actors=["Aki
        _entry(2, threat_type="Ransomware", threat_actors=["Akira"]),
        _entry(3, threat_type="Ransomware", threat_actors=["Qilin"]),
        _entry(4, threat_type="Malware"),
-       _entry(5, threat_type="Social engineering", relevance="medium")]
+       _entry(5, threat_type="Social engineering", relevance="moderate")]
 BEFORE = [_entry(11, threat_type="Ransomware"), _entry(12, threat_type="Malware"), _entry(13, threat_type="Malware"),
           _entry(14, threat_type="Supply chain attacks")]
 
@@ -70,6 +70,13 @@ class Order(unittest.TestCase):
         ranking = threat_landscape._threat_ranking(_report(now), _report(before, tlr_id="TLR-00006"), {"soc": "SOC"})
         self.assertEqual([r["name"] for r in ranking],
                          ["Ransomware", "DDoS", "Social engineering", "Malware", "Supply chain attacks"])
+
+    def test_very_high_relevance_counts_as_high(self):
+        now = [_entry(1, threat_type="Malware"), _entry(2, threat_type="Malware"),
+               _entry(3, threat_type="Ransomware", relevance="very-high"), _entry(4, threat_type="DDoS", relevance="moderate")]
+        ranking = threat_landscape._threat_ranking(_report(now), None)
+        self.assertEqual([(r["name"], r["high"]) for r in ranking if r["kind"] == "threat type"],
+                         [("Ransomware", 1), ("Malware", 0), ("DDoS", 0)])
 
 
 class Ranking(unittest.TestCase):
@@ -130,8 +137,8 @@ class Ranking(unittest.TestCase):
         report = _report(NOW, threat_ranking=[{"kind": "threat type", "name": "Ransomware", "rationale": "Backups are tested."}])
         text = misp_store.render_tlr_markdown(report, ranking=threat_landscape._threat_ranking(report, None))
         ranking = text.split("## Threat ranking\n\n")[1].split("\n\n")[0].splitlines()
-        self.assertEqual(ranking[0], "- **Ransomware** (threat type): 3 events, 1 of high relevance. Backups are tested.")
-        self.assertIn("- **Malware** (threat type): 1 event.", ranking)
+        self.assertEqual(ranking[0], "- **Ransomware** (threat type): 3 sources, 1 of high relevance. Backups are tested.")
+        self.assertIn("- **Malware** (threat type): 1 source.", ranking)
         self.assertNotIn("exposure", text)
 
     def test_the_charts_draw_the_dataset(self):
@@ -163,8 +170,8 @@ class Figures(unittest.TestCase):
         text = misp_store.render_tlr_markdown(_report(hidden_figures=["sectors"]), charts=self.CHARTS, previous=previous)
         figures = text.split("## In figures")[1]
         self.assertIn("In brackets, the count in TLR-00006.", figures)
-        self.assertIn("**Events per threat type:** Ransomware 3 (1)", figures)
-        self.assertIn("**Events per month:** 2026-08 2, 2026-09 1", figures)
+        self.assertIn("**Sources per threat type:** Ransomware 3 (1)", figures)
+        self.assertIn("**Sources per month:** 2026-08 2, 2026-09 1", figures)
         self.assertNotIn("Sectors", figures)
         self.assertNotIn("In figures", misp_store.render_tlr_markdown(
             _report(hidden_figures=[key for key, _l in misp_store.TLR_FIGURES]), charts=self.CHARTS))
@@ -260,15 +267,15 @@ class Pages(unittest.TestCase):
         reply, page = self.pdf_html(f"/products/threat-landscape/{UUID}/brief.pdf")
         self.assertEqual(reply.headers["Content-Disposition"], 'attachment; filename="TLR-00007-brief.pdf"')
         self.assertEqual([h.get_text(strip=True) for h in page.select(".section-heading")],
-                         ["Bottom line", "Threat ranking", "Events per threat type, beside TLR-00006 in grey"])
+                         ["Bottom line", "Threat ranking", "Sources per threat type, beside TLR-00006 in grey"])
         self.assertIn("TLP:AMBER", page.get_text())
 
     def test_the_pdf_and_the_brief_leave_out_the_unticked_figures(self):
         self.report.hidden_figures = ["threat_types", "techniques"]
         _reply, pdf = self.pdf_html(f"/products/threat-landscape/{UUID}/pdf")
         self.assertEqual([h.get_text() for h in pdf.select(".section-box h3")
-                          if h.get_text() in ("Events per month", "Sectors most named")], ["Sectors most named"])
-        self.assertNotIn("Events per threat type", pdf.get_text())
+                          if h.get_text() in ("Sources per month", "Sectors most named")], ["Sectors most named"])
+        self.assertNotIn("Sources per threat type", pdf.get_text())
         _reply, brief = self.pdf_html(f"/products/threat-landscape/{UUID}/brief.pdf")
         self.assertIsNone(brief.select_one("svg.tlr-chart"))
 
@@ -286,7 +293,7 @@ class Pages(unittest.TestCase):
             page = BeautifulSoup(self.get(f"/products/threat-landscape/{UUID}").data, "html.parser")
         card = page.select_one(".tlr-figures").find_parent(class_="card")
         self.assertEqual({li["data-figure"]: " ".join(li.get_text(" ").split()) for li in card.select("li")},
-                         {"threat_types": "Events per threat type", "months": "Events per month: left out",
+                         {"threat_types": "Sources per threat type", "months": "Sources per month: left out",
                           "sectors": "Sectors most named: no data to show", "techniques": "ATT&CK techniques most seen"})
         self.assertEqual(card.select_one(".card-header a")["href"], f"/products/threat-landscape/{UUID}/edit#figures")
 

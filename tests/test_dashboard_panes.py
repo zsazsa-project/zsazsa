@@ -33,7 +33,7 @@ from pymisp import PyMISP
 
 import config
 from core import db
-from webapp import collection_cache, create_app, misp_store
+from webapp import campaigns, collection_cache, create_app, misp_store
 from webapp.models import MOSCOW_PRIORITIES, REVIEW_CYCLES
 from webapp.routes import dashboard
 from webapp.utils import ordered_counts
@@ -243,6 +243,7 @@ class Loading(unittest.TestCase):
             "list_pirs", "list_girs", "list_pending_newsletters", "list_briefings",
             "list_threat_actor_profiles", "list_tlrs", "list_ders", "data_collection_source_counts")}
         with mock.patch.multiple(misp_store, **empty), \
+             mock.patch.object(campaigns, "list_campaigns", return_value=[]), \
              mock.patch.object(misp_store, "list_fias", return_value=[alert]) as self.list_fias, \
              mock.patch.object(misp_store, "list_veas", veas), \
              mock.patch.object(misp_store, "list_stakeholders") as self.list_stakeholders, \
@@ -283,11 +284,14 @@ class CountProductsToReview(unittest.TestCase):
             list_ders=self.states("pending-review"),
         )
         alerts = self.states("pending-review", "pending-review", "draft", "approved")
-        with mock.patch.multiple(misp_store, **{name: mock.Mock(return_value=v) for name, v in lists.items()}):
+        found = self.states("draft", "pending-review", "approved")
+        with mock.patch.object(campaigns, "list_campaigns", return_value=found), \
+             mock.patch.multiple(misp_store, **{name: mock.Mock(return_value=v) for name, v in lists.items()}):
             counts = misp_store.products_to_review(fias=alerts)
         self.assertEqual([(c.kind, c.review, c.drafts, c.total) for c in counts],
                          [("briefing", 0, 1, 1), ("threat-landscape", 2, 1, 3), ("flash-intel", 2, 1, 3),
-                          ("threat-actor-profile", 0, 1, 1), ("detection-eng", 1, 0, 1)])
+                          ("threat-actor-profile", 0, 1, 1), ("campaign", 1, 1, 2),
+                          ("detection-eng", 1, 0, 1)])
 
 
 class PendingScraperEvents(unittest.TestCase):

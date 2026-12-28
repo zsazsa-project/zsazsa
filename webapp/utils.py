@@ -328,7 +328,8 @@ _PRODUCT_SORT_KEYS = {
     "bdate": lambda p: (getattr(p, "date", "") or ""),
     # Product id: FIAs, VEAs and TAPs use a zero-padded "<TYPE>-NNNNN" so a plain
     # string sort orders them numerically.
-    "id": lambda p: (getattr(p, "fia_id", "") or getattr(p, "vea_id", "") or getattr(p, "tap_id", "") or ""),
+    "id": lambda p: (getattr(p, "fia_id", "") or getattr(p, "vea_id", "") or getattr(p, "tap_id", "")
+                     or getattr(p, "cp_id", "") or ""),
     "cve": lambda p: (getattr(p, "cve_id", "") or "").upper(),
 }
 
@@ -367,6 +368,7 @@ _PRODUCT_TYPES = {
                              "threat_actor_profile.review"),
     "Detection engineering request": ("TAG_DETECTION_ENG", "detection-eng-request", "detection_eng.detail",
                                       "detection_eng.review"),
+    "Campaign profile": ("TAG_CAMPAIGN", "campaign-profile", "campaigns.detail", "campaigns.review"),
 }
 
 # Names used before the product was renamed, still stored on older events.

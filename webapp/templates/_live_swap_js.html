@@ -1,0 +1,11 @@
+{# Puts a page drawn again by the server in place without loading it: each
+   element with data-live is replaced by the one with the same id in ``html``.
+   The campaign pages and the threat landscape queue use it. #}
+<script>
+window.zsazsaSwapLive = function(html) {
+  new DOMParser().parseFromString(html, 'text/html').querySelectorAll('[data-live]').forEach(function(fresh) {
+    var old = document.getElementById(fresh.id);
+    if (old) old.replaceWith(fresh);
+  });
+};
+</script>

@@ -1,7 +1,11 @@
-"""Removing selected queue stories keeps the events and unrelated product tags.
+"""Removing sources from the threat landscape queue keeps their events and
+unrelated product tags.
 
 Only ongoing events without another zsazsa product tag return to incomplete.
-Refused MISP writes remain visible, and events held by reports cannot be removed.
+Refused MISP writes remain visible, as flashes after a plain post and as
+warnings in the answer to the queue page's script, which gets the page drawn
+again instead of a redirect. A source a report holds loses its queue tag
+too, but keeps its workflow, as it fed a product.
 
     python -m unittest tests.test_tlr_queue_removal
 """
@@ -98,12 +102,28 @@ class RemoveFromQueue(unittest.TestCase):
         self.remove()
         self.misp.tag.assert_not_called()
 
-    def test_an_event_a_report_holds_cannot_be_removed(self):
+    def test_a_source_a_report_holds_loses_its_tag_and_keeps_its_workflow(self):
         report = SimpleNamespace(entries=[SimpleNamespace(event_uuid=UUID)])
         with mock.patch.object(misp_store, "list_tlrs", return_value=[report]):
             self.remove()
-        self.misp.untag.assert_not_called()
+            self.assertEqual(threat_landscape._queued_events([report]), [])
+        self.misp.untag.assert_called_once_with(UUID, TAG)
+        self.misp.tag.assert_not_called()
+        self.assertNotIn(TAG, self.tags())
+        self.assertIn('workflow:state="ongoing"', self.tags(), "it fed a report, so it is not reset")
+        self.assertTrue(any(category == "success" for category, _ in self.messages()))
+
+    def test_the_script_gets_the_page_and_the_warnings_instead_of_flashes(self):
+        self.misp.untag.return_value = {"errors": "Refused"}
+        with mock.patch.object(threat_landscape, "_review_page", return_value="the page"), \
+             self.assertLogs(threat_landscape.logger, level="WARNING"):
+            reply = self.client.post("/products/threat-landscape/remove-from-queue", data={"event": [UUID]},
+                                     headers={"X-Requested-With": "XMLHttpRequest"})
+        answer = reply.get_json()
+        self.assertEqual(answer["html"], "the page")
+        self.assertEqual(len(answer["warnings"]), 1)
         self.assertIn(TAG, self.tags())
+        self.assertEqual(self.messages(), [])
 
     def test_an_event_outside_the_queue_cannot_be_removed(self):
         self.remove(["not-queued"])

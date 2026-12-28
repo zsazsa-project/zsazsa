@@ -415,6 +415,13 @@ def send_detection_eng_request_notification(der, markdown: str,
                      subtitle=getattr(der, "title", "") or "", tlp=getattr(der, "tlp", ""))
 
 
+def send_campaign_profile_notification(campaign, markdown: str, channel_ids: list[str] | None = None) -> bool:
+    """Send a campaign profile to the given Teams channels."""
+    update = f" (update {campaign.update_number})" if campaign.update_number else ""
+    return send_card(f"{campaign.cp_id}: Campaign profile{update}", markdown, f"campaign profile {campaign.cp_id}",
+                     channel_ids, subtitle=campaign.title, tlp=campaign.tlp)
+
+
 def send_threat_landscape_report_notification(tlr, markdown: str,
                                               channel_ids: list[str] | None = None) -> bool:
     """Send a threat landscape report to the given Teams channels."""

@@ -1,0 +1,109 @@
+{% extends "campaigns/_layout.html" %}
+{% block tab %}
+{% import "campaigns/_indicators.html" as ind with context %}
+{% if not locked %}{{ cp.picker_data(groups) }}{% endif %}
+<div class="row g-4" id="context">
+  <div class="col-lg-8">
+    <div class="card content-card mb-4 rise rise-1">
+      <div class="card-header"><i class="fas fa-table-cells me-2"></i>Who says what</div>
+      {% if campaign.sources %}
+      <ol class="cp-legend" aria-label="The sources">
+        {% for s in campaign.sources %}<li><span class="cp-cite">{{ s.number }}</span><span class="text-truncate" title="{{ s.title }}">{{ s.title or 'No title' }}</span><span class="cp-note text-nowrap">{{ cp.from_where(s) }}</span></li>{% endfor %}
+      </ol>
+      {% endif %}
+      {% include "campaigns/_matrix.html" %}
+    </div>
+  </div>
+
+  <div class="col-lg-4">
+    {% if not locked %}
+    <div class="card content-card mb-4 rise rise-1">
+      <div class="card-header"><i class="fas fa-plus me-2"></i>Add to the campaign</div>
+      <div class="card-body">
+        <p class="cp-note">An element you add belongs to the campaign, not to one of its sources, and is marked so everywhere.</p>
+        {% for kind, label, icon in kinds %}
+        <div class="fw-semibold small mb-1"><i class="fas fa-{{ icon }} me-1" style="color:var(--accent-blue);" aria-hidden="true"></i>{{ label }}</div>
+        {{ cp.add_form(kind, label, campaign) }}
+        {% endfor %}
+        {{ cp.left_out_list(campaign, left_out) }}
+      </div>
+    </div>
+
+    <div class="card content-card mb-4 rise rise-1">
+      <div class="card-header"><i class="fas fa-wand-magic-sparkles me-2"></i>Proposed from the text</div>
+      <div class="card-body">
+        <p class="cp-note">The context of a source comes from its tags in MISP, and an article often names more than it is tagged with. Here the AI reads the text of the sources for malware, techniques, threat actors, sectors, countries and dates the campaign does not have yet.</p>
+        <p class="cp-note">{% if proposals %}Each one is listed with the sentence it was found in. <i class="fas fa-check" aria-hidden="true"></i> adds it to the campaign, <i class="fas fa-xmark" aria-hidden="true"></i> drops it.{% else %}It lists what it finds with the sentence it was found in, and you choose what is added.{% endif %}</p>
+        {% set dates = proposals | selectattr('what', 'equalto', 'moment') | list | length %}
+        {% if dates %}<p class="cp-note"><a href="{{ url_for('campaigns.detail', id=campaign.uuid) }}#activity">{{ dates }} date{{ 's' if dates != 1 }}</a> found too, under Activity on the Overview.</p>{% endif %}
+        {% for p in proposals | selectattr('what', 'equalto', 'element') %}
+        <div class="cp-proposal">
+          <div class="d-flex justify-content-between gap-2"><b>{{ p.value }}</b><span class="cp-el-btn d-flex">{{ cp.proposal_buttons(p, campaign) }}</span></div>
+          <div class="cp-note">“{{ p.quote }}” {{ cp.cites([p.source]) }}</div>
+        </div>
+        {% endfor %}
+        <form method="post" action="{{ url_for('campaigns.propose', id=campaign.uuid) }}" data-busy="Starting…">{{ cp.token() }}
+          <button class="btn btn-sm btn-outline-primary w-100" {% if job or not campaign.sources %}disabled{% endif %}><i class="fas fa-wand-magic-sparkles me-1"></i>{{ 'Look again' if proposals else 'Look in the text' }}</button>
+        </form>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card content-card mb-4 rise rise-3" id="indicators">
+  <div class="card-header d-flex justify-content-between align-items-center gap-2 flex-wrap">
+    <span><i class="fas fa-fingerprint me-2"></i>Indicators</span>
+    {% if kept %}<span class="d-flex gap-1" title="Every indicator kept in the campaign">
+      {% for fmt, label in [('csv', 'CSV'), ('tsv', 'TSV'), ('json', 'JSON'), ('txt', 'Plain text')] %}<a class="btn btn-xs btn-outline-secondary" href="{{ url_for('campaigns.download', id=campaign.uuid, fmt=fmt) }}">{% if loop.first %}<i class="fas fa-download me-1"></i>{% endif %}{{ label }}</a>{% endfor %}
+    </span>{% endif %}
+  </div>
+  {% if campaign.sources %}
+  <div class="row g-3 px-3 py-3 border-bottom mx-0">
+    <div class="col-lg-7 ps-0">
+      <div class="d-flex align-items-center gap-2 mb-1"><span class="chart-label">Show the indicators of</span>
+        <button type="button" class="btn btn-xs btn-outline-secondary" data-cp-sources="all">All</button>
+        <button type="button" class="btn btn-xs btn-outline-secondary" data-cp-sources="none">None</button></div>
+      <div class="cp-ind-sources">
+        {% for s in campaign.sources %}
+        <label class="cp-use"><input type="checkbox" class="form-check-input cp-ind-source" value="{{ s.number }}"{{ ' checked' if s.number not in listing.without }}>
+          <span class="cp-cite">{{ s.number }}</span><span class="text-truncate" title="{{ s.title }}">{{ s.title or 'No title' }}</span><span class="cp-note ms-auto text-nowrap">{{ cp.from_where(s) }} · {{ listing.per_source.get(s.number, 0) }}</span></label>
+        {% endfor %}
+      </div>
+      <p class="cp-note mb-0 mt-1">An indicator is shown as long as one of its sources is ticked. This changes what you see here, not the campaign or its downloads.</p>
+    </div>
+    <div class="col-lg-5 pe-0">{{ ind.types(listing) }}</div>
+  </div>
+  {% endif %}
+  <form method="get" action="#indicators" id="cp-ind-search" data-url="{{ url_for('campaigns.indicator_list', id=campaign.uuid) }}" class="d-flex flex-wrap gap-2 align-items-center px-3 py-2 border-bottom">
+    {{ ind.views(campaign, listing) }}
+    <input type="search" name="q" value="{{ listing.words }}" class="form-control form-control-sm ms-auto" style="width:14rem;" placeholder="Search" aria-label="Search the indicators">
+  </form>
+  {{ ind.rows(campaign, listing, locked) }}
+</div>
+
+<div class="card content-card mb-4 rise rise-3" id="vulnerabilities">
+  <div class="card-header"><i class="fas fa-bug me-2"></i>Vulnerabilities</div>
+  {% if cves %}
+  <div class="table-responsive">
+    <table class="table zsazsa-table mb-0" style="font-size:.82rem;">
+      <thead><tr><th>CVE</th><th>Title</th><th>CVSS</th><th>Known exploited</th><th>Exploit</th><th>Sources</th><th></th></tr></thead>
+      <tbody>
+        {% for v in cves %}
+        <tr><td class="text-nowrap"><b>{{ v.cve }}</b></td><td>{{ v.title or '-' }}</td><td>{{ v.score or '-' }} {{ v.severity | lower }}</td>
+          <td>{% if v.kev %}<span class="badge text-bg-dark">CISA KEV</span>{% else %}-{% endif %}</td><td>{{ v.exploit or '-' }}</td><td>{{ cp.cites(v.sources) }}</td>
+          <td class="text-end"><a class="btn btn-xs btn-outline-primary text-nowrap" href="{{ url_for('campaigns.make', id=campaign.uuid, what='advisory', cve=v.cve) }}">Make advisory</a></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}<div class="card-body text-muted"><em>None of the sources names a CVE.</em></div>{% endif %}
+</div>
+{% endblock %}
+
+{% block tab_scripts %}
+{% include "campaigns/_picker_js.html" %}
+{% include "campaigns/_live_js.html" %}
+{% include "campaigns/_boxes_js.html" %}
+{% include "campaigns/_indicators_js.html" %}
+{% endblock %}

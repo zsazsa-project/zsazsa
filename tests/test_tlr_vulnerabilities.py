@@ -9,7 +9,9 @@ one, and the section is empty without CVEs. Each CVE of an advisory is a row
 of its own, ranked by the score its CVSS opens with, as the analyser writes it
 ("9.8 CRITICAL"). The report page links each to its
 advisory; the PDF and the mail list them too. "Vulnerability exploitation" is a
-threat type besides ENISA's prime threats. MISP and the cache are patched out;
+threat type besides ENISA's prime threats. An entry has its source's CVEs;
+one added before entries kept them reads them from the collection cache. MISP
+and the cache are patched out;
 the database and log are temporary.
 
     python -m unittest tests.test_tlr_vulnerabilities
@@ -35,8 +37,9 @@ UUID = "5f0c7a3e-1b2c-4d5e-8f90-a1b2c3d4e5f6"
 
 def _entry(n, **fields):
     data = {key: "" for key in misp_store.TLR_ENTRY_FIELDS}
-    data.update({key: [] for key in misp_store.TLR_ENTRY_LISTS})
-    data.update(uuid=f"obj-{n}", event_uuid=f"ev-{n}", event_info=f"Event {n}", event_date="2026-08-01", excluded=False)
+    data.update({key: [] for key in misp_store.TLR_ENTRY_LISTS}, cves=[])
+    data.update(uuid=f"obj-{n}", event_uuid=f"ev-{n}", event_info=f"Event {n}", event_date="2026-08-01", tlp="amber",
+                excluded=False)
     data.update(fields)
     return SimpleNamespace(**data)
 
@@ -58,9 +61,9 @@ def _report(entries, **fields):
 
 class Section(unittest.TestCase):
     def section(self, report, veas=(), cves=None, inventory=False):
-        cached = [{"uuid": e.event_uuid, "vulnerability_ids": (cves or {}).get(e.event_uuid, [])} for e in report.entries]
-        with mock.patch.object(collection_cache, "get_events_by_uuids", return_value=cached), \
-             mock.patch.object(misp_store, "list_veas", return_value=list(veas)), \
+        for e in report.entries:
+            e.cves = (cves or {}).get(e.event_uuid, [])
+        with mock.patch.object(misp_store, "list_veas", return_value=list(veas)), \
              mock.patch.object(asset_inventory, "enabled", return_value=inventory):
             return threat_landscape._vulnerabilities(report)
 
@@ -71,7 +74,7 @@ class Section(unittest.TestCase):
                 _vea("CVE-2026-0003", made="2026-06-30"),
                 _vea("CVE-2026-0004", review_state="rejected"),
                 _vea("CVE-2026-0005", tlp="red")]
-        v = self.section(report, veas, {"ev-1": ["cve-2026-0009"], "ev-2": ["CVE-2026-0009", "CVE-2026-0001"],
+        v = self.section(report, veas, {"ev-1": ["CVE-2026-0009"], "ev-2": ["CVE-2026-0009", "CVE-2026-0001"],
                                         "ev-3": ["CVE-2026-0009"]})
         self.assertEqual([r["cve"] for r in v["rows"]], ["CVE-2026-0001", "CVE-2026-0002", "CVE-2026-0009"],
                          "ours first, then exploited, then the rest")
@@ -96,13 +99,21 @@ class Section(unittest.TestCase):
         self.assertEqual({r["cve"]: r["ours"] for r in v["rows"]}, {"CVE-2026-0001": True, "CVE-2026-0002": False})
 
     def test_advisories_that_cannot_be_read_leave_the_cves_of_the_incidents(self):
-        report = _report([_entry(1)])
-        with mock.patch.object(collection_cache, "get_events_by_uuids",
-                               return_value=[{"uuid": "ev-1", "vulnerability_ids": ["CVE-2026-0009"]}]), \
-             mock.patch.object(misp_store, "list_veas", side_effect=RuntimeError("MISP down")), \
+        report = _report([_entry(1, cves=["CVE-2026-0009"])])
+        with mock.patch.object(misp_store, "list_veas", side_effect=RuntimeError("MISP down")), \
              self.assertLogs("webapp.routes.threat_landscape", level="WARNING"):
             v = threat_landscape._vulnerabilities(report)
         self.assertEqual([r["cve"] for r in v["rows"]], ["CVE-2026-0009"])
+
+    def test_an_entry_added_before_entries_kept_cves_reads_them_from_the_cache(self):
+        report = _report([_entry(1, tlp=""), _entry(2, cves=["CVE-2026-0002"])])
+        cached = [{"uuid": "ev-1", "tags": ["tlp:red"], "vulnerability_ids": ["cve-2026-0001", "not a CVE"]}]
+        with mock.patch.object(collection_cache, "get_events_by_uuids", return_value=cached) as lookup, \
+             mock.patch.object(misp_store, "list_veas", return_value=[]):
+            v = threat_landscape._vulnerabilities(report)
+        lookup.assert_called_once_with(["ev-1"])
+        self.assertEqual(sorted(r["cve"] for r in v["rows"]), ["CVE-2026-0001", "CVE-2026-0002"])
+        self.assertEqual(report.entries[0].tlp, "red")
 
     def test_the_cvss_the_analyser_writes_is_ranked_by_its_score(self):
         """It stores "9.8 CRITICAL", which read as 0 and sank below every
@@ -178,8 +189,6 @@ class Pages(unittest.TestCase):
             mock.patch.object(config, "MISP_SESSION_REDIRECT_TO_LOGIN", False),
             mock.patch.object(collection_cache, "start_worker"),
             mock.patch.object(misp_store, "list_collection_sources", return_value=[]),
-            mock.patch.object(collection_cache, "get_events_by_uuids",
-                              return_value=[{"uuid": "ev-1", "vulnerability_ids": ["CVE-2026-0009"]}]),
             mock.patch.object(misp_store, "list_veas", return_value=[_vea("CVE-2026-0001", observed_exploitation="Yes")]),
             mock.patch.object(misp_store, "list_product_feedback", return_value=[]),
             mock.patch.object(misp_store, "list_pirs", return_value=[]),
@@ -190,8 +199,8 @@ class Pages(unittest.TestCase):
         data = {"tlr_id": "TLR-00007", "title": "Q3", "tlp": "amber", "period_start": "2026-07-01",
                 "period_end": "2026-09-30"}
         self.report = misp_store._tlr_ns(SimpleNamespace(
-            uuid=UUID, objects=[misp_store._tlr_obj(data), misp_store._tlr_entry_obj({"event_uuid": "ev-1",
-                                                                                     "event_date": "2026-08-01"})],
+            uuid=UUID, objects=[misp_store._tlr_obj(data), misp_store._tlr_entry_obj({
+                "event_uuid": "ev-1", "event_date": "2026-08-01", "tlp": "amber", "cves": ["CVE-2026-0009"]})],
             published=False, date=None))
 
     def get(self, path):

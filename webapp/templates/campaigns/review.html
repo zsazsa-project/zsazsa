@@ -1,0 +1,156 @@
+{% extends "base.html" %}
+{% from "_product_actions.html" import preview_button, row_resend, approval_form, rejection_button with context %}
+{% from "_macros.html" import audience_badges, review_state_badge %}
+{% from "_sort_header.html" import sort_th with context %}
+{% import "campaigns/_parts.html" as cp with context %}
+
+{% block title %}Campaign profiles | zsazsa CTI{% endblock %}
+{% block page_title %}Campaign profiles{% endblock %}
+
+{% block content %}
+{% import "_charts.html" as charts with context %}
+{% set filtered = state_filter or tlp_filter or audience_filter or status_filter %}
+{% set waiting = campaigns | selectattr('review_state', 'equalto', 'pending-review') | list | length %}
+{% set approved = campaigns | selectattr('review_state', 'equalto', 'approved') | list | length %}
+
+<section class="record-hero record-hero-compact rise mb-3">
+  <div class="hero-main">
+    <span class="hero-icon" aria-hidden="true"><i class="fas fa-chess-knight"></i></span>
+    <div class="record-kpis">
+      <div class="record-kpi"><b>{{ campaigns | length }}</b><span>campaign{{ 's' if campaigns | length != 1 }}{{ ' shown' if filtered }}</span></div>
+      <a href="{{ charts.filtered_url('state', 'pending-review', state_filter) }}" class="record-kpi{{ ' warn' if waiting }}" data-kpi-warn
+         title="{{ 'Show all again' if state_filter == 'pending-review' else 'Show only those waiting for review' }}"><b data-kpi="pending-review">{{ waiting }}</b><span>waiting for review</span></a>
+      <div class="record-kpi"><b data-kpi="approved">{{ approved }}</b><span>approved</span></div>
+      <div class="record-kpi"><b>{{ campaigns | map(attribute='sources') | map('length') | sum }}</b><span>sources</span></div>
+    </div>
+    <div class="hero-actions">
+      <a href="{{ url_for('data_collection.index') }}" class="btn btn-sm btn-hero" title="Tick articles or events there and choose Create product, Start new campaign"><i class="fas fa-database me-1"></i> Pick from data collection</a>
+      <button type="button" class="btn btn-sm btn-hero-ghost" data-bs-toggle="modal" data-bs-target="#cp-new"><i class="fas fa-plus me-1"></i> New empty campaign</button>
+    </div>
+  </div>
+  {% if state_counts or tlp_counts %}
+  <div class="record-panel list-stats">
+    <div>{{ charts.mix('Review state', state_counts, charts.review_colors, param='state', selected=state_filter) }}</div>
+    <div>{{ charts.mix('Campaign', status_counts, {'active': 'var(--accent-green)', 'dormant': 'var(--accent-orange)', 'concluded': 'var(--neutral-500)'}, param='status', selected=status_filter) }}</div>
+    <div>{{ charts.mix('TLP', tlp_counts, charts.tlp_colors, param='tlp', selected=tlp_filter) }}</div>
+    <div style="flex-grow:1.6;">{{ charts.mix('Audience', audience_counts, param='audience', selected=audience_filter, top=4) }}</div>
+  </div>
+  {% endif %}
+</section>
+
+<form method="get" class="card content-card list-filters record-filters rise rise-1 mb-4">
+  {{ charts.filter_select('state', 'Review state', 'fa-list-check', 'All states', review_states, state_filter) }}
+  {{ charts.filter_select('status', 'Campaign status', 'fa-chess-knight', 'All campaigns', statuses, status_filter) }}
+  {{ charts.filter_select('tlp', 'TLP', 'fa-traffic-light', 'All TLP levels', tlp_choices, tlp_filter) }}
+  {{ charts.filter_select('audience', 'Audience', 'fa-users', 'All audiences', audience_choices, audience_filter) }}
+  {% if filtered %}<a href="{{ url_for('campaigns.review') }}" class="btn btn-xs btn-outline-secondary ms-auto">Clear</a>{% endif %}
+</form>
+
+{% set lanes = [('pending-review', 'Waiting for review', 'Approve and publish, or reject', 'var(--accent-blue)'),
+                ('draft', 'Draft', 'Submit for review when it is ready', 'var(--neutral-500)'),
+                ('approved', 'Approved', 'Published; reopen one to bring it up to date', 'var(--accent-green)'),
+                ('rejected', 'Rejected', 'Kept until deleted', 'var(--accent-red)')] %}
+{% set steps = {'draft': ['now', '', ''], 'pending-review': ['done', 'now', ''], 'approved': ['done', 'done', 'now'], 'rejected': ['done', 'done', '']} %}
+<div class="card content-card rise rise-2">
+  <div class="card-body p-0">
+    {% if campaigns %}
+    <div class="table-responsive">
+    <table class="table table-hover zsazsa-table req-table product-table mb-0">
+      <thead><tr>
+        {{ sort_th('ID', 'id', sort, dir, 'campaigns.review', '110px') }}
+        {{ sort_th('Campaign', 'title', sort, dir, 'campaigns.review') }}
+        <th>Sources</th><th class="text-end">Context</th><th class="text-end">Indicators</th><th class="text-end">CVEs</th><th>Seen</th>
+        {{ sort_th('State', 'state', sort, dir, 'campaigns.review') }}
+        {{ sort_th('Published', 'date', sort, dir, 'campaigns.review') }}
+        <th class="text-end">Actions</th>
+      </tr></thead>
+      {% for state, lane, hint, color in lanes %}
+      {% set others = lanes | map(attribute=0) | reject('equalto', 'draft') | list %}
+      {% set rows = (campaigns | selectattr('review_state', 'equalto', state) | list) if state != 'draft'
+                     else (campaigns | rejectattr('review_state', 'in', others) | list) %}
+      {# An empty lane is in the page too, for a row approved or rejected in place (_inline_review_js.html). #}
+      <tbody data-lane="{{ state }}"{% if not rows %} hidden{% endif %}>
+        <tr class="lane-head"><th colspan="10">
+          <span class="lane-mark" style="background:{{ color }};"></span><span class="lane-name">{{ lane }}</span>
+          <span class="lane-count" data-one="campaign" data-many="campaigns">{{ rows | length }} campaign{{ 's' if rows | length != 1 }}</span>
+          <span class="lane-hint">{{ hint }}</span>
+        </th></tr>
+        {% for c in rows %}
+        {% set f = figures[c.uuid] %}
+        <tr id="cp-row-{{ c.uuid }}" class="{{ 'draft-row' if state == 'pending-review' }}">
+          <td class="text-nowrap"><a href="{{ url_for('campaigns.detail', id=c.uuid) }}" class="text-decoration-none"><span class="req-id-badge">{{ c.cp_id }}</span></a></td>
+          <td>
+            <a href="{{ url_for('campaigns.detail', id=c.uuid) }}" class="title">{{ c.title or 'No title' }}</a>
+            <div class="mt-1">{{ cp.tlp(c.tlp) }} <span class="badge bg-{{ 'success' if c.status == 'active' else 'secondary' }}">{{ c.status }}</span></div>
+          </td>
+          <td style="min-width:10rem;">
+            <b>{{ c.sources | length }}</b> <span class="cp-note">{{ f['from'] | map(attribute=0) | join(', ') | truncate(60) }}</span>
+            <div class="chart-segbar mt-1" style="height:7px;">{% for name, n in f['from'] %}<span class="cp-c{{ [loop.index, 6] | min }}" style="flex:{{ n }};" title="{{ name }}: {{ n }}"></span>{% endfor %}</div>
+          </td>
+          <td class="text-end">{{ f.elements }}</td>
+          <td class="text-end">{{ f.indicators }}</td>
+          <td class="text-end">{{ f.cves }}</td>
+          <td class="text-nowrap">{% if f.activity.first %}{{ f.activity.first }} to {{ f.activity.latest }}{% elif f.activity.reported_first %}<span class="cp-note">reported since {{ f.activity.reported_first }}</span>{% else %}-{% endif %}</td>
+          <td><div class="status-steps" aria-hidden="true" style="max-width:6rem;">{% for step in steps[state] %}<i class="{{ step }}"></i>{% endfor %}</div>{{ review_state_badge(c.review_state) }}</td>
+          <td data-published class="text-nowrap">{{ c.published_at.strftime('%Y-%m-%d') if c.published_at else '-' }}</td>
+          <td class="text-end">
+            <div class="d-inline-flex flex-nowrap gap-1">
+              {{ preview_button('cp-preview-' ~ c.uuid, state in ('draft', 'pending-review')) }}
+              <a href="{{ url_for('campaigns.pdf', id=c.uuid) }}" class="btn btn-xs btn-outline-secondary" title="Download PDF"><i class="fas fa-file-pdf"></i></a>
+              {{ row_resend(url_for('campaigns.resend', id=c.uuid), can_publish, c.review_state == 'approved') }}
+              {% if c.review_state == 'approved' %}<span class="btn btn-xs btn-outline-danger btn-ghost" aria-hidden="true"><i class="fas fa-trash"></i></span>
+              {% else %}
+              <form method="post" action="{{ url_for('campaigns.delete', id=c.uuid) }}" data-busy="Deleting…" class="d-inline" data-submit-confirm="Delete {{ c.cp_id }}?">{{ cp.token() }}
+                <button class="btn btn-xs btn-outline-danger" title="Delete campaign"><i class="fas fa-trash"></i></button></form>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        <tr id="cp-preview-{{ c.uuid }}" style="display:none;">
+          <td colspan="10" class="p-0">
+            <div style="background:var(--surface-muted);border-top:1px solid var(--border-light);padding:1rem 1.25rem;">
+              <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+                {{ cp.tlp(c.tlp) }}{{ audience_badges(c.audience) }}
+                <div class="d-flex align-items-center gap-2 ms-auto">
+                  {% if c.review_state in ('draft', 'pending-review') %}
+                  {{ approval_form(url_for('campaigns.approve', id=c.uuid), can_publish, c.audience | trim) }}
+                  {{ rejection_button('campaign', c.uuid, url_for('campaigns.reject', id=c.uuid)) }}
+                  {% endif %}
+                  <button type="button" class="btn btn-xs btn-outline-secondary" data-recipients-url="{{ url_for('campaigns.recipients_fragment', id=c.uuid) }}"><i class="fas fa-users me-1"></i>Recipients</button>
+                </div>
+              </div>
+              {% if c.review_state in ('draft', 'pending-review') %}<div class="review-answer mb-2" role="status" aria-live="polite" hidden></div>{% endif %}
+              {% if c.ai_sections %}<p class="cp-note"><span class="cp-ai">AI draft</span> {{ c.ai_sections | length }} part{{ 's' if c.ai_sections | length != 1 }} as the AI wrote {{ 'them' if c.ai_sections | length != 1 else 'it' }}.</p>{% endif %}
+              {% for field, label in parts if c[field] %}
+              <div class="fw-semibold small text-muted text-uppercase mb-1">{{ label }}</div><div class="md-body mb-3" style="font-size:.88rem;">{{ c[field] | md }}</div>
+              {% else %}<p class="text-muted mb-0"><em>Nothing written yet.</em></p>{% endfor %}
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      {% endfor %}
+    </table>
+    </div>
+    {% elif filtered %}<div class="p-4 text-muted">No campaigns match these filters.</div>
+    {% else %}
+    <div class="p-4 text-muted">No campaigns yet. Tick the articles and events that belong together on <a href="{{ url_for('data_collection.index') }}">Data collection</a> and choose Create product, Start new campaign.</div>
+    {% endif %}
+  </div>
+</div>
+{% include "_published_delete_note.html" %}
+{% include "_recipients_modal.html" %}
+
+<div class="modal fade" id="cp-new" tabindex="-1" aria-labelledby="cp-new-label" aria-hidden="true">
+  <div class="modal-dialog"><form method="post" action="{{ url_for('campaigns.new') }}" class="modal-content" data-busy="Creating…">{{ cp.token() }}
+    <div class="modal-header"><h5 class="modal-title" id="cp-new-label">New empty campaign</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+    <div class="modal-body"><label class="form-label small fw-semibold" for="cp-new-title">Name</label><input id="cp-new-title" name="title" class="form-control" maxlength="200" required></div>
+    <div class="modal-footer"><button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button><button type="submit" class="btn btn-sm btn-primary">Create</button></div>
+  </form></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+{% include "_preview_toggle_js.html" %}
+{% include "_inline_review_js.html" %}
+{% endblock %}

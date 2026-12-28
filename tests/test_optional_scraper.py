@@ -352,6 +352,7 @@ class CachedScraperEvents(unittest.TestCase):
         for patcher in (mock.patch.object(collection_cache, "_DB_FILE", tmp.name),
                         mock.patch.object(collection_cache, "refresh_indicator_stats"),
                         mock.patch.object(collection_cache, "refresh_extractions"),
+                        mock.patch.object(collection_cache, "refresh_campaigns"),
                         mock.patch.object(collection_cache, "locate_ips"),
                         mock.patch.object(collection_cache, "_manual_sources", return_value=[]),
                         mock.patch.object(collection_cache, "refresh_source",

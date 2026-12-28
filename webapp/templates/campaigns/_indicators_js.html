@@ -1,0 +1,60 @@
+{# Narrowing the indicator list without loading the page again. A source that is
+   switched off hides its rows at once; the counts, the chart and the rows past
+   the first ones come from the server. Needs _live_js.html. #}
+<script>
+(function() {
+  var form = document.getElementById('cp-ind-search'), boxes = Array.from(document.querySelectorAll('.cp-ind-source'));
+  var search = form.querySelector('[name="q"]'), asked = 0, timer = null;
+
+  function field(name) { var f = form.querySelector('[name="' + name + '"]'); return f ? f.value : ''; }
+  function off() { return boxes.filter(function(b) { return !b.checked; }).map(function(b) { return b.value; }); }
+  function ticked() { return Array.from(document.querySelectorAll('.cp-tick:checked:enabled')).map(function(b) { return b.value; }); }
+
+  function load(show) {
+    var mine = ++asked, query = new URLSearchParams();
+    [['show', show], ['q', search.value.trim()], ['without', off().join(',')]].forEach(function(p) { if (p[1]) query.set(p[0], p[1]); });
+    fetch(form.dataset.url + '?' + query, {redirect: 'manual'}).then(zsazsaReadHtml).then(function(html) {
+      if (mine !== asked) return;
+      var keep = new Set(ticked());
+      cpSwap(html);
+      document.querySelectorAll('.cp-tick:enabled').forEach(function(b) { b.checked = keep.has(b.value); });
+      // Loading the page again shows the same list.
+      history.replaceState(null, '', location.pathname + (query.size ? '?' + query : '') + '#indicators');
+    }).catch(function(err) { if (mine === asked) zsazsaWarn('The indicator list could not be updated: ' + zsazsaErrorText(err)); });
+  }
+  function sourcesChanged() {
+    var hide = new Set(off());
+    document.querySelectorAll('#cp-ind-rows tr[data-sources]').forEach(function(row) {
+      row.hidden = row.dataset.sources.split(' ').every(function(n) { return hide.has(n); });
+      // What is not shown is not sent with the form either.
+      var tick = row.querySelector('.cp-tick');
+      if (tick) tick.disabled = row.hidden;
+    });
+    clearTimeout(timer);
+    timer = setTimeout(function() { load(field('show')); }, 250);
+  }
+  boxes.forEach(function(b) { b.addEventListener('change', sourcesChanged); });
+  document.querySelectorAll('[data-cp-sources]').forEach(function(button) {
+    button.addEventListener('click', function() {
+      boxes.forEach(function(b) { b.checked = button.dataset.cpSources === 'all'; });
+      sourcesChanged();
+    });
+  });
+  search.addEventListener('input', function() {
+    clearTimeout(timer);
+    timer = setTimeout(function() { load(field('show')); }, 300);
+  });
+  form.addEventListener('submit', function(e) { e.preventDefault(); clearTimeout(timer); load(field('show')); });
+  form.addEventListener('click', function(e) {
+    var view = e.target.closest('[data-show]');
+    if (!view || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    clearTimeout(timer);
+    load(view.dataset.show);
+  });
+  document.addEventListener('change', function(e) {
+    if (e.target.id !== 'cp-all') return;
+    document.querySelectorAll('.cp-tick:enabled').forEach(function(box) { box.checked = e.target.checked; });
+  });
+})();
+</script>

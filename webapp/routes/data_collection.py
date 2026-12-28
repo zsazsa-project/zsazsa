@@ -252,6 +252,7 @@ def _rows_context() -> dict:
         briefing_pending_reject_uuids=pending_reject,
         collection_tag_strip_prefixes=getattr(config, "COLLECTION_TAG_STRIP_PREFIXES", []) or [],
         extractions=collection_cache.get_extractions(),
+        campaigns_by_event=collection_cache.get_campaigns_by_event(),
         events_being_summarised=_events_being_summarised(),
         summarisable_source_ids={s["id"] for s in sources if _may_summarise(s)},
         event_summary_source_ids={s["id"] for s in sources if _may_summarise_event(s)},

@@ -3,7 +3,7 @@
     "meta-category": "intelligence",
     "description": "One source event in the dataset of a zsazsa threat landscape report, with the report's assessment of it",
     "uuid": "48f626fa-2970-4b18-87ca-394f84c2cb6e",
-    "version": 3,
+    "version": 4,
     "attributes": {
         "event-uuid": {
             "misp-attribute": "text",
@@ -32,7 +32,7 @@
         "relevance": {
             "misp-attribute": "text",
             "ui-priority": 4,
-            "description": "Relevance to this landscape: high, medium or low",
+            "description": "Relevance to this landscape, on the cti-evaluation:relevance scale",
             "disable_correlation": true
         },
         "source-reliability": {
@@ -123,6 +123,24 @@
             "misp-attribute": "text",
             "ui-priority": 20,
             "description": "yes when the analyst found no sector, place, actor, technique or other classification relevant to the event",
+            "disable_correlation": true
+        },
+        "tlp": {
+            "misp-attribute": "text",
+            "ui-priority": 21,
+            "description": "TLP of the source event when it was added; the report is never shared more widely than the strictest of its sources",
+            "disable_correlation": true
+        },
+        "cves": {
+            "misp-attribute": "text",
+            "ui-priority": 22,
+            "description": "CVEs the source event names (JSON list)",
+            "disable_correlation": true
+        },
+        "report-uuid": {
+            "misp-attribute": "text",
+            "ui-priority": 23,
+            "description": "UUID of the imported threat report the source is a part of",
             "disable_correlation": true
         }
     }

@@ -240,6 +240,13 @@ class DetectionEngPublisher(_DetectionEngFixture):
         self.assertEqual(self.update.call_args.args[1]["review_state"], "pending-review")
         self.publish.assert_not_called()
 
+    def test_publishing_from_the_wizard_leaves_approval_to_publish_der(self):
+        """Saved as approved first, the request was written again by
+        publish_der, and that write published it in MISP a second time."""
+        self.client.post(f"/products/detection-eng/{UUID}/edit", data={"action": "publish"})
+        self.assertEqual(self.update.call_args.args[1]["review_state"], "pending-review")
+        self.publish.assert_called_once_with(UUID)
+
 
 class _DailyBriefingFixture(_Gate):
     def setUp(self):
@@ -306,10 +313,11 @@ class _ThreatLandscapeFixture(_Gate):
     def setUp(self):
         super().setUp()
         self.client = _client(threat_landscape.bp)
-        self.tlr = SimpleNamespace(uuid=UUID, tlr_id="TLR-00042", review_state="draft")
+        self.tlr = SimpleNamespace(uuid=UUID, tlr_id="TLR-00042", review_state="draft", audience="SOC",
+                                   tlp="amber", entries=[])
         self.stub(threat_landscape.misp_store, "get_tlr", return_value=self.tlr)
         self.update = self.stub(threat_landscape.misp_store, "update_tlr")
-        self.stub(threat_landscape, "_form_data", return_value={})
+        self.stub(threat_landscape, "_form_data", return_value={"tlp": "amber"})
         self.publish = self.stub(threat_landscape.misp_store, "publish_tlr")
         self.deliver = self.stub(threat_landscape, "_start_delivery")
         self.stub(threat_landscape.audit, "record")
