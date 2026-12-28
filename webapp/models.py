@@ -74,6 +74,12 @@ TIME_SENSITIVITIES = [
 
 REVIEW_CYCLES = ["Weekly", "Monthly", "Quarterly", "Continuous"]
 
+# What a new requirement has until something else is chosen.
+REQUIREMENT_DEFAULTS = {
+    "pir": {"priority": "Should have", "time_sensitivity": "Standard (<1 month)"},
+    "gir": {"review_cycle": "Quarterly"},
+}
+
 FOCUS_CATEGORIES = ["Sector", "Technology", "Geography", "Threat Type", "Threat Actor", "Vendor", "Incident", "Campaign"]
 
 # The organisation-wide focus point setting a requirement's scope category

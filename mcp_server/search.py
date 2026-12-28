@@ -258,12 +258,28 @@ def _story_sources(wanted, cov: dict) -> list[dict]:
         if unknown:
             known = ", ".join(s["id"] for s in sources) or "none"
             raise InvalidRequest(f"No collection source {', '.join(sorted(unknown))}. The sources are: {known}")
-    held = [s["id"] for s in chosen if s["kind"] == "misp" and not s.get("analyse")]
+    held = _not_shared(chosen)
     if held:
         cov["sources_not_shared"] = held
         _note(cov, 'Not searched: MISP servers whose "Analyse its events" is off, so their text may not go to a '
                    "model. Switching it on under Collection sources also lets the analyser read them.")
     return [s for s in chosen if s["id"] not in held]
+
+
+def _not_shared(sources: list) -> list[str]:
+    """The ids of the other MISP servers whose text may not go to a model."""
+    return [s["id"] for s in sources if s["kind"] == "misp" and not s.get("analyse")]
+
+
+def shared_matches(matches: list[dict]) -> dict:
+    """The matches of a requirement's scope that may be handed out, as the API
+    gives them all. Those above the TLP ceiling are counted, and the sources
+    that are not shared are named."""
+    held = _not_shared(collection_cache._build_sources(with_manual=False))
+    shared = [m for m in matches if m["source_id"] not in held]
+    allowed = [m for m in shared if access.allowed(m["tlp"])]
+    return {"matches": allowed, "total": len(allowed), "withheld_above_tlp_ceiling": len(shared) - len(allowed),
+            "sources_not_shared": held}
 
 
 def _source_client(src: dict):

@@ -6,7 +6,7 @@ import config
 from analyser.relevance import focus_names
 from flask import Blueprint, flash, jsonify, redirect, render_template, request, url_for
 
-from webapp import audit, matching as _matching, misp_session, misp_store, notify_jobs, org_store
+from webapp import audit, matching as _matching, misp_session, misp_store, notify_jobs, org_store, requirement_markdown
 from webapp.models import (
     FOCUS_CATEGORIES,
     FOCUS_POINT_SETTINGS,
@@ -16,6 +16,7 @@ from webapp.models import (
     PIR_INTAKE_STATUSES,
     PIR_STATUSES,
     GIR_STATUSES,
+    REQUIREMENT_DEFAULTS,
     REVIEW_CYCLES,
     TIME_SENSITIVITIES,
 )
@@ -26,7 +27,7 @@ logger = logging.getLogger(__name__)
 bp = Blueprint("requirements", __name__)
 
 
-_SCOPE_PREVIEW_TIMEFRAME_OPTIONS = [
+SCOPE_PREVIEW_TIMEFRAME_OPTIONS = [
     ("all", "All cache entries"),
     ("24h", "Last 24h"),
     ("48h", "Last 48h"),
@@ -34,7 +35,7 @@ _SCOPE_PREVIEW_TIMEFRAME_OPTIONS = [
 ]
 
 
-def _scope_preview_timeframe(raw_value):
+def scope_preview_timeframe(raw_value):
     value = (raw_value or "all").strip().lower()
     mapping = {
         "all": None,
@@ -190,7 +191,7 @@ def _scope_item_count(req):
     return sum(len(getattr(req, field, None) or []) for field in _SCOPE_FIELDS)
 
 
-def _scope_terms(req):
+def scope_terms(req):
     """Every scope value on a requirement, as terms for the scope preview.
 
     All of them, not only the galaxy-backed four: a preview that leaves out the
@@ -204,24 +205,24 @@ def _scope_terms(req):
 
 # The scope field each focus point category is posted under, named as the form
 # names it. Taken from the store's own mapping so the two agree.
-_SCOPE_FP_FIELDS = {
+SCOPE_FP_FIELDS = {
     category: relation.replace("-", "_")
     for category, relation in misp_store._FP_CATEGORY_TO_RELATION.items()
 }
 
 
-def _scope_focus_points(form, existing=()):
-    """Focus points for a requirement being saved from its form.
+def scope_focus_points(scope, existing=()):
+    """Focus points for a requirement being saved with these scope lists, by field.
 
     Saving replaces every focus point, so each category is rebuilt from the
-    scope list posted for it. A focus point in a category the form has no field
-    for is taken from `existing` instead, which is how a record written before
-    a category was added survives a save.
+    scope list given for it. A focus point in a category without a field is
+    taken from `existing` instead, which is how a record written before a
+    category was added survives a save.
     """
     points = []
     seen = set()
-    for category, field in _SCOPE_FP_FIELDS.items():
-        for value in form.getlist(field):
+    for category, field in SCOPE_FP_FIELDS.items():
+        for value in scope.get(field) or []:
             clean = value.strip()
             key = (category, clean.lower())
             if not clean or key in seen:
@@ -230,7 +231,7 @@ def _scope_focus_points(form, existing=()):
             points.append({"category": category, "value": clean})
     for fp in existing or []:
         key = (fp.category, (fp.value or "").lower())
-        if fp.category in _SCOPE_FP_FIELDS or key in seen:
+        if fp.category in SCOPE_FP_FIELDS or key in seen:
             continue
         seen.add(key)
         points.append({"category": fp.category, "value": fp.value})
@@ -272,8 +273,8 @@ def _pir_form_data(form, stakeholders, focus_points=()):
         "deadline": form.get("deadline"),
         "priority_justification": form.get("priority_justification"),
         "sub_questions": _sub_questions(form),
-        "priority": form.get("priority", "Should have"),
-        "time_sensitivity": form.get("time_sensitivity", "Standard (<1 month)"),
+        "priority": form.get("priority", REQUIREMENT_DEFAULTS["pir"]["priority"]),
+        "time_sensitivity": form.get("time_sensitivity", REQUIREMENT_DEFAULTS["pir"]["time_sensitivity"]),
         "geographic_scope": dedup_lower(form.getlist("geographic_scope")),
         "time_frame": form.get("time_frame"),
         "threat_types": form.getlist("threat_types"),
@@ -287,17 +288,17 @@ def _pir_form_data(form, stakeholders, focus_points=()):
         "collection_sources": form.getlist("collection_sources"),
         "output_format": [v.strip() for v in form.getlist("output_format") if v.strip()],
         "distribution": _distribution_ids(form, stakeholders),
-        "focus_points": _scope_focus_points(form, focus_points),
+        "focus_points": scope_focus_points(form.to_dict(flat=False), focus_points),
         "resolution_note": form.get("resolution_note"),
         "next_review": form.get("next_review") or None,
         "mitre_attack_techniques": form.getlist("mitre_attack_techniques"),
     }
 
 
-def _linkable_girs(linked=()):
+def linkable_girs(linked=(), strict=False):
     """The GIRs a PIR can be linked to: the active ones, and those it already
     is, so that saving the form keeps a GIR that has since been retired."""
-    return [g for g in misp_store.list_girs() if g.status == "Active" or g.uuid in linked]
+    return [g for g in misp_store.list_girs(strict=strict) if g.status == "Active" or g.uuid in linked]
 
 
 def _gir_form_data(form, stakeholders, focus_points=()):
@@ -309,7 +310,7 @@ def _gir_form_data(form, stakeholders, focus_points=()):
         "owner_uuid": owner_uuid,
         "owner_name": owner_name,
         "owner_role": owner_role,
-        "review_cycle": form.get("review_cycle", "Quarterly"),
+        "review_cycle": form.get("review_cycle", REQUIREMENT_DEFAULTS["gir"]["review_cycle"]),
         "collection_sources": form.getlist("collection_sources"),
         "geographic_scope": dedup_lower(form.getlist("geographic_scope")),
         "sectors": dedup_lower(form.getlist("sectors")),
@@ -325,7 +326,7 @@ def _gir_form_data(form, stakeholders, focus_points=()):
         "deadline": form.get("deadline"),
         "priority_justification": form.get("priority_justification"),
         "sub_questions": _sub_questions(form),
-        "focus_points": _scope_focus_points(form, focus_points),
+        "focus_points": scope_focus_points(form.to_dict(flat=False), focus_points),
         "next_review": form.get("next_review") or None,
         "intel_level": [v for v in form.getlist("intel_level") if v in INTEL_LEVELS],
         "mitre_attack_techniques": form.getlist("mitre_attack_techniques"),
@@ -344,10 +345,13 @@ PIR_TRIAGE_CHECKLIST = [
     ("priority_realistic", "The priority level and time sensitivity are realistic given current team capacity."),
     ("sources_available", "Collection sources are available or can be identified to address the question."),
 ]
+PIR_TRIAGE_KEYS = [key for key, _ in PIR_TRIAGE_CHECKLIST]
 
 
 # A PIR that was rejected or already merged away cannot take another one in.
-_NOT_MERGE_TARGETS = ("rejected", "merged")
+NOT_MERGE_TARGETS = ("rejected", "merged")
+
+TRIAGE_DECISIONS = [s for s in PIR_INTAKE_STATUSES if s not in ("submitted", "triaged")]
 
 PIR_STATUS_ORDER = ["Pending", "Active", "In Development", "Under Evaluation", "Implemented", "Retired"]
 GIR_STATUS_ORDER = ["Pending", "Active", "Retired"]
@@ -366,9 +370,31 @@ def _sort_requirements(items, sort, direction, id_attr, text_attr, status_order)
     return items
 
 
-def _pir_status(pir) -> str:
+def pir_status(pir) -> str:
     """The status a PIR is listed and counted under: a rejected one has its own."""
     return "Rejected" if pir.intake_status == "rejected" else pir.status
+
+
+def pir_filters(status="", intel_level="", priority="", rejected=False) -> dict:
+    """The tests of the PIR list's filters, for matching().
+
+    Rejected PIRs are done with, so the list leaves them out until asked for
+    them, or for a status, as the RFI list does with closed RFIs.
+    """
+    tests = {}
+    if status:
+        tests["status"] = lambda p: pir_status(p) == status
+    if intel_level:
+        tests["intel_level"] = lambda p: intel_level in (p.intel_level or [])
+    if priority:
+        tests["priority"] = lambda p: p.priority == priority
+    if not rejected and not status:
+        tests["rejected"] = lambda p: p.intake_status != "rejected"
+    return tests
+
+
+def sort_pirs(pirs, sort, direction) -> list:
+    return _sort_requirements(pirs, sort, direction, "pir_id", "question", PIR_STATUS_ORDER)
 
 
 @bp.route("/pirs")
@@ -377,22 +403,9 @@ def pir_list():
     intel_filter = (request.args.get("intel_level") or "").strip()
     priority_filter = (request.args.get("priority") or "").strip()
     status_filter = (request.args.get("status") or "").strip()
-    # Rejected PIRs are done with, so the list leaves them out until asked for
-    # them, or for a status, as the RFI list does with closed RFIs.
     show_rejected = request.args.get("rejected") == "1"
-    tests = {}
-    if status_filter:
-        tests["status"] = lambda p: _pir_status(p) == status_filter
-    if intel_filter:
-        tests["intel_level"] = lambda p: intel_filter in (p.intel_level or [])
-    if priority_filter:
-        tests["priority"] = lambda p: p.priority == priority_filter
-    if not show_rejected and not status_filter:
-        tests["rejected"] = lambda p: p.intake_status != "rejected"
-    pirs = _sort_requirements(
-        matching(all_pirs, tests), request.args.get("sort"), request.args.get("dir"),
-        "pir_id", "question", PIR_STATUS_ORDER,
-    )
+    tests = pir_filters(status_filter, intel_filter, priority_filter, show_rejected)
+    pirs = sort_pirs(matching(all_pirs, tests), request.args.get("sort"), request.args.get("dir"))
     linked_girs = {}
     if any(p.linked_gir_uuids for p in pirs):
         all_girs = misp_store.list_girs()
@@ -403,7 +416,7 @@ def pir_list():
         today=date.today(),
         linked_girs=linked_girs,
         scope_counts={p.uuid: _scope_item_count(p) for p in pirs},
-        status_counts=ordered_counts(map(_pir_status, matching(all_pirs, tests, skip="status")), PIR_STATUS_ORDER),
+        status_counts=ordered_counts(map(pir_status, matching(all_pirs, tests, skip="status")), PIR_STATUS_ORDER),
         status_filter=status_filter,
         priority_counts=ordered_counts((p.priority for p in matching(all_pirs, tests, skip="priority")),
                                        MOSCOW_PRIORITIES),
@@ -414,7 +427,7 @@ def pir_list():
         priority_filter=priority_filter,
         show_rejected=show_rejected,
         rejected_count=sum(1 for p in matching(all_pirs, tests, skip="rejected") if p.intake_status == "rejected"),
-        merge_targets=[p for p in all_pirs if p.intake_status not in _NOT_MERGE_TARGETS],
+        merge_targets=[p for p in all_pirs if p.intake_status not in NOT_MERGE_TARGETS],
         triage_checklist=PIR_TRIAGE_CHECKLIST,
     )
 
@@ -451,10 +464,11 @@ def pir_new():
 
     return render_template(
         "requirements/pir_form.html",
+        defaults=REQUIREMENT_DEFAULTS["pir"],
         org_focus=_org_focus_points(),
         pir=None,
         prefill=prefill,
-        girs=_linkable_girs(),
+        girs=linkable_girs(),
         stakeholders=stakeholders,
         org_map=org_store.org_map(),
         priorities=MOSCOW_PRIORITIES,
@@ -512,8 +526,7 @@ def pir_edit(id):
         # answers given at triage can be corrected here.
         data = {**misp_store.pir_to_data(pir),
                 **_pir_form_data(request.form, stakeholders, pir.focus_points)}
-        triage_keys = [key for key, _ in PIR_TRIAGE_CHECKLIST]
-        data["triage_checklist"] = [k for k in request.form.getlist("triage_checklist") if k in triage_keys]
+        data["triage_checklist"] = [k for k in request.form.getlist("triage_checklist") if k in PIR_TRIAGE_KEYS]
         if not data["intel_level"]:
             flash(INTEL_LEVEL_REQUIRED, "warning")
         else:
@@ -529,9 +542,10 @@ def pir_edit(id):
 
     return render_template(
         "requirements/pir_form.html",
+        defaults=REQUIREMENT_DEFAULTS["pir"],
         org_focus=_org_focus_points(),
         pir=pir,
-        girs=_linkable_girs(pir.linked_gir_uuids),
+        girs=linkable_girs(pir.linked_gir_uuids),
         triage_checklist=PIR_TRIAGE_CHECKLIST,
         stakeholders=stakeholders,
         org_map=org_store.org_map(),
@@ -560,54 +574,65 @@ def pir_delete(id):
     return redirect(url_for("requirements.pir_list"))
 
 
+def awaits_triage(pir) -> bool:
+    """Whether a PIR can still be triaged. The PIR list offers it only to these."""
+    return pir.status == "Pending" and pir.intake_status != "rejected"
+
+
+def triage_error(pir, decision, reason, target) -> str:
+    """Why a triage decision cannot be taken, "" when it can. ``target`` is the
+    PIR to merge into."""
+    if decision not in TRIAGE_DECISIONS:
+        return "Select a valid decision."
+    if decision in ("rejected", "deferred") and not reason:
+        return "A reason is required when rejecting or deferring."
+    if decision == "merged" and (target is None or target.uuid == pir.uuid
+                                 or target.intake_status in NOT_MERGE_TARGETS):
+        return "Select the PIR to merge into."
+    return ""
+
+
+def take_triage_decision(pir, decision, reason, target, checklist, details=None):
+    """Store a triage decision and tell the PIR's owner and distribution."""
+    misp_store.update_pir_intake(
+        pir.uuid,
+        decision,
+        reason=reason or None,
+        linked_pir_uuid=target.uuid if target else None,
+        checklist=checklist,
+    )
+    audit.record("triage", "pir", entity_id=pir.uuid, entity_label=pir.pir_id, details=details)
+    # Approving or merging changes whether the PIR is matched against events.
+    _matching.invalidate_cache()
+    try:
+        from notifier import dispatcher
+        stakeholders = misp_store.list_stakeholders()
+        recipients = _selected_distribution_stakeholders([pir.owner_uuid, *pir.distribution], stakeholders)
+        dispatcher.send_pir_intake(pir, decision, reason or None, recipients)
+    except Exception as exc:
+        logger.warning("PIR intake notification failed for %s: %s", pir.pir_id, exc)
+
+
 @bp.route("/pirs/<string:id>/triage", methods=["POST"])
 def pir_triage(id):
     pir = misp_store.get_pir(id)
     if pir is None:
         return "PIR not found", 404
-    # The PIR list offers triage only to these.
-    if pir.status != "Pending" or pir.intake_status == "rejected":
+    if not awaits_triage(pir):
         flash(f"{pir.pir_id} has already been triaged.", "warning")
         return redirect(url_for("requirements.pir_list"))
 
     decision = request.form.get("decision", "").strip()
-    valid_decisions = [s for s in PIR_INTAKE_STATUSES if s not in ("submitted", "triaged")]
-    if decision not in valid_decisions:
-        flash("Select a valid decision.", "warning")
-        return redirect(url_for("requirements.pir_list"))
-
     reason = request.form.get("reason", "").strip()
-    if decision in ("rejected", "deferred") and not reason:
-        flash("A reason is required when rejecting or deferring.", "warning")
+    linked_uuid = request.form.get("linked_pir_uuid", "").strip()
+    target = misp_store.get_pir(linked_uuid) if decision == "merged" and linked_uuid else None
+    error = triage_error(pir, decision, reason, target)
+    if error:
+        flash(error, "warning")
         return redirect(url_for("requirements.pir_list"))
 
-    target = None
-    if decision == "merged":
-        linked_uuid = request.form.get("linked_pir_uuid", "").strip()
-        target = misp_store.get_pir(linked_uuid) if linked_uuid else None
-        if target is None or target.uuid == pir.uuid or target.intake_status in _NOT_MERGE_TARGETS:
-            flash("Select the PIR to merge into.", "warning")
-            return redirect(url_for("requirements.pir_list"))
-
-    checklist = request.form.getlist("triage_checklist")
     try:
-        misp_store.update_pir_intake(
-            id,
-            decision,
-            reason=reason or None,
-            linked_pir_uuid=target.uuid if target else None,
-            checklist=checklist,
-        )
-        audit.record("triage", "pir", entity_id=id, entity_label=pir.pir_id)
-        # Approving or merging changes whether the PIR is matched against events.
-        _matching.invalidate_cache()
-        try:
-            from notifier import dispatcher
-            stakeholders = misp_store.list_stakeholders()
-            recipients = _selected_distribution_stakeholders([pir.owner_uuid, *pir.distribution], stakeholders)
-            dispatcher.send_pir_intake(pir, decision, reason or None, recipients)
-        except Exception as exc:
-            logger.warning("PIR intake notification failed for %s: %s", pir.pir_id, exc)
+        take_triage_decision(pir, decision, reason, target, request.form.getlist("triage_checklist"))
         if decision in ("acknowledged", "deferred"):
             flash(f"{pir.pir_id} marked as {decision}. It stays Pending until it is "
                   "approved, rejected or merged.", "success")
@@ -669,14 +694,14 @@ def pir_scope_preview(id):
     pir = misp_store.get_pir(id)
     if pir is None:
         return "PIR not found", 404
-    timeframe_key, timeframe_hours = _scope_preview_timeframe(request.args.get("timeframe"))
-    terms = _scope_terms(pir)
+    timeframe_key, timeframe_hours = scope_preview_timeframe(request.args.get("timeframe"))
+    terms = scope_terms(pir)
     matches = misp_store.preview_scope_matches(terms, timeframe_hours=timeframe_hours)
     ctx = dict(
         terms=sorted(set(t for t in terms if t)),
         matches=matches,
         timeframe_key=timeframe_key,
-        timeframe_options=_SCOPE_PREVIEW_TIMEFRAME_OPTIONS,
+        timeframe_options=SCOPE_PREVIEW_TIMEFRAME_OPTIONS,
     )
     if request.args.get("fragment"):
         return render_template(
@@ -712,28 +737,34 @@ def pir_delete_focus_point(id, fp_id):
 
 # ── GIRs ──────────────────────────────────────────────────────────────────────
 
+def gir_filters(status="", intel_level="", review_cycle="", retired=False) -> dict:
+    """The tests of the GIR list's filters, as pir_filters() has those of the PIRs.
+    Retired GIRs are left out until asked for, or for a status."""
+    tests = {}
+    if status:
+        tests["status"] = lambda g: g.status == status
+    if intel_level:
+        tests["intel_level"] = lambda g: intel_level in (g.intel_level or [])
+    if review_cycle:
+        tests["review_cycle"] = lambda g: g.review_cycle == review_cycle
+    if not retired and not status:
+        tests["retired"] = lambda g: g.status != "Retired"
+    return tests
+
+
+def sort_girs(girs, sort, direction) -> list:
+    return _sort_requirements(girs, sort, direction, "gir_id", "topic", GIR_STATUS_ORDER)
+
+
 @bp.route("/girs")
 def gir_list():
     all_girs = misp_store.list_girs()
     intel_filter = (request.args.get("intel_level") or "").strip()
     cycle_filter = (request.args.get("review_cycle") or "").strip()
     status_filter = (request.args.get("status") or "").strip()
-    # Retired GIRs are done with, so the list leaves them out until asked for
-    # them, or for a status.
     show_retired = request.args.get("retired") == "1"
-    tests = {}
-    if status_filter:
-        tests["status"] = lambda g: g.status == status_filter
-    if intel_filter:
-        tests["intel_level"] = lambda g: intel_filter in (g.intel_level or [])
-    if cycle_filter:
-        tests["review_cycle"] = lambda g: g.review_cycle == cycle_filter
-    if not show_retired and not status_filter:
-        tests["retired"] = lambda g: g.status != "Retired"
-    girs = _sort_requirements(
-        matching(all_girs, tests), request.args.get("sort"), request.args.get("dir"),
-        "gir_id", "topic", GIR_STATUS_ORDER,
-    )
+    tests = gir_filters(status_filter, intel_filter, cycle_filter, show_retired)
+    girs = sort_girs(matching(all_girs, tests), request.args.get("sort"), request.args.get("dir"))
     # The link is kept on the PIR, so a GIR's PIRs are those that name it.
     linked_pirs = {}
     if girs:
@@ -785,6 +816,7 @@ def gir_new():
 
     return render_template(
         "requirements/gir_form.html",
+        defaults=REQUIREMENT_DEFAULTS["gir"],
         org_focus=_org_focus_points(),
         gir=None,
         prefill=prefill,
@@ -851,6 +883,7 @@ def gir_edit(id):
 
     return render_template(
         "requirements/gir_form.html",
+        defaults=REQUIREMENT_DEFAULTS["gir"],
         org_focus=_org_focus_points(),
         gir=gir,
         stakeholders=stakeholders,
@@ -924,14 +957,14 @@ def gir_scope_preview(id):
     gir = misp_store.get_gir(id)
     if gir is None:
         return "GIR not found", 404
-    timeframe_key, timeframe_hours = _scope_preview_timeframe(request.args.get("timeframe"))
-    terms = _scope_terms(gir)
+    timeframe_key, timeframe_hours = scope_preview_timeframe(request.args.get("timeframe"))
+    terms = scope_terms(gir)
     matches = misp_store.preview_scope_matches(terms, timeframe_hours=timeframe_hours)
     ctx = dict(
         terms=sorted(set(t for t in terms if t)),
         matches=matches,
         timeframe_key=timeframe_key,
-        timeframe_options=_SCOPE_PREVIEW_TIMEFRAME_OPTIONS,
+        timeframe_options=SCOPE_PREVIEW_TIMEFRAME_OPTIONS,
     )
     if request.args.get("fragment"):
         return render_template(
@@ -967,6 +1000,20 @@ def gir_delete_focus_point(id, fp_id):
 
 # ── Status updates (Kanban) ───────────────────────────────────────────────────
 
+def pir_move_error(pir, status) -> str:
+    """Why a PIR cannot be given this status, "" when it can.
+
+    Pending is the untriaged state: a PIR only leaves it through a triage
+    decision that changes its status. Acknowledge and Defer keep it Pending, so
+    any move of a Pending PIR is refused, and so is one back into Pending.
+    """
+    if pir.status == "Pending":
+        return "Triage this PIR before moving it."
+    if status == "Pending":
+        return "A PIR cannot be moved back to Pending."
+    return ""
+
+
 @bp.route("/pirs/<string:id>/status", methods=["POST"])
 def pir_status_update(id):
     pir = misp_store.get_pir(id)
@@ -975,14 +1022,9 @@ def pir_status_update(id):
     new_status = request.form.get("status", "").strip()
     if new_status not in PIR_STATUSES:
         return jsonify({"error": "Invalid status"}), 400
-    # Pending is the untriaged state; a PIR only leaves it through a terminal
-    # triage decision (which itself changes the status). Acknowledge and Defer
-    # keep it Pending, so any drag of a Pending card is blocked, and nothing may
-    # be dragged back into Pending.
-    if pir.status == "Pending":
-        return jsonify({"error": "Triage this PIR before moving it."}), 400
-    if new_status == "Pending":
-        return jsonify({"error": "A PIR cannot be moved back to Pending."}), 400
+    error = pir_move_error(pir, new_status)
+    if error:
+        return jsonify({"error": error}), 400
     data = misp_store.pir_to_data(pir)
     data["status"] = new_status
     try:
@@ -1021,23 +1063,10 @@ def _notify_recipients(req):
     return _selected_distribution_stakeholders(getattr(req, "distribution", []) or [], stakeholders)
 
 
-_SCOPE_MARKDOWN_LABELS = (
-    ("Geography", "geographic_scope"),
-    ("Sectors", "sectors"),
-    ("Threat actors", "threat_actors"),
-    ("Threat types", "threat_types"),
-    ("Technology", "technology"),
-    ("Vendor", "vendor"),
-    ("Incident", "incident"),
-    ("Campaign", "campaign"),
-    ("ATT&CK techniques", "mitre_attack_techniques"),
-)
-
-
 def _scope_markdown(req):
     """The "## Scope" section, the same for a PIR and a GIR."""
     parts = []
-    for label, field in _SCOPE_MARKDOWN_LABELS:
+    for field, label, _ in requirement_markdown.SCOPE:
         values = getattr(req, field, None) or []
         if values:
             parts.append(f"**{label}:** {', '.join(values)}")
@@ -1110,44 +1139,66 @@ def _gir_markdown(gir):
     return "\n".join(lines)
 
 
-@bp.route("/pirs/<string:id>/notify", methods=["GET", "POST"])
-def pir_notify(id):
-    pir = misp_store.get_pir(id)
-    if pir is None:
-        return "PIR not found", 404
-    preview_url = url_for("requirements.pir_detail", id=id, _external=True)
-    md = _pir_markdown(pir) + f"\n\n[Open PIR preview]({preview_url})"
-    recipients = _notify_recipients(pir)
+def notification(kind, req) -> tuple:
+    """The notification of a PIR or a GIR: its text, the page it links to and
+    the stakeholders it goes to."""
+    preview_url = url_for(f"requirements.{kind}_detail", id=req.uuid, _external=True)
+    text = _pir_markdown(req) if kind == "pir" else _gir_markdown(req)
+    return f"{text}\n\n[Open {kind.upper()} preview]({preview_url})", preview_url, _notify_recipients(req)
 
+
+def notification_preview(kind, req) -> dict:
     from notifier import dispatcher
 
-    if request.method == "POST":
-        try:
-            message_md = request.form.get("markdown", "").strip() or md
-            notify_jobs.start_preview(
-                "notify-pir",
-                f"{pir.pir_id} notification",
-                lambda: dispatcher.send_pir_preview(
-                    pir, preview_url=preview_url, markdown=message_md, stakeholders=recipients),
-                entity_type="pir",
-                entity_id=id,
-                entity_label=pir.pir_id,
-                user=misp_session.current_user_email(),
-            )
-            flash("Notification is being sent in the background; the job badge reports the result.", "info")
-        except Exception as exc:
-            logger.exception("PIR notify failed: pir=%s", pir.pir_id)
-            flash(f"Could not start the notification: {exc}", "warning")
-        return redirect(url_for("requirements.pir_detail", id=id))
+    md, preview_url, recipients = notification(kind, req)
     diagnostics = dispatcher.describe_delivery(recipients)
-    return jsonify({
+    return {
         "markdown": md,
         "preview_url": preview_url,
         "recipient_count": diagnostics["recipients"],
         "recipient_names": diagnostics["recipient_names"],
         "channel_types": diagnostics["channel_types"],
         "channels_by_type": diagnostics["channels_by_type"],
-    })
+    }
+
+
+def send_notification(kind, req, markdown=""):
+    """Send the notification in the background, with ``markdown`` in place of its text when given."""
+    from notifier import dispatcher
+
+    md, preview_url, recipients = notification(kind, req)
+    send = dispatcher.send_pir_preview if kind == "pir" else dispatcher.send_gir_preview
+    label = _matching.requirement_id(req)
+    notify_jobs.start_preview(
+        f"notify-{kind}",
+        f"{label} notification",
+        lambda: send(req, preview_url=preview_url, markdown=markdown or md, stakeholders=recipients),
+        entity_type=kind,
+        entity_id=req.uuid,
+        entity_label=label,
+        user=misp_session.current_user_email(),
+    )
+
+
+def _notify(kind, req):
+    """Preview the notification on a GET, send it on a POST."""
+    if request.method == "GET":
+        return jsonify(notification_preview(kind, req))
+    try:
+        send_notification(kind, req, request.form.get("markdown", "").strip())
+        flash("Notification is being sent in the background; the job badge reports the result.", "info")
+    except Exception as exc:
+        logger.exception("%s notify failed: %s", kind.upper(), _matching.requirement_id(req))
+        flash(f"Could not start the notification: {exc}", "warning")
+    return redirect(url_for(f"requirements.{kind}_detail", id=req.uuid))
+
+
+@bp.route("/pirs/<string:id>/notify", methods=["GET", "POST"])
+def pir_notify(id):
+    pir = misp_store.get_pir(id)
+    if pir is None:
+        return "PIR not found", 404
+    return _notify("pir", pir)
 
 
 @bp.route("/girs/<string:id>/notify", methods=["GET", "POST"])
@@ -1155,35 +1206,4 @@ def gir_notify(id):
     gir = misp_store.get_gir(id)
     if gir is None:
         return "GIR not found", 404
-    preview_url = url_for("requirements.gir_detail", id=id, _external=True)
-    md = _gir_markdown(gir) + f"\n\n[Open GIR preview]({preview_url})"
-    recipients = _notify_recipients(gir)
-    from notifier import dispatcher
-
-    if request.method == "POST":
-        try:
-            message_md = request.form.get("markdown", "").strip() or md
-            notify_jobs.start_preview(
-                "notify-gir",
-                f"{gir.gir_id} notification",
-                lambda: dispatcher.send_gir_preview(
-                    gir, preview_url=preview_url, markdown=message_md, stakeholders=recipients),
-                entity_type="gir",
-                entity_id=id,
-                entity_label=gir.gir_id,
-                user=misp_session.current_user_email(),
-            )
-            flash("Notification is being sent in the background; the job badge reports the result.", "info")
-        except Exception as exc:
-            logger.exception("GIR notify failed: gir=%s", gir.gir_id)
-            flash(f"Could not start the notification: {exc}", "warning")
-        return redirect(url_for("requirements.gir_detail", id=id))
-    diagnostics = dispatcher.describe_delivery(recipients)
-    return jsonify({
-        "markdown": md,
-        "preview_url": preview_url,
-        "recipient_count": diagnostics["recipients"],
-        "recipient_names": diagnostics["recipient_names"],
-        "channel_types": diagnostics["channel_types"],
-        "channels_by_type": diagnostics["channels_by_type"],
-    })
+    return _notify("gir", gir)

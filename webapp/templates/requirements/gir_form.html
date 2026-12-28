@@ -326,7 +326,7 @@
         </div>
         <div class="mb-3">
           <span class="form-label d-block">Review cycle</span>
-          {% set current_cycle = gir.review_cycle if is_edit else 'Quarterly' %}
+          {% set current_cycle = gir.review_cycle if is_edit else defaults.review_cycle %}
           {% if current_cycle not in review_cycles %}{% set current_cycle = review_cycles[0] %}{% endif %}
           <div class="choice-group" role="radiogroup" aria-label="Review cycle">
             {% for r in review_cycles %}

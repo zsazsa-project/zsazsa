@@ -3,7 +3,7 @@
   "info": {
     "title": "zsazsa API",
     "version": "1",
-    "description": "For other tools to work with zsazsa's records. Sign in with the MISP API key of a user of your own, in the same organisation as the key zsazsa stores its records with: select Authorize and paste the key. Every MISP call made for you uses that key, so MISP decides what you may see and change. To create or update, the key's role needs Add, Modify Org and Tagger, and the key must not be read-only."
+    "description": "For other tools to work with zsazsa's records. Sign in with the MISP API key of a user of your own, in the same organisation as the key zsazsa stores its records with: select Authorize and paste the key. Every MISP call made for you uses that key, so MISP decides what you may see and change. To create, change or delete, the key's role needs Add, Modify Org and Tagger, and the key must not be read-only."
   },
   "servers": [{"url": "/api/v1"}],
   "security": [{"mispKey": []}],
@@ -11,7 +11,9 @@
     {"name": "Detection engineering requests", "description": "A request to the detection engineers to write a detection. Approving, publishing and delivering one, its engineering status, its source events and its linked PIR stay with zsazsa's pages."},
     {"name": "Flash intel alerts", "description": "Listed only, for now."},
     {"name": "Vulnerability advisories", "description": "Listed only, for now."},
-    {"name": "Daily threat briefings", "description": "Listed only, for now."}
+    {"name": "Daily threat briefings", "description": "Listed only, for now."},
+    {"name": "PIRs", "description": "Priority intelligence requirements, with everything their pages in zsazsa do."},
+    {"name": "GIRs", "description": "General intelligence requirements, with everything their pages in zsazsa do."}
   ],
   "paths": {
     "/detection-engineering/requests": {
@@ -160,6 +162,737 @@
         ],
         "responses": {
           "200": {"description": "A page of briefings", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/BriefingList"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/pirs": {
+      "get": {
+        "tags": ["PIRs"],
+        "summary": "List PIRs",
+        "operationId": "listPirs",
+        "parameters": [
+          {"name": "status", "in": "query", "schema": {"type": "string", "enum": ["Pending", "Active", "In Development", "Under Evaluation", "Implemented", "Retired", "Rejected"]}},
+          {"name": "intel_level", "in": "query", "schema": {"type": "string", "enum": ["Strategic", "Operational", "Tactical"]}},
+          {"name": "priority", "in": "query", "schema": {"type": "string", "enum": ["Must have", "Should have", "Could have", "Won't have"]}},
+          {"name": "rejected", "in": "query", "description": "1 to list the rejected ones too.", "schema": {"type": "string", "enum": ["0", "1"]}},
+          {"name": "sort", "in": "query", "description": "By ID unless given. text is the question or topic.", "schema": {"type": "string", "enum": ["id", "text", "status", "next_review"]}},
+          {"name": "dir", "in": "query", "schema": {"type": "string", "enum": ["asc", "desc"]}},
+          {"name": "page", "in": "query", "schema": {"type": "integer", "minimum": 1, "default": 1}},
+          {"name": "limit", "in": "query", "description": "100 at most.", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 100}}
+        ],
+        "responses": {
+          "200": {"description": "A page of PIRs", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PirList"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "post": {
+        "tags": ["PIRs"],
+        "summary": "Create a PIR",
+        "description": "A field not listed is refused.",
+        "operationId": "createPir",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/NewPir"},
+              "example": {
+                "question": "Which ransomware and extortion groups are most active, and how do they get in?",
+                "intel_level": ["Operational", "Tactical"],
+                "priority": "Should have",
+                "threat_types": ["Ransomware", "Extortion"],
+                "output_format": ["Daily threat briefing"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created. When MISP could not read it back, the body has only uuid and pir_id.",
+            "headers": {"Location": {"description": "The new PIR", "schema": {"type": "string"}}},
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Pir"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/pirs/markdown": {
+      "get": {
+        "tags": ["PIRs"],
+        "summary": "Export PIRs as Markdown",
+        "description": "The export of the PIR page. The filters and sort are those of the list; there are no pages.",
+        "operationId": "exportPirs",
+        "parameters": [
+          {"name": "status", "in": "query", "schema": {"type": "string", "enum": ["Pending", "Active", "In Development", "Under Evaluation", "Implemented", "Retired", "Rejected"]}},
+          {"name": "intel_level", "in": "query", "schema": {"type": "string", "enum": ["Strategic", "Operational", "Tactical"]}},
+          {"name": "priority", "in": "query", "schema": {"type": "string", "enum": ["Must have", "Should have", "Could have", "Won't have"]}},
+          {"name": "rejected", "in": "query", "description": "1 to list the rejected ones too.", "schema": {"type": "string", "enum": ["0", "1"]}},
+          {"name": "sort", "in": "query", "description": "By ID unless given. text is the question or topic.", "schema": {"type": "string", "enum": ["id", "text", "status", "next_review"]}},
+          {"name": "dir", "in": "query", "schema": {"type": "string", "enum": ["asc", "desc"]}}
+        ],
+        "responses": {
+          "200": {"description": "The PIRs", "content": {"text/markdown": {"schema": {"type": "string"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "post": {
+        "tags": ["PIRs"],
+        "summary": "Import PIRs from Markdown",
+        "description": "Reads the format of the export, loosely. Each PIR is created as Pending, under a new id. Nothing is created when one lacks its question or an intelligence level, and one whose question zsazsa has already is skipped.",
+        "operationId": "importPirs",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/MarkdownImport"},
+              "example": {
+                "markdown": "## PIR\n\n**Question:** Which ransomware gangs target Belgium?\n**Intelligence level:** Tactical\n- Geography: Belgium\n- Format: flash alerts, threat briefings",
+                "dry_run": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What was read; nothing was created",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/MarkdownImportResult"}}}
+          },
+          "201": {
+            "description": "At least one was created",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/MarkdownImportResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/pirs/{uuid}/markdown": {
+      "parameters": [
+        {
+          "name": "uuid",
+          "in": "path",
+          "required": true,
+          "description": "Anything but a UUID is a 404, MISP's numeric event id included.",
+          "schema": {"type": "string", "format": "uuid"}
+        }
+      ],
+      "get": {
+        "tags": ["PIRs"],
+        "summary": "Export one PIR as Markdown",
+        "operationId": "exportPir",
+        "responses": {
+          "200": {"description": "The PIR", "content": {"text/markdown": {"schema": {"type": "string"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/pirs/{uuid}": {
+      "parameters": [
+        {
+          "name": "uuid",
+          "in": "path",
+          "required": true,
+          "description": "Anything but a UUID is a 404, MISP's numeric event id included.",
+          "schema": {"type": "string", "format": "uuid"}
+        }
+      ],
+      "get": {
+        "tags": ["PIRs"],
+        "summary": "Read a PIR",
+        "operationId": "getPir",
+        "responses": {
+          "200": {"description": "The PIR", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Pir"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "patch": {
+        "tags": ["PIRs"],
+        "summary": "Change a PIR",
+        "description": "Changes the fields given and keeps the others; an empty object changes nothing. A list replaces the stored one. A rejected PIR cannot be changed.",
+        "operationId": "updatePir",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PirChanges"}, "example": {"priority": "Must have"}}}
+        },
+        "responses": {
+          "200": {"description": "The PIR as it is now", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Pir"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "delete": {
+        "tags": ["PIRs"],
+        "summary": "Delete a PIR",
+        "description": "MISP cannot bring it back.",
+        "operationId": "deletePir",
+        "responses": {
+          "204": {"description": "Deleted"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/pirs/{uuid}/triage": {
+      "parameters": [
+        {
+          "name": "uuid",
+          "in": "path",
+          "required": true,
+          "description": "Anything but a UUID is a 404, MISP's numeric event id included.",
+          "schema": {"type": "string", "format": "uuid"}
+        }
+      ],
+      "post": {
+        "tags": ["PIRs"],
+        "summary": "Triage a PIR",
+        "description": "approved makes the PIR Active and merged retires it. acknowledged and deferred leave it Pending. The owner and the distribution are told in their chat channels.",
+        "operationId": "triagePir",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/Triage"},
+              "example": {"decision": "approved", "triage_checklist": ["clear_question", "not_duplicate"]}
+            }
+          }
+        },
+        "responses": {
+          "200": {"description": "The PIR as it is now", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Pir"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/pirs/{uuid}/scope-items": {
+      "parameters": [
+        {
+          "name": "uuid",
+          "in": "path",
+          "required": true,
+          "description": "Anything but a UUID is a 404, MISP's numeric event id included.",
+          "schema": {"type": "string", "format": "uuid"}
+        }
+      ],
+      "post": {
+        "tags": ["PIRs"],
+        "summary": "Add a scope item",
+        "operationId": "addPirScopeItem",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/NewScopeItem"}, "example": {"category": "Threat Type", "value": "Ransomware"}}
+          }
+        },
+        "responses": {
+          "201": {"description": "The PIR as it is now", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Pir"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/pirs/{uuid}/scope-items/{item}": {
+      "parameters": [
+        {
+          "name": "uuid",
+          "in": "path",
+          "required": true,
+          "description": "Anything but a UUID is a 404, MISP's numeric event id included.",
+          "schema": {"type": "string", "format": "uuid"}
+        },
+        {
+          "name": "item",
+          "in": "path",
+          "required": true,
+          "description": "The uuid of one of the scope_items.",
+          "schema": {"type": "string", "format": "uuid"}
+        }
+      ],
+      "delete": {
+        "tags": ["PIRs"],
+        "summary": "Remove a scope item",
+        "operationId": "removePirScopeItem",
+        "responses": {
+          "204": {"description": "Removed"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/pirs/{uuid}/scope-matches": {
+      "parameters": [
+        {
+          "name": "uuid",
+          "in": "path",
+          "required": true,
+          "description": "Anything but a UUID is a 404, MISP's numeric event id included.",
+          "schema": {"type": "string", "format": "uuid"}
+        }
+      ],
+      "get": {
+        "tags": ["PIRs"],
+        "summary": "The collected events its scope matches",
+        "description": "The 50 best matches among the events in the collection cache.",
+        "operationId": "listPirScopeMatches",
+        "parameters": [
+          {"name": "timeframe", "in": "query", "description": "By the date of the event.", "schema": {"type": "string", "enum": ["all", "24h", "48h", "7d"]}},
+          {"name": "page", "in": "query", "schema": {"type": "integer", "minimum": 1, "default": 1}},
+          {"name": "limit", "in": "query", "description": "100 at most.", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 100}}
+        ],
+        "responses": {
+          "200": {"description": "The matches", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ScopeMatchList"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/pirs/{uuid}/notification": {
+      "parameters": [
+        {
+          "name": "uuid",
+          "in": "path",
+          "required": true,
+          "description": "Anything but a UUID is a 404, MISP's numeric event id included.",
+          "schema": {"type": "string", "format": "uuid"}
+        }
+      ],
+      "get": {
+        "tags": ["PIRs"],
+        "summary": "Preview the notification to its distribution",
+        "operationId": "previewPirNotification",
+        "responses": {
+          "200": {
+            "description": "The notification, which is not sent",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Notification"}}}
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "post": {
+        "tags": ["PIRs"],
+        "summary": "Notify its distribution",
+        "description": "Sends in the background; the audit log has the result.",
+        "operationId": "sendPirNotification",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/NotificationText"}}}},
+        "responses": {
+          "202": {
+            "description": "The notification that is being sent",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Notification"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/girs": {
+      "get": {
+        "tags": ["GIRs"],
+        "summary": "List GIRs",
+        "operationId": "listGirs",
+        "parameters": [
+          {"name": "status", "in": "query", "schema": {"type": "string", "enum": ["Active", "Pending", "Retired"]}},
+          {"name": "intel_level", "in": "query", "schema": {"type": "string", "enum": ["Strategic", "Operational", "Tactical"]}},
+          {"name": "review_cycle", "in": "query", "schema": {"type": "string", "enum": ["Weekly", "Monthly", "Quarterly", "Continuous"]}},
+          {"name": "retired", "in": "query", "description": "1 to list the retired ones too.", "schema": {"type": "string", "enum": ["0", "1"]}},
+          {"name": "sort", "in": "query", "description": "By ID unless given. text is the question or topic.", "schema": {"type": "string", "enum": ["id", "text", "status", "next_review"]}},
+          {"name": "dir", "in": "query", "schema": {"type": "string", "enum": ["asc", "desc"]}},
+          {"name": "page", "in": "query", "schema": {"type": "integer", "minimum": 1, "default": 1}},
+          {"name": "limit", "in": "query", "description": "100 at most.", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 100}}
+        ],
+        "responses": {
+          "200": {"description": "A page of GIRs", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GirList"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "post": {
+        "tags": ["GIRs"],
+        "summary": "Create a GIR",
+        "description": "A field not listed is refused.",
+        "operationId": "createGir",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/NewGir"},
+              "example": {"topic": "Major developments in cyber threats worldwide", "intel_level": ["Strategic"], "review_cycle": "Monthly"}
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created. When MISP could not read it back, the body has only uuid and gir_id.",
+            "headers": {"Location": {"description": "The new GIR", "schema": {"type": "string"}}},
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Gir"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/girs/markdown": {
+      "get": {
+        "tags": ["GIRs"],
+        "summary": "Export GIRs as Markdown",
+        "description": "The export of the GIR page. The filters and sort are those of the list; there are no pages.",
+        "operationId": "exportGirs",
+        "parameters": [
+          {"name": "status", "in": "query", "schema": {"type": "string", "enum": ["Active", "Pending", "Retired"]}},
+          {"name": "intel_level", "in": "query", "schema": {"type": "string", "enum": ["Strategic", "Operational", "Tactical"]}},
+          {"name": "review_cycle", "in": "query", "schema": {"type": "string", "enum": ["Weekly", "Monthly", "Quarterly", "Continuous"]}},
+          {"name": "retired", "in": "query", "description": "1 to list the retired ones too.", "schema": {"type": "string", "enum": ["0", "1"]}},
+          {"name": "sort", "in": "query", "description": "By ID unless given. text is the question or topic.", "schema": {"type": "string", "enum": ["id", "text", "status", "next_review"]}},
+          {"name": "dir", "in": "query", "schema": {"type": "string", "enum": ["asc", "desc"]}}
+        ],
+        "responses": {
+          "200": {"description": "The GIRs", "content": {"text/markdown": {"schema": {"type": "string"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "post": {
+        "tags": ["GIRs"],
+        "summary": "Import GIRs from Markdown",
+        "description": "Reads the format of the export, loosely. Each GIR is created as Pending, under a new id. Nothing is created when one lacks its topic or an intelligence level, and one whose topic zsazsa has already is skipped.",
+        "operationId": "importGirs",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/MarkdownImport"},
+              "example": {"markdown": "## GIR: Ransomware\n\n**Intelligence level:** Operational", "dry_run": true}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What was read; nothing was created",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/MarkdownImportResult"}}}
+          },
+          "201": {
+            "description": "At least one was created",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/MarkdownImportResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/girs/{uuid}/markdown": {
+      "parameters": [
+        {
+          "name": "uuid",
+          "in": "path",
+          "required": true,
+          "description": "Anything but a UUID is a 404, MISP's numeric event id included.",
+          "schema": {"type": "string", "format": "uuid"}
+        }
+      ],
+      "get": {
+        "tags": ["GIRs"],
+        "summary": "Export one GIR as Markdown",
+        "operationId": "exportGir",
+        "responses": {
+          "200": {"description": "The GIR", "content": {"text/markdown": {"schema": {"type": "string"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/girs/{uuid}": {
+      "parameters": [
+        {
+          "name": "uuid",
+          "in": "path",
+          "required": true,
+          "description": "Anything but a UUID is a 404, MISP's numeric event id included.",
+          "schema": {"type": "string", "format": "uuid"}
+        }
+      ],
+      "get": {
+        "tags": ["GIRs"],
+        "summary": "Read a GIR",
+        "operationId": "getGir",
+        "responses": {
+          "200": {"description": "The GIR", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Gir"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "patch": {
+        "tags": ["GIRs"],
+        "summary": "Change a GIR",
+        "description": "Changes the fields given and keeps the others; an empty object changes nothing. A list replaces the stored one.",
+        "operationId": "updateGir",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GirChanges"}, "example": {"status": "Active"}}}},
+        "responses": {
+          "200": {"description": "The GIR as it is now", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Gir"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "delete": {
+        "tags": ["GIRs"],
+        "summary": "Delete a GIR",
+        "description": "MISP cannot bring it back.",
+        "operationId": "deleteGir",
+        "responses": {
+          "204": {"description": "Deleted"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/girs/{uuid}/scope-items": {
+      "parameters": [
+        {
+          "name": "uuid",
+          "in": "path",
+          "required": true,
+          "description": "Anything but a UUID is a 404, MISP's numeric event id included.",
+          "schema": {"type": "string", "format": "uuid"}
+        }
+      ],
+      "post": {
+        "tags": ["GIRs"],
+        "summary": "Add a scope item",
+        "operationId": "addGirScopeItem",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/NewScopeItem"}, "example": {"category": "Threat Type", "value": "Ransomware"}}
+          }
+        },
+        "responses": {
+          "201": {"description": "The GIR as it is now", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Gir"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/girs/{uuid}/scope-items/{item}": {
+      "parameters": [
+        {
+          "name": "uuid",
+          "in": "path",
+          "required": true,
+          "description": "Anything but a UUID is a 404, MISP's numeric event id included.",
+          "schema": {"type": "string", "format": "uuid"}
+        },
+        {
+          "name": "item",
+          "in": "path",
+          "required": true,
+          "description": "The uuid of one of the scope_items.",
+          "schema": {"type": "string", "format": "uuid"}
+        }
+      ],
+      "delete": {
+        "tags": ["GIRs"],
+        "summary": "Remove a scope item",
+        "operationId": "removeGirScopeItem",
+        "responses": {
+          "204": {"description": "Removed"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/girs/{uuid}/scope-matches": {
+      "parameters": [
+        {
+          "name": "uuid",
+          "in": "path",
+          "required": true,
+          "description": "Anything but a UUID is a 404, MISP's numeric event id included.",
+          "schema": {"type": "string", "format": "uuid"}
+        }
+      ],
+      "get": {
+        "tags": ["GIRs"],
+        "summary": "The collected events its scope matches",
+        "description": "The 50 best matches among the events in the collection cache.",
+        "operationId": "listGirScopeMatches",
+        "parameters": [
+          {"name": "timeframe", "in": "query", "description": "By the date of the event.", "schema": {"type": "string", "enum": ["all", "24h", "48h", "7d"]}},
+          {"name": "page", "in": "query", "schema": {"type": "integer", "minimum": 1, "default": 1}},
+          {"name": "limit", "in": "query", "description": "100 at most.", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 100}}
+        ],
+        "responses": {
+          "200": {"description": "The matches", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ScopeMatchList"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/girs/{uuid}/notification": {
+      "parameters": [
+        {
+          "name": "uuid",
+          "in": "path",
+          "required": true,
+          "description": "Anything but a UUID is a 404, MISP's numeric event id included.",
+          "schema": {"type": "string", "format": "uuid"}
+        }
+      ],
+      "get": {
+        "tags": ["GIRs"],
+        "summary": "Preview the notification to its distribution",
+        "operationId": "previewGirNotification",
+        "responses": {
+          "200": {
+            "description": "The notification, which is not sent",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Notification"}}}
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "post": {
+        "tags": ["GIRs"],
+        "summary": "Notify its distribution",
+        "description": "Sends in the background; the audit log has the result.",
+        "operationId": "sendGirNotification",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/NotificationText"}}}},
+        "responses": {
+          "202": {
+            "description": "The notification that is being sent",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Notification"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/requirements/options": {
+      "get": {
+        "tags": ["PIRs", "GIRs"],
+        "summary": "What the fields of a PIR and a GIR can be given",
+        "operationId": "getRequirementOptions",
+        "responses": {
+          "200": {"description": "The choices", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RequirementOptions"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/requirements/scope-values": {
+      "get": {
+        "tags": ["PIRs", "GIRs"],
+        "summary": "Find the galaxy values a scope field can have",
+        "operationId": "listScopeValues",
+        "parameters": [
+          {"name": "field", "in": "query", "schema": {"type": "string", "enum": ["geographic_scope", "sectors", "threat_actors", "mitre_attack_techniques"]}, "required": true},
+          {"name": "search", "in": "query", "description": "Only the values with this text in them.", "schema": {"type": "string"}},
+          {"name": "page", "in": "query", "schema": {"type": "integer", "minimum": 1, "default": 1}},
+          {"name": "limit", "in": "query", "description": "100 at most.", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 100}}
+        ],
+        "responses": {
+          "200": {"description": "A page of values", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ScopeValueList"}}}},
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "422": {"$ref": "#/components/responses/Unprocessable"},
@@ -342,14 +1075,304 @@
             }
           }
         }
+      },
+      "PirFields": {
+        "type": "object",
+        "properties": {
+          "question": {"type": "string", "description": "Cannot be empty."},
+          "context": {"type": "string"},
+          "linked_gir_uuids": {"type": "array", "items": {"type": "string"}, "description": "The UUIDs of active GIRs."},
+          "decision_supported": {"type": "string"},
+          "decision_maker": {"type": "array", "items": {"type": "string"}},
+          "consequence": {"type": "array", "items": {"type": "string"}, "description": "What happens when the question is not answered."},
+          "priority": {"type": "string", "enum": ["Must have", "Should have", "Could have", "Won't have"]},
+          "time_sensitivity": {"type": "string", "enum": ["Immediate (<48h)", "Short-term (<2 weeks)", "Standard (<1 month)", "Ongoing"]},
+          "time_frame": {"type": "string", "description": "Free text."},
+          "intel_level": {"type": "array", "items": {"type": "string", "enum": ["Strategic", "Operational", "Tactical"]}, "description": "At least one."},
+          "owner_uuid": {"type": "string", "description": "The UUID of a registered stakeholder. Empty clears the owner."},
+          "owner_name": {"type": "string", "description": "The owner, when it is not a registered stakeholder. Not together with owner_uuid."},
+          "deadline": {"type": "string", "description": "Free text."},
+          "priority_justification": {"type": "string"},
+          "sub_questions": {"type": "array", "items": {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}, "assigned_to": {"type": "string"}, "due_date": {"type": "string", "description": "YYYY-MM-DD, or empty."}}}},
+          "geographic_scope": {"type": "array", "items": {"type": "string"}, "description": "Countries and regions. From its MISP galaxy, in any case. GET /requirements/scope-values finds them."},
+          "sectors": {"type": "array", "items": {"type": "string"}, "description": "From its MISP galaxy, in any case. GET /requirements/scope-values finds them."},
+          "threat_actors": {"type": "array", "items": {"type": "string"}, "description": "From its MISP galaxy, in any case. GET /requirements/scope-values finds them."},
+          "threat_types": {"type": "array", "items": {"type": "string"}, "description": "Free text, such as Ransomware."},
+          "technology": {"type": "array", "items": {"type": "string"}, "description": "Free text."},
+          "vendor": {"type": "array", "items": {"type": "string"}, "description": "Free text."},
+          "incident": {"type": "array", "items": {"type": "string"}, "description": "Free text."},
+          "campaign": {"type": "array", "items": {"type": "string"}, "description": "Free text."},
+          "mitre_attack_techniques": {"type": "array", "items": {"type": "string"}, "description": "As the ID (T1190) or as the galaxy value (Exploit Public-Facing Application - T1190). Stored as the galaxy value."},
+          "out_of_scope": {"type": "array", "items": {"type": "string"}, "description": "An event with one of these in its title or tags does not match."},
+          "collection_sources": {"type": "array", "items": {"type": "string"}, "description": "Names from GET /requirements/options. Informational: every source is matched."},
+          "output_format": {"type": "array", "items": {"type": "string"}, "description": "Product types from GET /requirements/options. Words that fit one type only are enough: flash alerts is Flash intel alert."},
+          "distribution": {"type": "array", "items": {"type": "string"}, "description": "The UUIDs of registered stakeholders."},
+          "next_review": {"type": "string", "description": "YYYY-MM-DD, or empty."}
+        }
+      },
+      "NewPir": {
+        "allOf": [
+          {"$ref": "#/components/schemas/PirFields"},
+          {
+            "type": "object",
+            "required": ["question", "intel_level"],
+            "description": "A new PIR is Pending. priority is Should have and time_sensitivity Standard (<1 month) unless given."
+          }
+        ]
+      },
+      "PirChanges": {
+        "allOf": [
+          {"$ref": "#/components/schemas/PirFields"},
+          {
+            "type": "object",
+            "properties": {
+              "status": {"type": "string", "enum": ["Pending", "Active", "In Development", "Under Evaluation", "Implemented", "Retired"], "description": "A PIR leaves Pending through triage, and cannot go back to it."},
+              "resolution_note": {"type": "string"},
+              "triage_checklist": {"type": "array", "items": {"type": "string", "enum": ["clear_question", "requester_identified", "not_duplicate", "priority_realistic", "sources_available"]}}
+            }
+          }
+        ]
+      },
+      "Pir": {
+        "type": "object",
+        "properties": {
+          "uuid": {"type": "string", "format": "uuid"},
+          "pir_id": {"type": "string", "example": "PIR-001"},
+          "question": {"type": "string"},
+          "context": {"type": "string"},
+          "linked_gir_uuids": {"type": "array", "items": {"type": "string"}},
+          "decision_supported": {"type": "string"},
+          "decision_maker": {"type": "array", "items": {"type": "string"}},
+          "consequence": {"type": "array", "items": {"type": "string"}},
+          "priority": {"type": "string"},
+          "time_sensitivity": {"type": "string"},
+          "time_frame": {"type": "string"},
+          "intel_level": {"type": "array", "items": {"type": "string", "enum": ["Strategic", "Operational", "Tactical"]}},
+          "owner_uuid": {"type": "string"},
+          "owner_name": {"type": "string"},
+          "deadline": {"type": "string"},
+          "priority_justification": {"type": "string"},
+          "sub_questions": {"type": "array", "items": {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}, "assigned_to": {"type": "string"}, "due_date": {"type": "string", "description": "YYYY-MM-DD, or empty."}}}},
+          "geographic_scope": {"type": "array", "items": {"type": "string"}},
+          "sectors": {"type": "array", "items": {"type": "string"}},
+          "threat_actors": {"type": "array", "items": {"type": "string"}},
+          "threat_types": {"type": "array", "items": {"type": "string"}},
+          "technology": {"type": "array", "items": {"type": "string"}},
+          "vendor": {"type": "array", "items": {"type": "string"}},
+          "incident": {"type": "array", "items": {"type": "string"}},
+          "campaign": {"type": "array", "items": {"type": "string"}},
+          "mitre_attack_techniques": {"type": "array", "items": {"type": "string"}},
+          "out_of_scope": {"type": "array", "items": {"type": "string"}},
+          "collection_sources": {"type": "array", "items": {"type": "string"}},
+          "output_format": {"type": "array", "items": {"type": "string"}},
+          "distribution": {"type": "array", "items": {"type": "string"}},
+          "next_review": {"type": "string"},
+          "owner_role": {"type": "string"},
+          "status": {"type": "string", "enum": ["Pending", "Active", "In Development", "Under Evaluation", "Implemented", "Retired", "Rejected"], "description": "Rejected for a PIR that triage rejected."},
+          "resolution_note": {"type": "string"},
+          "triage_checklist": {"type": "array", "items": {"type": "string", "enum": ["clear_question", "requester_identified", "not_duplicate", "priority_realistic", "sources_available"]}},
+          "intake_status": {"type": "string", "enum": ["submitted", "acknowledged", "triaged", "approved", "rejected", "deferred", "merged"]},
+          "acknowledged_at": {"type": "string"},
+          "acknowledged_by": {"type": "string"},
+          "triaged_at": {"type": "string"},
+          "triaged_by": {"type": "string"},
+          "decision_at": {"type": "string"},
+          "decision_by": {"type": "string"},
+          "rejection_reason": {"type": "string"},
+          "deferral_reason": {"type": "string"},
+          "linked_pir_uuid": {"type": "string", "description": "The PIR this one was merged into."},
+          "scope_items": {"type": "array", "items": {"type": "object", "properties": {"uuid": {"type": "string", "format": "uuid"}, "category": {"type": "string", "enum": ["Sector", "Technology", "Geography", "Threat Type", "Threat Actor", "Vendor", "Incident", "Campaign"]}, "value": {"type": "string"}}}, "description": "The scope lists as separate items, to remove one by its uuid."},
+          "creator": {"type": "string"},
+          "created_at": {"type": "string", "format": "date-time", "nullable": true},
+          "misp_url": {"type": "string"}
+        }
+      },
+      "PirList": {
+        "type": "object",
+        "properties": {
+          "pirs": {"type": "array", "items": {"$ref": "#/components/schemas/Pir"}},
+          "page": {"type": "integer"},
+          "limit": {"type": "integer"},
+          "total": {"type": "integer", "description": "How many match, on every page."}
+        }
+      },
+      "GirFields": {
+        "type": "object",
+        "properties": {
+          "topic": {"type": "string", "description": "Cannot be empty."},
+          "description": {"type": "string"},
+          "review_cycle": {"type": "string", "enum": ["Weekly", "Monthly", "Quarterly", "Continuous"]},
+          "intel_level": {"type": "array", "items": {"type": "string", "enum": ["Strategic", "Operational", "Tactical"]}, "description": "At least one."},
+          "owner_uuid": {"type": "string", "description": "The UUID of a registered stakeholder. Empty clears the owner."},
+          "owner_name": {"type": "string", "description": "The owner, when it is not a registered stakeholder. Not together with owner_uuid."},
+          "deadline": {"type": "string", "description": "Free text."},
+          "priority_justification": {"type": "string"},
+          "sub_questions": {"type": "array", "items": {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}, "assigned_to": {"type": "string"}, "due_date": {"type": "string", "description": "YYYY-MM-DD, or empty."}}}},
+          "geographic_scope": {"type": "array", "items": {"type": "string"}, "description": "Countries and regions. From its MISP galaxy, in any case. GET /requirements/scope-values finds them."},
+          "sectors": {"type": "array", "items": {"type": "string"}, "description": "From its MISP galaxy, in any case. GET /requirements/scope-values finds them."},
+          "threat_actors": {"type": "array", "items": {"type": "string"}, "description": "From its MISP galaxy, in any case. GET /requirements/scope-values finds them."},
+          "threat_types": {"type": "array", "items": {"type": "string"}, "description": "Free text, such as Ransomware."},
+          "technology": {"type": "array", "items": {"type": "string"}, "description": "Free text."},
+          "vendor": {"type": "array", "items": {"type": "string"}, "description": "Free text."},
+          "incident": {"type": "array", "items": {"type": "string"}, "description": "Free text."},
+          "campaign": {"type": "array", "items": {"type": "string"}, "description": "Free text."},
+          "mitre_attack_techniques": {"type": "array", "items": {"type": "string"}, "description": "As the ID (T1190) or as the galaxy value (Exploit Public-Facing Application - T1190). Stored as the galaxy value."},
+          "out_of_scope": {"type": "array", "items": {"type": "string"}, "description": "An event with one of these in its title or tags does not match."},
+          "collection_sources": {"type": "array", "items": {"type": "string"}, "description": "Names from GET /requirements/options. Informational: every source is matched."},
+          "output_format": {"type": "array", "items": {"type": "string"}, "description": "Product types from GET /requirements/options. Words that fit one type only are enough: flash alerts is Flash intel alert."},
+          "distribution": {"type": "array", "items": {"type": "string"}, "description": "The UUIDs of registered stakeholders."},
+          "next_review": {"type": "string", "description": "YYYY-MM-DD, or empty."}
+        }
+      },
+      "NewGir": {
+        "allOf": [
+          {"$ref": "#/components/schemas/GirFields"},
+          {"type": "object", "required": ["topic", "intel_level"], "description": "A new GIR is Pending. review_cycle is Quarterly unless given."}
+        ]
+      },
+      "GirChanges": {
+        "allOf": [
+          {"$ref": "#/components/schemas/GirFields"},
+          {"type": "object", "properties": {"status": {"type": "string", "enum": ["Active", "Pending", "Retired"]}}}
+        ]
+      },
+      "Gir": {
+        "type": "object",
+        "properties": {
+          "uuid": {"type": "string", "format": "uuid"},
+          "gir_id": {"type": "string", "example": "GIR-001"},
+          "topic": {"type": "string"},
+          "description": {"type": "string"},
+          "review_cycle": {"type": "string"},
+          "intel_level": {"type": "array", "items": {"type": "string", "enum": ["Strategic", "Operational", "Tactical"]}},
+          "owner_uuid": {"type": "string"},
+          "owner_name": {"type": "string"},
+          "deadline": {"type": "string"},
+          "priority_justification": {"type": "string"},
+          "sub_questions": {"type": "array", "items": {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}, "assigned_to": {"type": "string"}, "due_date": {"type": "string", "description": "YYYY-MM-DD, or empty."}}}},
+          "geographic_scope": {"type": "array", "items": {"type": "string"}},
+          "sectors": {"type": "array", "items": {"type": "string"}},
+          "threat_actors": {"type": "array", "items": {"type": "string"}},
+          "threat_types": {"type": "array", "items": {"type": "string"}},
+          "technology": {"type": "array", "items": {"type": "string"}},
+          "vendor": {"type": "array", "items": {"type": "string"}},
+          "incident": {"type": "array", "items": {"type": "string"}},
+          "campaign": {"type": "array", "items": {"type": "string"}},
+          "mitre_attack_techniques": {"type": "array", "items": {"type": "string"}},
+          "out_of_scope": {"type": "array", "items": {"type": "string"}},
+          "collection_sources": {"type": "array", "items": {"type": "string"}},
+          "output_format": {"type": "array", "items": {"type": "string"}},
+          "distribution": {"type": "array", "items": {"type": "string"}},
+          "next_review": {"type": "string"},
+          "owner_role": {"type": "string"},
+          "status": {"type": "string", "enum": ["Active", "Pending", "Retired"]},
+          "scope_items": {"type": "array", "items": {"type": "object", "properties": {"uuid": {"type": "string", "format": "uuid"}, "category": {"type": "string", "enum": ["Sector", "Technology", "Geography", "Threat Type", "Threat Actor", "Vendor", "Incident", "Campaign"]}, "value": {"type": "string"}}}, "description": "The scope lists as separate items, to remove one by its uuid."},
+          "creator": {"type": "string"},
+          "created_at": {"type": "string", "format": "date-time", "nullable": true},
+          "misp_url": {"type": "string"}
+        }
+      },
+      "GirList": {
+        "type": "object",
+        "properties": {
+          "girs": {"type": "array", "items": {"$ref": "#/components/schemas/Gir"}},
+          "page": {"type": "integer"},
+          "limit": {"type": "integer"},
+          "total": {"type": "integer", "description": "How many match, on every page."}
+        }
+      },
+      "Triage": {
+        "type": "object",
+        "required": ["decision"],
+        "properties": {
+          "decision": {"type": "string", "enum": ["acknowledged", "approved", "rejected", "deferred", "merged"]},
+          "reason": {"type": "string", "description": "Required to reject or defer."},
+          "linked_pir_uuid": {"type": "string", "description": "The PIR to merge into, required to merge. Not one that is rejected or merged."},
+          "triage_checklist": {"type": "array", "items": {"type": "string", "enum": ["clear_question", "requester_identified", "not_duplicate", "priority_realistic", "sources_available"]}, "description": "The points that are met."}
+        }
+      },
+      "NewScopeItem": {
+        "type": "object",
+        "required": ["category", "value"],
+        "properties": {
+          "category": {"type": "string", "enum": ["Sector", "Technology", "Geography", "Threat Type", "Threat Actor", "Vendor", "Incident", "Campaign"]},
+          "value": {"type": "string", "description": "A galaxy value for Sector, Geography and Threat Actor, free text for the others."}
+        }
+      },
+      "ScopeMatchList": {
+        "type": "object",
+        "properties": {
+          "matches": {"type": "array", "items": {"type": "object", "properties": {"uuid": {"type": "string"}, "id": {"type": "integer"}, "source_id": {"type": "string"}, "info": {"type": "string"}, "date": {"type": "string"}, "tlp": {"type": "string", "description": "The strictest TLP tag of the event, amber when it has none."}, "matched_terms": {"type": "array", "items": {"type": "string"}}, "score": {"type": "integer"}}}},
+          "page": {"type": "integer"},
+          "limit": {"type": "integer"},
+          "total": {"type": "integer", "description": "How many match, on every page."}
+        }
+      },
+      "NotificationText": {"type": "object", "properties": {"markdown": {"type": "string", "description": "In place of the text of the preview."}}},
+      "Notification": {
+        "type": "object",
+        "properties": {
+          "markdown": {"type": "string"},
+          "preview_url": {"type": "string"},
+          "recipient_count": {"type": "integer"},
+          "recipient_names": {"type": "array", "items": {"type": "string"}},
+          "channel_types": {"type": "array", "items": {"type": "string"}},
+          "channels_by_type": {"type": "object"}
+        }
+      },
+      "RequirementOptions": {
+        "type": "object",
+        "properties": {
+          "intel_levels": {"type": "array", "items": {"type": "string"}},
+          "priorities": {"type": "array", "items": {"type": "string"}},
+          "time_sensitivities": {"type": "array", "items": {"type": "string"}},
+          "review_cycles": {"type": "array", "items": {"type": "string"}},
+          "pir_statuses": {"type": "array", "items": {"type": "string"}},
+          "gir_statuses": {"type": "array", "items": {"type": "string"}},
+          "triage_decisions": {"type": "array", "items": {"type": "string"}},
+          "triage_checklist": {"type": "object", "description": "The points to check, by the key triage takes."},
+          "scope_categories": {"type": "array", "items": {"type": "string"}},
+          "output_formats": {"type": "array", "items": {"type": "string"}},
+          "collection_sources": {"type": "array", "items": {"type": "string"}},
+          "stakeholders": {"type": "array", "items": {"type": "object", "properties": {"uuid": {"type": "string"}, "name": {"type": "string"}, "role": {"type": "string"}, "organization": {"type": "string"}}}},
+          "analyser": {
+            "type": "object",
+            "description": "What the analyser makes of an active requirement.",
+            "properties": {
+              "makes_alerts": {"type": "boolean"},
+              "makes_briefings": {"type": "boolean"},
+              "alert_min_priority": {"type": "string", "description": "The lowest priority of a PIR that gives an alert on its own."}
+            }
+          }
+        }
+      },
+      "MarkdownImport": {
+        "type": "object",
+        "required": ["markdown"],
+        "properties": {"markdown": {"type": "string"}, "dry_run": {"type": "boolean", "default": false, "description": "Only read the text."}}
+      },
+      "MarkdownImportResult": {
+        "type": "object",
+        "properties": {
+          "requirements": {"type": "array", "items": {"type": "object", "properties": {"result": {"type": "string", "enum": ["created", "exists", "read"], "description": "exists: zsazsa had it already. read: a dry run."}, "uuid": {"type": "string"}, "id": {"type": "string"}, "fields": {"type": "object", "description": "The fields as they were read."}, "notes": {"type": "array", "items": {"type": "string"}, "description": "What was left out, and why."}}}}
+        }
+      },
+      "ScopeValueList": {
+        "type": "object",
+        "properties": {
+          "values": {"type": "array", "items": {"type": "string"}},
+          "page": {"type": "integer"},
+          "limit": {"type": "integer"},
+          "total": {"type": "integer", "description": "How many match, on every page."}
+        }
       }
     },
     "responses": {
       "BadRequest": {"description": "The body is not a JSON object", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
       "Unauthorized": {"description": "No key, or one MISP refuses", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
       "Forbidden": {"description": "The key's user is in another organisation, its role lacks a permission, or the key is read-only", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
-      "NotFound": {"description": "No such request, or one the key cannot see", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
-      "Conflict": {"description": "The request is published", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "NotFound": {"description": "No such record, or one the key cannot see", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "Conflict": {"description": "The record cannot be changed as asked, such as a published request or a rejected PIR", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
       "Unprocessable": {"description": "A field that cannot be set, or a value that is not valid, in the body or the query", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
       "NotTaken": {"description": "MISP did not take the write, or not all of it, with its reason", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
       "Unavailable": {"description": "MISP cannot be reached", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}

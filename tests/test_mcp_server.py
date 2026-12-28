@@ -23,12 +23,17 @@ counted once, however often it comes up. A failing source is named in the
 coverage, and the audit entry of a call has its arguments and number of
 results, not its content.
 
+The tools for PIRs and GIRs call zsazsa's API on this host with the caller's
+key, and only those that change one are not marked read-only.
+
 MISP is an autospec of PyMISP, the database is temporary, and nothing is sent
-over the network.
+over the network: ThroughTheApi hands the server's calls to the API's test
+client.
 
     python -m unittest tests.test_mcp_server
 """
 
+import asyncio
 import json
 import os
 import tempfile
@@ -43,7 +48,9 @@ import config
 from analyser import event_state
 from core import db
 from mcp_server import access, search, server
+from tests import test_api_v1_requirements as api_tests
 from webapp import audit, collection_cache, misp_session, misp_store
+from webapp.routes import api_v1, api_v1_requirements
 
 STORY = "11111111-1111-4111-8111-111111111111"
 OTHER_STORY = "22222222-2222-4222-8222-222222222222"
@@ -612,19 +619,207 @@ class Tools(unittest.TestCase):
         self.assertIn("cve must look like CVE-2026-12345", str(raised.exception))
         self.record.assert_not_called()
 
-    def test_every_tool_is_registered_read_only(self):
-        import asyncio
+    def test_only_the_tools_that_change_a_requirement_are_not_read_only(self):
+        """A client asks before a tool that is not read-only, going by these hints."""
+        tools = {t.name: t.annotations for t in asyncio.run(self.build().list_tools())}
+        self.assertEqual({name for name, hints in tools.items() if hints.read_only_hint},
+                         {"get_record", "period_overview", "resolve_entity", "search_products", "search_stories",
+                          "requirement_options", "find_scope_values", "list_requirements", "get_requirement",
+                          "requirement_matches", "export_requirements"})
+        self.assertEqual({name for name, hints in tools.items() if not hints.read_only_hint},
+                         {"create_pir", "create_gir", "import_requirements", "update_pir", "update_gir", "triage_pir", "delete_requirement"})
+        self.assertEqual({name for name, hints in tools.items() if hints.destructive_hint},
+                         {"update_pir", "update_gir", "triage_pir", "delete_requirement"})
+
+    def build(self):
         with mock.patch("mcp.server.mcpserver.server.configure_logging"):
-            tools = asyncio.run(server.build_server().list_tools())
-        self.assertEqual(sorted(t.name for t in tools),
-                         ["get_record", "period_overview", "resolve_entity", "search_products", "search_stories"])
-        self.assertTrue(all(t.annotations.read_only_hint for t in tools))
+            return server.build_server()
+
+    def test_a_field_a_requirement_does_not_have_is_refused_and_not_left_out(self):
+        mcp = self.build()
+        pir = {"question": "Who?", "intel_level": ["Tactical"], "context": "x"}
+        with mock.patch.object(server.access, "caller_email", return_value="analyst@example.org"), \
+                mock.patch.object(server.api, "call", return_value={"uuid": STORY}) as call:
+            asyncio.run(mcp.call_tool("create_pir", {"pir": pir}))
+            call.assert_called_once_with("POST", "/pirs", pir)
+            for wrong in ({"sector": ["Energy"]}, {"sub_questions": [{"text": "x", "owner": "Ann"}]}):
+                with self.subTest(wrong), self.assertRaises(Exception) as raised:
+                    asyncio.run(mcp.call_tool("create_pir", {"pir": {**pir, **wrong}}))
+                self.assertIn("not permitted", str(raised.exception))
+            call.assert_called_once()
+
+
+class RequirementCalls(unittest.TestCase):
+    """What a requirement tool needs before the API is called, and how it is
+    called. ThroughTheApi makes the calls against the API itself."""
+
+    def setUp(self):
+        self.enterContext(mock.patch.object(server.audit, "record"))
+        self.enterContext(mock.patch.object(access.importlib, "reload"))
+        self.enterContext(mock.patch.object(server.access, "caller_email", return_value="analyst@example.org"))
+        self.enterContext(mock.patch.dict(os.environ, {access.AUTHKEY_ENV: "key", "ZSAZSA_BIND": "", "ZSAZSA_PORT": ""}))
+        self.enterContext(mock.patch.multiple(config, create=True, MCP_ENABLED=True, MCP_MAX_TLP="amber",
+                                              API_ENABLED=True, PORT=5000, SSL_ENABLED=False))
+        self.request = self.enterContext(mock.patch.object(requests.Session, "request"))
+        self.answer(200, b'{"uuid": "x"}')
+
+    def answer(self, status, content):
+        reply = requests.Response()
+        reply.status_code, reply._content = status, content
+        self.request.return_value = reply
+
+    def refused(self, text, call=None):
+        with self.assertRaisesRegex(ToolError, text):
+            (call or server.requirement_options)()
+
+    def test_it_calls_the_web_application_on_this_host_with_the_analysts_key(self):
+        for settings, env, address in (({}, {}, "http://127.0.0.1:5000"),
+                                       ({"PORT": 5055, "SSL_ENABLED": True}, {}, "https://127.0.0.1:5055"),
+                                       ({}, {"ZSAZSA_BIND": "0.0.0.0", "ZSAZSA_PORT": "5001"}, "http://127.0.0.1:5001"),
+                                       ({}, {"ZSAZSA_BIND": "172.17.0.1"}, "http://172.17.0.1:5000")):
+            with self.subTest(address), mock.patch.multiple(config, **{"PORT": 5000, **settings}), mock.patch.dict(os.environ, env):
+                server.requirement_options()
+                self.assertEqual(self.request.call_args.args, ("GET", f"{address}/api/v1/requirements/options"))
+        kwargs = self.request.call_args.kwargs
+        self.assertEqual((kwargs["headers"], kwargs["allow_redirects"]), ({"Authorization": "key"}, False))
+
+    def test_nothing_is_called_while_the_api_is_off_or_amber_may_not_leave(self):
+        with mock.patch.object(config, "API_ENABLED", False):
+            self.refused("API is switched off")
+        with mock.patch.object(config, "MCP_MAX_TLP", "green"):
+            self.refused("TLP:AMBER")
+        self.refused("is not a UUID", lambda: server.delete_requirement("pir", "../girs"))
+        self.refused("PIRs only", lambda: server.list_requirements("gir", priority="Must have"))
+        self.request.assert_not_called()
+
+    def test_an_answer_that_is_not_the_apis_is_a_plain_error(self):
+        self.answer(502, b"<html>Bad gateway</html>")
+        self.refused("answered 502")
+        self.answer(302, b"")
+        self.refused("answered 302")
+        for failure, text in ((requests.ConnectionError("refused"), "Is it running"),
+                              (requests.ReadTimeout("slow"), "look before trying again")):
+            with self.subTest(text), self.assertLogs("mcp_server.api", "WARNING"):
+                self.request.side_effect = failure
+                self.refused(text)
 
 
 class Links(unittest.TestCase):
     def test_links_point_at_the_zsazsa_pages(self):
         self.assertEqual(search._story_path(STORY, "scraper"), f"/collection/{STORY}?source=scraper")
         self.assertEqual(search._product_path("Flash intel alert", PRODUCT), f"/products/flash-intel/{PRODUCT}")
+
+
+class ThroughTheApi(api_tests.Requirements):
+    """The requirement tools of the MCP server, with its HTTP call handed to the API."""
+
+    def setUp(self):
+        super().setUp()
+        for patcher in (
+            mock.patch.object(access.importlib, "reload"),
+            mock.patch.multiple(config, create=True, MCP_ENABLED=True, MCP_MAX_TLP="amber", PORT=5000,
+                                SSL_ENABLED=False),
+            mock.patch.dict(os.environ, {access.AUTHKEY_ENV: "caller-key"}),
+            mock.patch.object(requests.Session, "request", side_effect=self.forward),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def forward(self, method, url, json, headers, params, **_):
+        self.assertTrue(url.startswith("http://127.0.0.1:5000/api/v1/"), url)
+        answer = self.client.open(url.removeprefix("http://127.0.0.1:5000"), method=method, headers=headers, json=json,
+                                  query_string=params)
+        reply = requests.Response()
+        reply.status_code, reply._content = answer.status_code, answer.get_data()
+        reply.headers["Content-Type"] = answer.content_type
+        return reply
+
+    def test_a_requirement_is_made_changed_and_deleted_as_the_caller(self):
+        gir = server.create_gir({"topic": "Major developments", "intel_level": ["Strategic"]})
+        self.assertEqual((gir["gir_id"], gir["status"]), ("GIR-001", "Pending"))
+        server.update_gir(gir["uuid"], {"status": "Active"})
+        pir = server.create_pir({"question": "Who is active?", "intel_level": ["Tactical"],
+                                 "linked_gir_uuids": [gir["uuid"]], "threat_types": ["Ransomware"]})
+        self.assertEqual(server.triage_pir(pir["uuid"], "approved")["status"], "Active")
+        self.assertEqual(server.update_pir(pir["uuid"], {"priority": "Could have"})["priority"], "Could have")
+        self.assertEqual(server.list_requirements("pir", status="Active")["total"], 1)
+        self.assertEqual(server.get_requirement("pir", pir["uuid"])["threat_types"], ["Ransomware"])
+        self.assertEqual(server.delete_requirement("pir", pir["uuid"]), {"done": True})
+        self.assertEqual(list(self.events), [gir["uuid"]])
+        entries = audit.get_logs(limit=50)
+        self.assertEqual({e["user"] for e in entries}, {"rulezet@example.org"})
+        self.assertLessEqual({("mcp-create-pir", "mcp"), ("create", "pir"), ("mcp-delete-requirement", "mcp"),
+                              ("delete", "pir")}, {(e["action"], e["entity_type"]) for e in entries})
+
+    def test_a_pir_asked_for_in_a_sentence(self):
+        """"Create a PIR that tracks new ransomware gangs targeting Belgium in the critical infrastructure. Send
+        the updates via threat briefings and flash alerts", as a model fills it in."""
+        with mock.patch.multiple(config, create=True, ANALYSER_FLASH_INTEL=False, ANALYSER_DAILY_BRIEFING=True,
+                                 ANALYSER_ALERT_MIN_PRIORITY="Should have"):
+            self.assertEqual(server.requirement_options()["analyser"],
+                             {"makes_alerts": False, "makes_briefings": True, "alert_min_priority": "Should have"})
+        self.assertEqual(server.find_scope_values("sectors", "energy")["values"], ["Energy"])
+        pir = server.create_pir({
+            "question": "Which new ransomware gangs target critical infrastructure in Belgium?",
+            "intel_level": ["Operational"], "threat_types": ["Ransomware"], "geographic_scope": ["Belgium"],
+            "sectors": ["Energy"], "output_format": ["threat briefings", "flash alerts"]})
+        self.assertEqual((pir["output_format"], pir["priority"], pir["status"]),
+                         (["Daily threat briefing", "Flash intel alert"], "Should have", "Pending"))
+
+    def test_markdown_goes_out_and_comes_in(self):
+        made, = server.import_requirements("gir", "## GIR: Ransomware\nLevel: Tactical")["requirements"]
+        self.assertEqual(made["result"], "created")
+        details = json.loads(next(e for e in audit.get_logs() if e["action"] == "mcp-import-requirements")["details"])
+        self.assertEqual(details["results"], 1)
+        for uuid_ in ("", made["uuid"]):
+            self.assertIn("## GIR-001: Ransomware", server.export_requirements("gir", uuid_)["markdown"])
+
+    def test_the_client_is_told_why_the_api_refuses(self):
+        with self.assertRaisesRegex(ToolError, "intel_level is required"):
+            server.create_pir({"question": "Who?"})
+        with mock.patch.dict(os.environ, {access.AUTHKEY_ENV: "reader-key"}), \
+             self.assertRaisesRegex(ToolError, "perm_tagger"):
+            server.create_pir(api_tests.PIR)
+        self.assertEqual(self.events, {})
+
+    def test_the_closed_ones_are_listed_when_asked_for(self):
+        self.stored_as("gir", status="Retired")
+        self.assertEqual(server.list_requirements("gir")["total"], 0)
+        self.assertEqual(server.list_requirements("gir", include_closed=True)["total"], 1)
+
+    def test_the_tools_take_the_fields_of_the_api(self):
+        for kind, new, changes in (("pir", server.NewPir, server.PirChanges), ("gir", server.NewGir, server.GirChanges)):
+            fields = api_v1_requirements._FIELDS[kind]
+            self.assertEqual(set(new.__annotations__), set(fields))
+            self.assertEqual(set(changes.__annotations__),
+                             {*fields, *api_v1_requirements._CHANGE_ONLY_FIELDS[kind]})
+
+    def test_matches_above_the_ceiling_or_of_a_server_not_shared_stay_here(self):
+        pir = self.stored_as(threat_types=["Ransomware"])
+        servers = [{"id": "partner", "url": "https://partner.example", "analyse": True},
+                   {"id": "silent", "url": "https://silent.example"}]
+        tags = {"scraper": ["tlp:red", "tlp:clear"], "partner": ["tlp:green"], "silent": ["tlp:clear"], "manual": []}
+
+        def cached(source_ids, *_, **__):
+            source, = source_ids
+            return [{"uuid": api_tests.UNKNOWN, "id": 1, "source_id": source, "info": f"Ransomware {source}",
+                     "date": "2026-12-18", "tags": tags[source]}]
+        with mock.patch.object(config, "MISP_SERVERS", servers, create=True), \
+             mock.patch.object(collection_cache, "cached_source_ids", return_value=list(tags)), \
+             mock.patch.object(collection_cache, "get_events", side_effect=cached):
+            answer = server.requirement_matches("pir", pir)
+            match = self.api("GET", f"/pirs/{pir}/scope-matches").get_json()["matches"][0]
+        self.assertEqual({m["source_id"]: m["tlp"] for m in answer["matches"]}, {"partner": "green", "manual": "amber"})
+        self.assertEqual((answer["total"], answer["withheld_above_tlp_ceiling"], answer["sources_not_shared"]),
+                         (2, 1, ["silent"]))
+        described = json.loads(api_v1._OPENAPI_FILE.read_text())["components"]["schemas"]["ScopeMatchList"]
+        self.assertEqual(set(match), set(described["properties"]["matches"]["items"]["properties"]))
+
+    def test_every_path_of_the_tools_is_one_of_the_api(self):
+        pir = self.stored_as(threat_types=["Ransomware"])
+        self.assertIn("stakeholders", server.requirement_options())
+        self.assertEqual(server.find_scope_values("sectors", "ban")["values"], ["Bank"])
+        self.assertEqual(server.requirement_matches("pir", pir, "7d")["total"], 0)
 
 
 if __name__ == "__main__":

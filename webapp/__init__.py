@@ -248,6 +248,7 @@ def create_app():
     from webapp.routes.threat_landscape import bp as threat_landscape_bp
     from webapp.routes.api import bp as api_bp
     from webapp.routes.api_v1 import bp as api_v1_bp
+    from webapp.routes import api_v1_requirements  # noqa: F401 - adds the PIRs and GIRs to api_v1_bp
     from webapp.routes.collection_sources import bp as collection_sources_bp
     from webapp.routes.pipeline import bp as pipeline_bp
     from webapp.routes.setup_wizard import bp as setup_wizard_bp

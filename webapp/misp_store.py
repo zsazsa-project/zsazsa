@@ -43,7 +43,7 @@ from pymisp import MISPAttribute, MISPEvent, MISPObject, PyMISP
 from webapp import misp_session
 from webapp.collection_cache import (AI_SUMMARY_PREFIX, LOOKUP_REPORT_PREFIX, event_tlp, manual_source_id,
                                      set_misp_version, source_slug)
-from webapp.models import STAKEHOLDER_ROLES, TLP_LEVELS
+from webapp.models import REQUIREMENT_DEFAULTS, STAKEHOLDER_ROLES, TLP_LEVELS
 from webapp.utils import (PRODUCT_TAG_PREFIX, human_size, markdown_list, nest_headings, ordered_counts,
                           scraper_enabled, tlp_of)
 
@@ -1480,7 +1480,7 @@ def _pir_ns(event):
         owner_role=owner_role,
         owner_stakeholder=owner_stakeholder,
         owner_display=owner_name,
-        priority=_obj_attr(obj, "priority") or "Should have",
+        priority=_obj_attr(obj, "priority") or REQUIREMENT_DEFAULTS["pir"]["priority"],
         status=_obj_attr(obj, "status") or "Pending",
         time_sensitivity=_obj_attr(obj, "time-sensitivity") or "",
         geographic_scope=_json_list(_obj_attr(obj, "geographic-scope")),
@@ -1554,7 +1554,7 @@ def _gir_ns(event):
         owner_stakeholder=owner_stakeholder,
         owner_display=owner_name,
         status=_obj_attr(obj, "status") or "Active",
-        review_cycle=_obj_attr(obj, "review-cycle") or "Quarterly",
+        review_cycle=_obj_attr(obj, "review-cycle") or REQUIREMENT_DEFAULTS["gir"]["review_cycle"],
         collection_sources=_json_list(_obj_attr(obj, "collection-sources")),
         geographic_scope=_json_list(_obj_attr(obj, "geographic-scope")),
         sectors=_json_list(_obj_attr(obj, "sectors")),
@@ -1608,7 +1608,7 @@ def _pir_obj(data):
     _oa(obj, "owner-uuid", data.get("owner_uuid"))
     _oa(obj, "owner-name", data.get("owner_name"))
     _oa(obj, "owner-role", data.get("owner_role"))
-    _oa(obj, "priority", data.get("priority", "Should have"))
+    _oa(obj, "priority", data.get("priority", REQUIREMENT_DEFAULTS["pir"]["priority"]))
     _oa(obj, "status", data.get("status", "Pending"))
     _oa(obj, "time-sensitivity", data.get("time_sensitivity"))
     _oa_json(obj, "geographic-scope", data.get("geographic_scope", []))
@@ -1658,7 +1658,7 @@ def _gir_obj(data):
     _oa(obj, "owner-name", data.get("owner_name"))
     _oa(obj, "owner-role", data.get("owner_role"))
     _oa(obj, "status", data.get("status", "Active"))
-    _oa(obj, "review-cycle", data.get("review_cycle", "Quarterly"))
+    _oa(obj, "review-cycle", data.get("review_cycle", REQUIREMENT_DEFAULTS["gir"]["review_cycle"]))
     _oa_json(obj, "collection-sources", data.get("collection_sources", []))
     _oa_json(obj, "geographic-scope", data.get("geographic_scope", []))
     _oa_json(obj, "sectors", data.get("sectors", []))
@@ -8173,6 +8173,7 @@ def preview_scope_matches(scope_terms, limit=200, max_results=50, timeframe_hour
             "source_id": e.get("source_id"),
             "info": e.get("info"),
             "date": e.get("date") or "",
+            "tlp": collection_cache.event_tlp(e.get("tags") or []),
             "matched_terms": matched,
             "score": len(matched),
         })
