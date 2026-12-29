@@ -256,6 +256,7 @@ def _read() -> dict:
         "RULEZET_ENABLED": getattr(_config, "RULEZET_ENABLED", True),
         "RULEZET_URL": getattr(_config, "RULEZET_URL", ""),
         "API_ENABLED": getattr(_config, "API_ENABLED", False),
+        "API_MAX_TLP": getattr(_config, "API_MAX_TLP", "amber+strict"),
         "MISP_SERVERS": getattr(_config, "MISP_SERVERS", []),
         "IMAP_SOURCES": getattr(_config, "IMAP_SOURCES", []),
         "PRODUCT_TYPES": _config.PRODUCT_TYPES,
@@ -644,8 +645,11 @@ RULEZET_URL = {values.get('RULEZET_URL', '')!r}
 
 # The API under /api/v1, for other tools to work with zsazsa (see API.md). A
 # tool signs in with the MISP API key of its own user, in the same organisation
-# as MISP_WEBAPP_KEY.
+# as MISP_WEBAPP_KEY. API_MAX_TLP is the most restrictive TLP it hands out:
+# clear, green, amber, amber+strict or red. PIRs, GIRs and stakeholders count
+# as amber.
 API_ENABLED = {bool(values.get('API_ENABLED', False))}
+API_MAX_TLP = {values.get('API_MAX_TLP', 'amber+strict')!r}
 
 # Additional MISP servers queried by the data-collection page.
 MISP_SERVERS = {servers_repr}
@@ -957,6 +961,7 @@ def index():
             "RULEZET_ENABLED": _form_bool("RULEZET_ENABLED", default=True),
             "RULEZET_URL": _form_str("RULEZET_URL"),
             "API_ENABLED": _form_bool("API_ENABLED"),
+            "API_MAX_TLP": _form_str("API_MAX_TLP").lower(),
             "PRODUCT_TYPES": products,
             "DAILY_BRIEFING_TITLE_EXCLUSIONS": exclusions,
             "FOCUS_POINTS_GEOGRAPHIES": fp_geographies,
@@ -1027,6 +1032,8 @@ def index():
             values["THEME"] = "overmind"
         if values["MCP_MAX_TLP"] not in TLP_LEVELS:
             values["MCP_MAX_TLP"] = "amber"
+        if values["API_MAX_TLP"] not in TLP_LEVELS:
+            values["API_MAX_TLP"] = "amber+strict"
         active_tab = request.form.get("active_tab", "tab-connections")
         if active_tab not in _CONFIG_TABS:
             active_tab = "tab-connections"

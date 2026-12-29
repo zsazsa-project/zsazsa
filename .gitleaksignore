@@ -32,3 +32,7 @@
 # Flask secret key (from its scraper.py.default), not a key of any install.
 # setup.sh now writes a random one into each Docker install's scraper.py.
 6464f16e0b4080be990d208f618e92486f0e88d4:docker/scraper.py.zsazsa:generic-api-key:10
+
+# Not a secret: the generic-api-key rule takes the module name
+# api_v1_stakeholders, after api_v1 on an import line, for a key.
+3a5bcbadbd5212a55be78691228c0a63fc25c26f:tests/test_api_v1_stakeholders.py:generic-api-key:26

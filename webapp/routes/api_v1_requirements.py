@@ -449,7 +449,8 @@ def list_scope_matches(kind, uuid):
     """The collected events the scope matches, as the scope preview shows them."""
     _, hours = pages.scope_preview_timeframe(_chosen({"timeframe": _TIMEFRAMES}).get("timeframe"))
     terms = pages.scope_terms(_found(kind, uuid))
-    return _page("matches", misp_store.preview_scope_matches(terms, timeframe_hours=hours), dict)
+    return _page("matches", misp_store.preview_scope_matches(terms, timeframe_hours=hours), dict,
+                 tlp=lambda match: match["tlp"])
 
 
 # ── Markdown ──────────────────────────────────────────────────────────────────

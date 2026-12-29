@@ -12,6 +12,8 @@
 - An API, accessible with a MISP key. It is off until enabled under Settings > Connections.
 - PIRs and GIRs can be created, listed, changed, triaged, deleted, change in scope items and notifying the distribution via the API. They can also be exported as Markdown.
 - Stakeholders can be created, listed, changed, deleted and exported as Markdown via the API.
+- The API can read a daily briefing, flash intel alert or vulnerability advisory on its own, and list and read threat actor profiles, campaign profiles and indicator feeds. Its documentation shows the records in the order of the menu.
+- The API has a TLP limit under Settings > Connections > API, TLP:AMBER+STRICT by default. PIRs, GIRs and stakeholders count as TLP:AMBER, also for the MCP server's PIR and GIR tools.
 - A newsletter parser for the Kraven Security weekly post, *Triaging the Week*.
 - An MCP server, `run_mcp.py`, to search zsazsa's products and collected stories (#98). With the API on, it can also create and manage PIRs and GIRs. It requires the MISP authkey of a user in zsazsa's organisation, and is switched on and limited to a TLP under Settings, System, MCP server.
 - The Docker setup can install a second zsazsa on the same host, under a project name of its own.
@@ -78,6 +80,7 @@
 - The Kraven Security parser changes no database and no stored record. Nothing needs doing.
 - The collection cache gets two columns on start. Nothing needs doing; the new filters see an event once its source has been refreshed.
 - The MCP server needs the new dependency `mcp`: run `venv/bin/pip install -r requirements.txt`. The new setting `MCP_MAX_TLP` defaults to `amber` when it is not in your configuration. The MCP server is off until you switch it on (`MCP_ENABLED`).
+- The new setting `API_MAX_TLP` defaults to `amber+strict` when it is not in your configuration. Saving the settings writes it.
 - Campaign profiles are MISP events with the new objects `zsazsa-campaign` and `zsazsa-campaign-source` and the tag `zsazsa:ctiproduct="campaign-profile"`. The new setting `TAG_CAMPAIGN` has that value when it is not in your configuration. The collection cache gets four tables on start. Nothing needs doing.
 - For the MISP collections of a campaign on another MISP server, the user of that source's API key needs the MISP permission to modify (`perm_modify`). A key without it keeps working for everything else.
 - "Campaign profile" was already a product type stakeholders could subscribe to, without a product behind it. Those who did receive the campaign profiles you approve from now on, so check who is subscribed.

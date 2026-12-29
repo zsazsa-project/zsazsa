@@ -9,12 +9,15 @@ Nothing answers unless API_ENABLED is set. Its description, openapi_v1.json,
 and a Swagger UI page to try it out are served without a key, as they hold
 nothing but the description. API.md documents it.
 
-It has detection engineering requests (create, list, read and update) and
-lists of the flash intel alerts, vulnerability advisories and daily threat
-briefings. Approval, publishing, delivery, the engineering status, source
-events and the linked PIR stay with the web pages. The PIRs and GIRs are in
-api_v1_requirements.py and the stakeholders in api_v1_stakeholders.py, on the
-same blueprint.
+API_MAX_TLP is the most restrictive TLP it hands out. A product or a collected
+event above it is left out of a list and counted, and is not there when it is
+asked for. PIRs, GIRs and stakeholders have no TLP and count as TLP:AMBER.
+
+It has detection engineering requests (create, list, read and update).
+Approval, publishing, delivery, the engineering status, source events and the
+linked PIR stay with the web pages. On the same blueprint, the stakeholders are
+in api_v1_stakeholders.py, the PIRs and GIRs in api_v1_requirements.py and the
+other products in api_v1_products.py.
 """
 
 import json
@@ -22,7 +25,7 @@ import logging
 from pathlib import Path
 
 import requests
-from flask import Blueprint, abort, g, jsonify, render_template, request, url_for
+from flask import Blueprint, abort, current_app, g, jsonify, render_template, request, url_for
 from pymisp import PyMISP
 from pymisp.exceptions import PyMISPError
 from werkzeug.exceptions import HTTPException
@@ -43,6 +46,12 @@ bp = Blueprint("api_v1", __name__, url_prefix="/api/v1")
 _WRITE_PERMISSIONS = ("perm_add", "perm_modify_org", "perm_tagger")
 
 _PAGE_LIMIT = 100
+
+# The records of these have no TLP, and count as TLP:AMBER, as for the MCP server.
+_AMBER_MODULES = (
+    "webapp.routes.api_v1_requirements",
+    "webapp.routes.api_v1_stakeholders",
+)
 
 _OPENAPI_FILE = Path(__file__).resolve().parent.parent / "openapi_v1.json"
 # Read once, with the code: read on each call, an update offered its new calls
@@ -104,6 +113,20 @@ def _authenticate():
     g.misp_user = user
     g._webapp_misp = PyMISP(config.MISP_WEBAPP_URL, key, config.MISP_WEBAPP_VERIFYCERT,
                             timeout=misp_store.HTTP_TIMEOUT)
+    if current_app.view_functions[request.endpoint].__module__ in _AMBER_MODULES and not handed_out("amber"):
+        abort(403, f"PIRs, GIRs and stakeholders count as TLP:AMBER, which is above the "
+                   f"TLP:{tlp_ceiling().upper()} the API hands out.")
+
+
+def tlp_ceiling():
+    """The most restrictive TLP the API hands out, from API_MAX_TLP. A value
+    that names no TLP level fails closed, to clear."""
+    return misp_store._tlp_level(getattr(config, "API_MAX_TLP", "amber+strict")) or "clear"
+
+
+def handed_out(tlp):
+    """Whether a record of this TLP may leave the API. One that names no level counts as red."""
+    return misp_store._tlp_cleared(tlp_ceiling(), tlp)
 
 
 def _refuse_unless_can_write():
@@ -195,7 +218,7 @@ _CREATE_ONLY_FIELDS = {
     "format": _text,
     "draft_rule": _text,
 }
-# The filters of each list and the values they take, as its page in zsazsa
+# The filters of the list and the values they take, as its page in zsazsa
 # offers them. misp_store.product_filters() matches them for both.
 _DER_FILTERS = {
     "review_state": misp_store.DER_REVIEW_STATES,
@@ -203,21 +226,6 @@ _DER_FILTERS = {
     "priority": misp_store.DER_PRIORITIES,
     "tlp": TLP_LEVELS,
     "audience": misp_store.STAKEHOLDER_ROLES,
-}
-_FIA_FILTERS = {
-    "review_state": misp_store.FIA_REVIEW_STATES,
-    "tlp": TLP_LEVELS,
-    "audience": misp_store.STAKEHOLDER_ROLES,
-}
-_VEA_FILTERS = {
-    "review_state": misp_store.VEA_REVIEW_STATES,
-    "exploitation": misp_store.VEA_EXPLOITATION,
-    "tlp": TLP_LEVELS,
-    "audience": misp_store.STAKEHOLDER_ROLES,
-}
-_BRIEFING_FILTERS = {
-    "review_state": misp_store.BRIEFING_REVIEW_STATES,
-    "tlp": TLP_LEVELS,
 }
 
 
@@ -269,20 +277,6 @@ def _der_json(der):
         source_event_uuids=der.source_event_uuids, linked_pir_uuid=der.linked_pir_uuid)
 
 
-def _fia_json(fia):
-    return _product_json(fia, fia_id=fia.fia_id, summary=fia.summary, audience=_audience_list(fia))
-
-
-def _vea_json(vea):
-    return _product_json(vea, vea_id=vea.vea_id, cve_id=vea.cve_id, cvss=vea.cvss,
-                         exploitation=misp_store.vea_exploitation(vea), summary=vea.summary,
-                         audience=_audience_list(vea))
-
-
-def _briefing_json(briefing):
-    return _product_json(briefing, date=briefing.date, story_count=briefing.story_count, summary=briefing.summary)
-
-
 def _as_stored(uuid, der_id):
     """The request as MISP has it after a write. The write went through, so a
     failed read is not an error: the caller gets what it needs to ask again."""
@@ -293,7 +287,8 @@ def _as_stored(uuid, der_id):
 def _listed(name, list_products, filters, as_json):
     """A page of a list, filtered as its page in zsazsa filters it."""
     chosen = _chosen(filters)
-    return _page(name, matching(_every(name, list_products), misp_store.product_filters(**chosen)), as_json)
+    products = matching(_every(name, list_products), misp_store.product_filters(**chosen))
+    return _page(name, products, as_json, tlp=lambda product: product.tlp)
 
 
 def _chosen(filters):
@@ -310,12 +305,24 @@ def _every(name, list_records):
         abort(503, f"MISP could not list the {name}. Try again shortly.")
 
 
-def _page(name, records, as_json):
+def _page(name, records, as_json, tlp=None):
+    """A page of ``records``. With ``tlp``, which reads the TLP of one, those
+    above API_MAX_TLP are left out and counted."""
     page = _positive_int("page", 1)
     limit = min(_positive_int("limit", _PAGE_LIMIT), _PAGE_LIMIT)
     start = (page - 1) * limit
-    return jsonify({name: [as_json(r) for r in records[start:start + limit]],
-                    "page": page, "limit": limit, "total": len(records)})
+    shown = [r for r in records if handed_out(tlp(r))] if tlp else records
+    answer = {name: [as_json(r) for r in shown[start:start + limit]], "page": page, "limit": limit,
+              "total": len(shown)}
+    if tlp:
+        answer["withheld_above_tlp"] = len(records) - len(shown)
+    return jsonify(answer)
+
+
+def _refuse_above_ceiling(tlp):
+    if not handed_out(tlp):
+        abort(422, f"tlp: the API hands out up to TLP:{tlp_ceiling().upper()}, so a request cannot be "
+                   f"TLP:{(tlp or 'amber').upper()} through it.")
 
 
 def _positive_int(name, default):
@@ -350,6 +357,7 @@ def create_request():
     data = _fields(creating=True)
     if not data.get("title"):
         abort(422, "title is required.")
+    _refuse_above_ceiling(data.get("tlp", ""))
     try:
         uuid, der_id = misp_store.create_der(data)
     except RuntimeError as exc:
@@ -366,8 +374,8 @@ def list_requests():
 @bp.route("/detection-engineering/requests/<uuid:uuid>", methods=["GET"])
 def get_request(uuid):
     der = misp_store.get_der(str(uuid))
-    # One that is not there and one the key cannot see are the same to a caller.
-    if der is None:
+    # One that is not there and one the key or API_MAX_TLP cannot see are the same to a caller.
+    if der is None or not handed_out(der.tlp):
         abort(404, "No such detection engineering request.")
     return jsonify(_der_json(der))
 
@@ -376,12 +384,15 @@ def get_request(uuid):
 def update_request(uuid):
     _refuse_unless_can_write()
     changes = _fields(creating=False)
+    if "tlp" in changes:
+        _refuse_above_ceiling(changes["tlp"])
     # Sent back to review or to the drafts, a rejected request loses its
     # reason, as it does when it is saved on the edit page.
     if "review_state" in changes:
         changes["rejection_reason"] = ""
     try:
-        der = misp_store.change_der(str(uuid), changes, refuse_published=True)
+        der = misp_store.change_der(str(uuid), changes, refuse_published=True,
+                                    hidden=lambda der: not handed_out(der.tlp))
     except ValueError as exc:
         abort(409, str(exc))
     except RuntimeError as exc:
@@ -391,20 +402,3 @@ def update_request(uuid):
     if changes:
         audit.record("update", "detection_eng", entity_id=der.uuid, entity_label=der.der_id, details="api")
     return jsonify(_der_json(der))
-
-
-# ── Lists of the other products ───────────────────────────────────────────────
-
-@bp.route("/flash-intel-alerts")
-def list_flash_intel_alerts():
-    return _listed("alerts", misp_store.list_fias, _FIA_FILTERS, _fia_json)
-
-
-@bp.route("/vulnerability-advisories")
-def list_vulnerability_advisories():
-    return _listed("advisories", misp_store.list_veas, _VEA_FILTERS, _vea_json)
-
-
-@bp.route("/daily-briefings")
-def list_daily_briefings():
-    return _listed("briefings", misp_store.list_briefings, _BRIEFING_FILTERS, _briefing_json)

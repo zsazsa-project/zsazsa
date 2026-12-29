@@ -522,7 +522,7 @@ With the [API](API.md) switched on, under Settings, Connections, API, the client
 
 The server makes these calls to zsazsa's API on the same host, with the analyst's own key. The checks are those of the API, and the key's role needs **Add**, **Modify Org** and **Tagger** to change anything. It finds the API at `ZSAZSA_BIND` and `ZSAZSA_PORT`, or else at 127.0.0.1 and `PORT`, so set those two variables for the server as well when the web app runs with them. Sending a notification to the stakeholders stays with zsazsa's pages and the API.
 
-A requirement has no TLP and counts as TLP:AMBER, so these tools refuse when `MCP_MAX_TLP` is lower. `requirement_matches` leaves out the events above `MCP_MAX_TLP` and those of MISP servers whose "Analyse its events" is off.
+A requirement has no TLP and counts as TLP:AMBER, so these tools refuse when `MCP_MAX_TLP` or the API's `API_MAX_TLP` is lower. `requirement_matches` leaves out the events above `MCP_MAX_TLP` and those of MISP servers whose "Analyse its events" is off.
 
 ### Who may ask, and what they see
 
@@ -615,6 +615,7 @@ The **asset database** is a CSV file of `"Supplier","Product","Version"` rows (u
 | `RULEZET_ENABLED` | Whether the Rulezet integration is on (on) |
 | `RULEZET_URL` | Base URL of a [Rulezet](https://rulezet.org) instance, searched by CVE or ATT&CK technique and used to validate a detection request's draft rule. Empty disables it |
 | `API_ENABLED` | Whether the [API](API.md) is on (off) |
+| `API_MAX_TLP` | The most restrictive TLP the API hands out: `clear`, `green`, `amber`, `amber+strict` (default) or `red`. PIRs, GIRs and stakeholders count as `amber` |
 | `ASSET_INVENTORY_ENABLED` | Only make an advisory for a CVE in a product of the asset inventory |
 | `ASSET_INVENTORY_FILE` | The asset inventory CSV file |
 | `ASSET_INVENTORY_REFRESH_MINUTES` | How often the file is read again |

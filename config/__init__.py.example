@@ -98,8 +98,11 @@ RULEZET_URL = ''
 
 # The API under /api/v1, for other tools to work with zsazsa (see API.md). A
 # tool signs in with the MISP API key of its own user, in the same organisation
-# as MISP_WEBAPP_KEY.
+# as MISP_WEBAPP_KEY. API_MAX_TLP is the most restrictive TLP it hands out:
+# clear, green, amber, amber+strict or red. PIRs, GIRs and stakeholders count
+# as amber.
 API_ENABLED = False
+API_MAX_TLP = 'amber+strict'
 
 # Additional MISP servers queried by the data-collection page.
 MISP_SERVERS = []

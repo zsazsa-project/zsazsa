@@ -92,6 +92,12 @@ class ConfigSave(unittest.TestCase):
         self.client.post("/config", data={**self.full_form(), "MCP_MAX_TLP": "purple"})
         self.assertEqual(self.saved()["MCP_MAX_TLP"], "amber")
 
+    def test_the_api_tlp_ceiling_is_saved_and_one_that_names_no_level_is_its_default(self):
+        for posted, saved in (("GREEN", "green"), ("purple", "amber+strict")):
+            with self.subTest(posted):
+                self.client.post("/config", data={**self.full_form(), "API_MAX_TLP": posted})
+                self.assertEqual(self.saved()["API_MAX_TLP"], saved)
+
     def test_a_post_missing_the_credentials_keeps_them(self):
         before = self.saved()
         form = self.full_form()

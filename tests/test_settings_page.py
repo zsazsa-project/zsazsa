@@ -116,6 +116,13 @@ class TabLayout(unittest.TestCase):
         options = card.find("select", attrs={"name": "MCP_MAX_TLP"}).find_all("option")
         self.assertEqual([o["value"] for o in options], TLP_LEVELS)
 
+    def test_the_api_has_its_switch_and_every_tlp_level(self):
+        card = self.page.find(id="tab-connections").find(id="connections-api")
+        self.assertTrue(card.find("input", attrs={"name": "API_ENABLED", "type": "checkbox"}))
+        options = card.find("select", attrs={"name": "API_MAX_TLP"}).find_all("option")
+        self.assertEqual([o["value"] for o in options], TLP_LEVELS)
+        self.assertEqual([o["value"] for o in options if "(default)" in o.text], ["amber+strict"])
+
 
 class NamedLists(unittest.TestCase):
     """The threat actor types and the story kinds are laid out as the product

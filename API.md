@@ -8,6 +8,8 @@ zsazsa describes the API in OpenAPI at `/api/v1/openapi.json`, and `/api/v1/docs
 
 The API is off until a site admin switches it on, under Settings > Connections > API (`API_ENABLED`).
 
+The same card sets the most restrictive TLP it hands out (`API_MAX_TLP`), TLP:AMBER+STRICT by default. A product, or a collected event a PIR or GIR matches, above it is left out of a list and counted in `withheld_above_tlp`, and is a `404` when it is asked for. A detection engineering request cannot be created or changed to a TLP above it. PIRs, GIRs and stakeholders have no TLP and count as TLP:AMBER, so below that their calls are a `403`, and the MCP server's PIR and GIR tools, which go through the API, stop working too.
+
 ## Signing in
 
 A tool sends the MISP API key of its own user in the `Authorization` header. zsazsa asks MISP who the key belongs to on every call, and makes each MISP call for it with that key: MISP decides what the tool may see and change, and the audit log names its user. That user has to be in the organisation of the key zsazsa stores its records with (`MISP_WEBAPP_KEY`).
@@ -26,8 +28,8 @@ An error comes back as JSON, with a code and a message that names the field when
 |---|---|
 | `400` | The body is not a JSON object |
 | `401` | No key, or one MISP refuses |
-| `403` | The key's user is in another organisation, its role lacks a permission above, or the key is read-only |
-| `404` | The record is not there, or the key cannot see it |
+| `403` | The key's user is in another organisation, its role lacks a permission above, the key is read-only, or the API hands out less than TLP:AMBER for a PIR, GIR or stakeholder |
+| `404` | The record is not there, the key cannot see it, or it is above `API_MAX_TLP` |
 | `409` | The record cannot be changed as asked, such as a published request, a PIR that is rejected or a stakeholder that owns a requirement |
 | `422` | A field that cannot be set, or a value that is not valid, in the body or in a filter |
 | `500` | Something went wrong in zsazsa; its log has the details |
@@ -119,17 +121,24 @@ A stakeholder needs a `name`. The other fields are `stakeholder_type`, `role`, `
 
 A value that does not exist is a `422`, unless the stakeholder already has it. A stakeholder that comes back also has `uuid`, `organization_name`, its `quadrant` on the stakeholder matrix, the ids of the records it `owns`, `created_at` and `misp_url`.
 
-## Alerts, advisories and briefings
+## Products
 
-These can be listed, for now. Each list is newest first, filters as its page in zsazsa does, and pages with `page` and `limit`, 100 at most. A key that cannot write can list.
+The daily briefings, flash intel alerts, vulnerability advisories, threat actor profiles, campaign profiles and indicator feeds can be listed and read one by one. Each list is in the order of its page in zsazsa: newest first, except the threat actor profiles, by their id, and the indicator feeds, by name. It filters as that page does and pages with `page` and `limit`, 100 at most. A key that cannot write can list and read.
 
-| Call | Filters | Each has |
+| List | Filters | Each has |
 |---|---|---|
+| `GET /daily-briefings` | `review_state`, `tlp` | `date`, `story_count`, `summary` |
 | `GET /flash-intel-alerts` | `review_state`, `tlp`, `audience` | `fia_id`, `summary`, `audience` |
 | `GET /vulnerability-advisories` | `review_state`, `exploitation`, `tlp`, `audience` | `vea_id`, `cve_id`, `cvss`, `exploitation`, `summary`, `audience` |
-| `GET /daily-briefings` | `review_state`, `tlp` | `date`, `story_count`, `summary` |
+| `GET /threat-actor-profiles` | `status`, `tlp`, `audience` | `tap_id`, `status`, `summary`, `threat_actors`, `audience` |
+| `GET /campaign-profiles` | `review_state`, `status`, `tlp`, `audience` | `cp_id`, `status`, `attributed_to`, `executive_summary`, `audience` |
+| `GET /indicator-feeds` | `caching`, `tlp`, `audience` | `feed_id`, `name`, `description`, `caching`, `audience` |
 
-Each also has `uuid`, `title`, `review_state`, `tlp`, `creator`, `approved_by`, `published`, `published_at`, `created_at` and `misp_url`.
+Each also has `uuid`, `title` (`name` for a feed), `tlp`, `creator`, `created_at` and `misp_url`. All but the feeds have `published` and `published_at`, and all but the feeds and the threat actor profiles `review_state` and `approved_by`. A threat actor profile is `Draft` or `Published` in its `status`, and a campaign's `status` is what the campaign itself is doing.
+
+`GET /<list>/<uuid>` reads one, with what its page shows besides: the stories of a briefing, the notes of a threat actor profile, the sources, context, indicators and vulnerabilities of a campaign profile, and the query of a feed. A campaign profile leaves out the elements and indicators the analyst left out. A feed comes without its token, which opens its public URL to anyone who has it. `/api/v1/docs` lists the fields of each.
+
+zsazsa returns what MISP lets the key see up to `API_MAX_TLP`, drafts and rejected products included, as its pages show them. Each product has its `tlp`, and a tool that passes a product on applies it, as zsazsa does when it delivers one.
 
 ## Trying it out
 
@@ -203,6 +212,23 @@ curl -s -H "Authorization: $KEY" "$ZSAZSA/api/v1/pirs/markdown" > pirs.md
 
 jq -Rs '{markdown: .}' pirs.md | curl -s -X POST "$OTHER_ZSAZSA/api/v1/pirs/markdown" \
      -H "Authorization: $OTHER_KEY" -H "Content-Type: application/json" -d @-
+```
+
+Read the newest approved flash intel alert:
+
+```sh
+FIA=$(curl -s -H "Authorization: $KEY" \
+     "$ZSAZSA/api/v1/flash-intel-alerts?review_state=approved&limit=1" | jq -r '.alerts[0].uuid')
+
+curl -s -H "Authorization: $KEY" "$ZSAZSA/api/v1/flash-intel-alerts/$FIA" \
+  | jq '{fia_id, title, tlp, action_required, actions_immediate}'
+```
+
+List the indicators of a campaign profile that are set for detection, with their type:
+
+```sh
+curl -s -H "Authorization: $KEY" "$ZSAZSA/api/v1/campaign-profiles/$CAMPAIGN" \
+  | jq -r '.indicators[] | select(.to_ids) | "\(.type)  \(.value)"'
 ```
 
 Create a request in Python, then send it for review:
