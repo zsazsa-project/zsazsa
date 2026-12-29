@@ -1,8 +1,9 @@
-"""The calls the MCP server makes to zsazsa's own API, for the PIRs and GIRs.
+"""The calls the MCP server makes to zsazsa's own API, for the records it writes.
 
-The API is asked rather than the store, so a requirement made from an AI client
+The API is asked rather than the store, so a record made from an AI client
 passes the same checks and permissions as one from any other tool, and the web
-application, a process of its own, starts matching events against it at once.
+application, a process of its own, starts matching events against a new
+requirement at once.
 The calls are signed with the analyst's own key and go to the web application
 on this host, at the address and port run_webapp.py listens on.
 """
@@ -35,7 +36,8 @@ def _address() -> str:
 def call(method: str, path: str, body: dict | None = None, **query) -> dict:
     """The API's JSON answer to a call. An export is text, and comes back as {"markdown": text}."""
     if not getattr(config, "API_ENABLED", False):
-        raise ApiError("The API is switched off in zsazsa, under Settings, Connections, API. Requirements need it.")
+        raise ApiError("The API is switched off in zsazsa, under Settings, Connections, API. "
+                       "This tool needs it; only the searches work without.")
     try:
         with requests.Session() as session:
             # The call stays on this host, so no proxy from the environment.
