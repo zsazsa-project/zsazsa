@@ -11,13 +11,14 @@ nothing but the description. API.md documents it.
 
 API_MAX_TLP is the most restrictive TLP it hands out. A product or a collected
 event above it is left out of a list and counted, and is not there when it is
-asked for. PIRs, GIRs and stakeholders have no TLP and count as TLP:AMBER.
+asked for. PIRs, GIRs and stakeholders have no TLP and count as TLP:AMBER, and
+an RFI at least as that.
 
 It has detection engineering requests (create, list, read and update).
 Approval, publishing, delivery, the engineering status, source events and the
 linked PIR stay with the web pages. On the same blueprint, the stakeholders are
-in api_v1_stakeholders.py, the PIRs and GIRs in api_v1_requirements.py and the
-other products in api_v1_products.py.
+in api_v1_stakeholders.py, the PIRs and GIRs in api_v1_requirements.py, the
+RFIs in api_v1_rfis.py and the other products in api_v1_products.py.
 """
 
 import json
@@ -47,9 +48,11 @@ _WRITE_PERMISSIONS = ("perm_add", "perm_modify_org", "perm_tagger")
 
 _PAGE_LIMIT = 100
 
-# The records of these have no TLP, and count as TLP:AMBER, as for the MCP server.
+# The records of these have no TLP, and count as TLP:AMBER, as for the MCP
+# server. An RFI has its own TLP as well, which can be stricter.
 _AMBER_MODULES = (
     "webapp.routes.api_v1_requirements",
+    "webapp.routes.api_v1_rfis",
     "webapp.routes.api_v1_stakeholders",
 )
 
@@ -114,7 +117,7 @@ def _authenticate():
     g._webapp_misp = PyMISP(config.MISP_WEBAPP_URL, key, config.MISP_WEBAPP_VERIFYCERT,
                             timeout=misp_store.HTTP_TIMEOUT)
     if current_app.view_functions[request.endpoint].__module__ in _AMBER_MODULES and not handed_out("amber"):
-        abort(403, f"PIRs, GIRs and stakeholders count as TLP:AMBER, which is above the "
+        abort(403, f"PIRs, GIRs, RFIs and stakeholders count as TLP:AMBER, which is above the "
                    f"TLP:{tlp_ceiling().upper()} the API hands out.")
 
 

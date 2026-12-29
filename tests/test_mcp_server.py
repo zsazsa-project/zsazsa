@@ -626,13 +626,14 @@ class Tools(unittest.TestCase):
         self.assertEqual({name for name, hints in tools.items() if hints.read_only_hint},
                          {"get_record", "period_overview", "resolve_entity", "search_products", "search_stories",
                           "requirement_options", "find_scope_values", "list_requirements", "get_requirement",
-                          "requirement_matches", "export_requirements", "stakeholder_options", "list_stakeholders",
-                          "get_stakeholder", "export_stakeholders"})
-        changes = {"update_pir", "update_gir", "triage_pir", "delete_requirement", "update_stakeholder",
+                          "requirement_matches", "export_requirements", "rfi_options", "list_rfis", "get_rfi",
+                          "stakeholder_options", "list_stakeholders", "get_stakeholder", "export_stakeholders"})
+        changes = {"update_pir", "update_gir", "triage_pir", "delete_requirement", "update_rfi", "triage_rfi",
+                   "delete_rfi", "update_stakeholder",
                    "delete_stakeholder", "update_detection_request", "update_campaign_profile",
                    "remove_campaign_source", "update_threat_actor_profile", "delete_product"}
         self.assertEqual({name for name, hints in tools.items() if not hints.read_only_hint},
-                         {"create_pir", "create_gir", "import_requirements", "create_stakeholder",
+                         {"create_pir", "create_gir", "import_requirements", "create_rfi", "create_stakeholder",
                           "create_detection_request", "create_campaign_profile", "add_campaign_sources",
                           "create_threat_actor_profile", *changes})
         self.assertEqual({name for name, hints in tools.items() if hints.destructive_hint}, changes)

@@ -52,6 +52,11 @@ def _sla_label(state, days):
     return {"red": "Overdue", "amber": "Due soon", "green": "On track", "done": "Done"}[state]
 
 
+def sla_of(rfi) -> str:
+    """The SLA state of an RFI, as the bar above the list names it."""
+    return _sla_label(*_sla_status(rfi))
+
+
 def _output_formats(form):
     formats = form.getlist("output_format_item")
     tlps = form.getlist("output_format_tlp")
@@ -85,12 +90,14 @@ def _form_data(form, rfi_id):
     }
 
 
-def _suggested_due_date(priority):
+def suggested_due_date(priority):
     days = misp_store.RFI_SLA_DAYS.get(priority, 5)
     return (date.today() + timedelta(days=days)).isoformat()
 
 
-def _rfi_data_from_store(rfi, status: str | None = None) -> dict:
+def rfi_data(rfi, status: str | None = None) -> dict:
+    """The RFI as update_rfi() takes it. The triage fields are left out, and
+    update_rfi() keeps them as stored."""
     return {
         "rfi_id": rfi.rfi_id,
         "question": rfi.question,
@@ -126,7 +133,7 @@ def _rfi_notify_recipients(rfi):
     return []
 
 
-def _sort_rfis(rfis, sort, direction):
+def sort_rfis(rfis, sort, direction):
     keys = {
         "id": lambda r: r.rfi_id,
         "question": lambda r: (r.question or "").lower(),
@@ -140,6 +147,22 @@ def _sort_rfis(rfis, sort, direction):
     return rfis
 
 
+def rfi_filters(status="", priority="", sla="", closed=False):
+    """The tests of the list's filters, for webapp.utils.matching. Closed RFIs
+    are done with, so they are left out unless ``closed`` or their status is
+    asked for."""
+    tests = {}
+    if status:
+        tests["status"] = lambda r: r.status == status
+    if priority:
+        tests["priority"] = lambda r: r.priority == priority
+    if sla:
+        tests["sla"] = lambda r: sla_of(r) == sla
+    if not status and not closed:
+        tests["closed"] = lambda r: r.status != "Closed"
+    return tests
+
+
 @bp.route("/")
 def rfi_list():
     all_rfis = misp_store.list_rfis()
@@ -148,21 +171,10 @@ def rfi_list():
     status_filter = (request.args.get("status") or "").strip()
     priority_filter = (request.args.get("priority") or "").strip()
     sla_filter = (request.args.get("sla") or "").strip()
-    # Closed RFIs are done with, so the list leaves them out until asked for
-    # them, or for their status.
     show_closed = request.args.get("closed") == "1"
     hide_closed = not status_filter and not show_closed
-
-    tests = {}
-    if status_filter:
-        tests["status"] = lambda r: r.status == status_filter
-    if priority_filter:
-        tests["priority"] = lambda r: r.priority == priority_filter
-    if sla_filter:
-        tests["sla"] = lambda r: sla[r.id] == sla_filter
-    if hide_closed:
-        tests["closed"] = lambda r: r.status != "Closed"
-    rfis = _sort_rfis(matching(all_rfis, tests), request.args.get("sort"), request.args.get("dir"))
+    tests = rfi_filters(status_filter, priority_filter, sla_filter, show_closed)
+    rfis = sort_rfis(matching(all_rfis, tests), request.args.get("sort"), request.args.get("dir"))
     return render_template(
         "rfi/list.html",
         rfis=rfis,
@@ -199,7 +211,7 @@ def rfi_new():
             if owner:
                 data["owner_name"] = owner.name
         if not data.get("due_date"):
-            data["due_date"] = _suggested_due_date(data["priority"])
+            data["due_date"] = suggested_due_date(data["priority"])
         try:
             uuid = misp_store.create_rfi(data)
             rfi_id = data["rfi_id"]
@@ -272,7 +284,7 @@ def rfi_response(id):
     if rfi.status == "New":
         flash("Triage this RFI before recording a response.", "warning")
         return redirect(url_for("rfi.rfi_detail", id=id))
-    data = _rfi_data_from_store(rfi)
+    data = rfi_data(rfi)
     try:
         data["output_format_list"] = _output_formats(request.form)
         data["response"] = request.form.get("response", "")
@@ -290,7 +302,7 @@ def rfi_feedback(id):
     rfi = misp_store.get_rfi(id)
     if rfi is None:
         return "RFI not found", 404
-    data = _rfi_data_from_store(rfi)
+    data = rfi_data(rfi)
     data["feedback_requirement_met"] = request.form.get("feedback_requirement_met", "")
     data["feedback_on_time"] = request.form.get("feedback_on_time", "")
     data["feedback_usefulness"] = request.form.get("feedback_usefulness", "")
@@ -376,40 +388,61 @@ RFI_TRIAGE_CHECKLIST = [
 ]
 
 
+TRIAGE_DECISIONS = ("acknowledge", "reject")
+
+
+def triage_error(rfi, decision, reason) -> str:
+    """Why a triage decision cannot be taken, "" when it can."""
+    if rfi.status != "New":
+        return "This RFI has already been triaged."
+    if decision not in TRIAGE_DECISIONS:
+        return "Select a triage decision."
+    if decision == "reject" and not reason:
+        return "A reason is required to reject an RFI."
+    return ""
+
+
+def take_triage_decision(rfi, decision, reason, checklist, details=None):
+    """Acknowledge the RFI, or reject and close it with the reason as a note."""
+    data = rfi_data(rfi, status="Acknowledged" if decision == "acknowledge" else "Closed")
+    data["triaged_by"] = misp_session.current_user_email()
+    data["triaged_at"] = date.today().isoformat()
+    data["triage_checklist"] = checklist
+    data["rejection_reason"] = reason if decision == "reject" else ""
+    misp_store.update_rfi(rfi.uuid, data)
+    # As a note, so the reason is visible on the RFI.
+    if decision == "reject":
+        misp_store.add_rfi_note(rfi.uuid, "Rejection reason", reason)
+    audit.record("triage", "rfi", entity_id=rfi.uuid, entity_label=rfi.rfi_id, details=details)
+
+
 @bp.route("/<string:id>/triage", methods=["POST"])
 def rfi_triage(id):
     rfi = misp_store.get_rfi(id)
     if rfi is None:
         return "RFI not found", 404
-    if rfi.status != "New":
-        flash("This RFI has already been triaged.", "warning")
-        return redirect(url_for("rfi.rfi_list"))
     decision = request.form.get("decision", "").strip()
-    if decision not in ("acknowledge", "reject"):
-        flash("Select a triage decision.", "warning")
-        return redirect(url_for("rfi.rfi_list"))
     reason = request.form.get("reason", "").strip()
-    if decision == "reject" and not reason:
-        flash("A reason is required to reject an RFI.", "warning")
+    error = triage_error(rfi, decision, reason)
+    if error:
+        flash(error, "warning")
         return redirect(url_for("rfi.rfi_list"))
-
-    data = _rfi_data_from_store(
-        rfi, status="Acknowledged" if decision == "acknowledge" else "Closed"
-    )
-    data["triaged_by"] = misp_session.current_user_email()
-    data["triaged_at"] = date.today().isoformat()
-    data["triage_checklist"] = request.form.getlist("triage_checklist")
-    data["rejection_reason"] = reason if decision == "reject" else ""
     try:
-        misp_store.update_rfi(id, data)
-        # Record the rejection reason as a note so it is visible on the RFI.
-        if decision == "reject":
-            misp_store.add_rfi_note(id, "Rejection reason", reason)
-        audit.record("triage", "rfi", entity_id=id, entity_label=rfi.rfi_id)
+        take_triage_decision(rfi, decision, reason, request.form.getlist("triage_checklist"))
         flash(f"{rfi.rfi_id} {'acknowledged' if decision == 'acknowledge' else 'rejected'}.", "success")
     except Exception as exc:
         flash(f"Could not triage RFI: {exc}", "warning")
     return redirect(url_for("rfi.rfi_list"))
+
+
+def move_error(rfi, status) -> str:
+    """Why an RFI cannot be given this status, "" when it can. New is the
+    untriaged state, which an RFI only leaves through triage."""
+    if rfi.status == "New":
+        return "Triage this RFI before moving it."
+    if status == "New":
+        return "An RFI cannot be moved back to New."
+    return ""
 
 
 @bp.route("/<string:id>/status", methods=["POST"])
@@ -420,11 +453,10 @@ def rfi_status_update(id):
     new_status = request.form.get("status", "").strip()
     if new_status not in RFI_STATUSES:
         return jsonify({"error": "Invalid status"}), 400
-    if rfi.status == "New":
-        return jsonify({"error": "Triage this RFI before moving it."}), 400
-    if new_status == "New":
-        return jsonify({"error": "An RFI cannot be moved back to New."}), 400
-    data = _rfi_data_from_store(rfi, status=new_status)
+    error = move_error(rfi, new_status)
+    if error:
+        return jsonify({"error": error}), 400
+    data = rfi_data(rfi, status=new_status)
     try:
         misp_store.update_rfi(id, data)
         audit.record("update", "rfi", entity_id=id, entity_label=rfi.rfi_id)
@@ -433,17 +465,10 @@ def rfi_status_update(id):
         return jsonify({"error": str(exc)}), 500
 
 
-@bp.route("/<string:id>/notify", methods=["GET", "POST"])
-def rfi_notify(id):
-    rfi = misp_store.get_rfi(id)
-    if rfi is None:
-        return "RFI not found", 404
-    if rfi.status == "New":
-        if request.method == "POST":
-            flash("Triage this RFI before notifying stakeholders.", "warning")
-            return redirect(url_for("rfi.rfi_detail", id=id))
-        return jsonify({"error": "Triage this RFI before notifying stakeholders."}), 400
-    preview_url = url_for("rfi.rfi_detail", id=id, _external=True)
+def notification(rfi) -> tuple:
+    """The notification of an RFI: its text, the page it links to, the
+    stakeholders it goes to, and those left out as not cleared for its TLP."""
+    preview_url = url_for("rfi.rfi_detail", id=rfi.uuid, _external=True)
     today = date.today().strftime('%d-%m-%Y')
     lines = [
         f"# {rfi.rfi_id}: Request for Information",
@@ -469,40 +494,22 @@ def rfi_notify(id):
             lines += [f"*Confidence: {rfi.response_confidence.capitalize()}*", ""]
         lines += [rfi.response]
     lines += ["", "[Open RFI preview](" + preview_url + ")", "", "---", f"*Sent from zsazsa CTI on {today}*"]
-    md = "\n".join(lines)
     recipients = _rfi_notify_recipients(rfi)
     # The response is intelligence under the RFI's TLP: like a product, it only
     # reaches a stakeholder cleared for it.
     blocked = [s for s in recipients
                if rfi.response and not misp_store._tlp_cleared(s.tlp_clearance, rfi.deliverable_tlp)]
-    recipients = [s for s in recipients if s not in blocked]
+    return "\n".join(lines), preview_url, [s for s in recipients if s not in blocked], blocked
 
+
+def notification_preview(rfi, prepared=None) -> dict:
+    """Who the notification goes to, and its text. ``prepared`` is what
+    notification() returned, when the caller has it already."""
     from notifier import dispatcher
 
-    if request.method == "POST":
-        # Sending the response takes the same right as delivering a product.
-        if rfi.response and not misp_session.current_user_can_publish():
-            flash(misp_session.publish_denied_message("send the response to an RFI"), "warning")
-            return redirect(url_for("rfi.rfi_detail", id=id))
-        try:
-            message_md = request.form.get("markdown", "").strip() or md
-            notify_jobs.start_preview(
-                "notify-rfi",
-                f"{rfi.rfi_id} notification",
-                lambda: dispatcher.send_rfi_preview(
-                    rfi, preview_url=preview_url, markdown=message_md, stakeholders=recipients),
-                entity_type="rfi",
-                entity_id=id,
-                entity_label=rfi.rfi_id,
-                user=misp_session.current_user_email(),
-            )
-            flash("Notification is being sent in the background; the job badge reports the result.", "info")
-        except Exception as exc:
-            logger.exception("RFI notify failed: rfi=%s", rfi.rfi_id)
-            flash(f"Could not start the notification: {exc}", "warning")
-        return redirect(url_for("rfi.rfi_detail", id=id))
+    md, preview_url, recipients, blocked = prepared or notification(rfi)
     diagnostics = dispatcher.describe_delivery(recipients)
-    return jsonify({
+    return {
         "markdown": md,
         "preview_url": preview_url,
         "recipient_count": diagnostics["recipients"],
@@ -511,7 +518,50 @@ def rfi_notify(id):
         "channels_by_type": diagnostics["channels_by_type"],
         "not_cleared": (f"{blocked[0].name} is not cleared for TLP:{(rfi.deliverable_tlp or 'amber').upper()}"
                         if blocked else ""),
-    })
+    }
+
+
+def send_notification(rfi, markdown="", prepared=None):
+    """Send the notification in the background, with ``markdown`` in place of its
+    text when given. ``prepared`` is as for notification_preview()."""
+    from notifier import dispatcher
+
+    md, preview_url, recipients, _blocked = prepared or notification(rfi)
+    notify_jobs.start_preview(
+        "notify-rfi",
+        f"{rfi.rfi_id} notification",
+        lambda: dispatcher.send_rfi_preview(rfi, preview_url=preview_url, markdown=markdown or md,
+                                            stakeholders=recipients),
+        entity_type="rfi",
+        entity_id=rfi.uuid,
+        entity_label=rfi.rfi_id,
+        user=misp_session.current_user_email(),
+    )
+
+
+@bp.route("/<string:id>/notify", methods=["GET", "POST"])
+def rfi_notify(id):
+    rfi = misp_store.get_rfi(id)
+    if rfi is None:
+        return "RFI not found", 404
+    if rfi.status == "New":
+        if request.method == "POST":
+            flash("Triage this RFI before notifying stakeholders.", "warning")
+            return redirect(url_for("rfi.rfi_detail", id=id))
+        return jsonify({"error": "Triage this RFI before notifying stakeholders."}), 400
+    if request.method == "GET":
+        return jsonify(notification_preview(rfi))
+    # Sending the response takes the same right as delivering a product.
+    if rfi.response and not misp_session.current_user_can_publish():
+        flash(misp_session.publish_denied_message("send the response to an RFI"), "warning")
+        return redirect(url_for("rfi.rfi_detail", id=id))
+    try:
+        send_notification(rfi, request.form.get("markdown", "").strip())
+        flash("Notification is being sent in the background; the job badge reports the result.", "info")
+    except Exception as exc:
+        logger.exception("RFI notify failed: rfi=%s", rfi.rfi_id)
+        flash(f"Could not start the notification: {exc}", "warning")
+    return redirect(url_for("rfi.rfi_detail", id=id))
 
 
 def _is_ajax():

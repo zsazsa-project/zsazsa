@@ -1,6 +1,6 @@
 """The MCP server: zsazsa's products and collected stories for an analyst's AI
-client, and its PIRs, GIRs, stakeholders and some of its products, which it
-can also create and change.
+client, and its PIRs, GIRs, RFIs, stakeholders and some of its products, which
+it can also create and change.
 
 Each tool call first checks that the server is switched on and establishes
 who is asking (mcp_server.access), then runs the retrieval in
@@ -74,6 +74,15 @@ wanted. So compare it with the analyser block of requirement_options and tell th
 analyst when a product they want is switched off there, or when the PIR's priority is \
 below alert_min_priority, as such a PIR gives no alert. Ask before deleting, as a \
 delete cannot be undone.
+
+The RFI tools work on the requests for information: a question someone asked the \
+CTI team, due by a date that follows from its priority. Create, change, triage or \
+delete one only when the analyst asks for it. Call rfi_options before filling one in. \
+A new RFI is New until triage_rfi acknowledges or rejects it. Only then can update_rfi \
+record its response and move its status on, to In Progress, Delivered and Closed. An \
+RFI has the TLP of its output formats: handle its response accordingly. Sending the \
+response to its owner stays with zsazsa's pages: tell the analyst so after recording \
+one. Ask before deleting, as a delete cannot be undone.
 
 The stakeholder tools work on the people and teams zsazsa's products are for. Their \
 contact details are personal data: pass them on only as far as the analyst asks. \
@@ -286,8 +295,8 @@ class GirChanges(NewGir, total=False):
 def _call(method: str, path: str, body: dict | None = None, **query) -> dict:
     # A requirement or a stakeholder has no TLP, and counts as amber like an event without one.
     if not access.allowed("amber"):
-        raise api.ApiError("PIRs, GIRs and stakeholders count as TLP:AMBER, which is above the TLP this server may "
-                           "hand out.")
+        raise api.ApiError("PIRs, GIRs, RFIs and stakeholders count as TLP:AMBER, which is above the TLP this "
+                           "server may hand out.")
     return api.call(method, path, body, **query)
 
 
@@ -443,6 +452,141 @@ def triage_pir(uuid: str, decision: Literal["acknowledged", "approved", "rejecte
 def delete_requirement(kind: Kind, uuid: str) -> dict:
     """Delete a PIR or GIR for good. Confirm with the analyst first, naming the requirement."""
     return _amber_record("delete_requirement", {"kind": kind, "uuid": uuid}, "DELETE", _record_path(kind, uuid))
+
+
+# ── RFIs ─────────────────────────────────────────────────────────────────────
+
+class OutputFormat(TypedDict):
+    __pydantic_config__ = ConfigDict(extra="forbid")
+
+    format: str
+    tlp: str
+
+
+class NewRfi(TypedDict, total=False):
+    __pydantic_config__ = ConfigDict(extra="forbid")
+
+    question: str
+    context: str
+    requester_name: str
+    requester_team: str
+    owner_uuid: str
+    owner_name: str
+    priority: str
+    assigned_analyst: str
+    due_date: str
+    linked_pir_uuid: str
+    linked_gir_uuid: str
+    output_format_list: list[OutputFormat]
+
+
+class RfiChanges(NewRfi, total=False):
+    status: str
+    triage_checklist: list[str]
+    response: str
+    response_confidence: str
+    feedback_requirement_met: str
+    feedback_on_time: str
+    feedback_usefulness: str
+    feedback_suggestions: str
+
+
+def _rfi_path(uuid: str) -> str:
+    return f"/rfis/{_uuid(uuid)}"
+
+
+def _rfi(tool: str, arguments: dict, method: str, uuid: str = "", rest: str = "", body: dict | None = None) -> dict:
+    """A call that writes the RFI ``uuid``, or a new one. An RFI has the TLP of
+    its output formats, so the server gives none a TLP above its ceiling and
+    leaves one above it alone, answering as the API does for one that is not
+    there."""
+    path = _rfi_path(uuid) if uuid else "/rfis"
+
+    def work():
+        # A value that is no TLP level is the API's to refuse, with what it can be.
+        for entry in (body or {}).get("output_format_list", []):
+            if entry["tlp"] in TLP_LEVELS and not access.allowed(entry["tlp"]):
+                raise api.ApiError(f"TLP:{entry['tlp'].upper()} is above the TLP this server may hand out.")
+        if uuid and not access.allowed(_call("GET", path)["tlp"]):
+            raise api.ApiError("No such RFI.")
+        return _call(method, path + rest, body)
+    return _run(tool, arguments, work)
+
+
+def rfi_options() -> dict:
+    """What the fields of an RFI can be given: the priorities and the days of their SLA, the statuses, the points
+    of the triage checklist, the confidence of a response, the answers of the feedback, the product types and TLP
+    levels of output_format_list, the registered stakeholders, the active PIRs and the GIRs. Call it before creating
+    or changing one."""
+    return _amber_record("rfi_options", {}, "GET", "/rfis/options")
+
+
+def list_rfis(status: str = "", priority: str = "", sla: str = "", include_closed: bool = False,
+              page: int = 1) -> dict:
+    """List the RFIs, 100 a page, newest first.
+
+    status, priority and sla: values of rfi_options. include_closed: also the closed ones, which are left out
+    otherwise. withheld_above_tlp_ceiling counts those above the TLP this server may hand out; total counts every
+    page before they are left out.
+    """
+    arguments = _given(status=status, priority=priority, sla=sla, include_closed=include_closed, page=page)
+
+    def listed():
+        reply = _call("GET", "/rfis", status=status, priority=priority, sla=sla,
+                      closed="1" if include_closed else "", page=page)
+        shown = [rfi for rfi in reply["rfis"] if access.allowed(rfi["tlp"])]
+        withheld = reply.pop("withheld_above_tlp") + len(reply["rfis"]) - len(shown)
+        return {**reply, "rfis": shown, "withheld_above_tlp_ceiling": withheld}
+    return _run("list_rfis", arguments, listed)
+
+
+def get_rfi(uuid: str) -> dict:
+    """One RFI with all its fields, its notes and the names of its attachments, by its UUID. Its response is
+    under the RFI's TLP."""
+    def read():
+        rfi = _call("GET", _rfi_path(uuid))
+        if not access.allowed(rfi["tlp"]):
+            raise api.ApiError("No such RFI.")
+        return rfi
+    return _run("get_rfi", {"uuid": uuid}, read)
+
+
+def create_rfi(rfi: NewRfi) -> dict:
+    """Create an RFI, a request for information. It is New until triage_rfi acknowledges or rejects it.
+
+    Required: question. priority: High, Medium (default) or Low. due_date: YYYY-MM-DD; without one it gets that of
+    the SLA of its priority. requester_name and requester_team: who asked. owner_uuid for a registered stakeholder,
+    or owner_name, never both: who gets the response. linked_pir_uuid: an active PIR. output_format_list: the
+    products the answer should come in, each with its TLP, as {"format": "Flash intel alert", "tlp": "amber"}.
+    """
+    # The audit log gets the fields, not the request in them.
+    return _rfi("create_rfi", {"fields": sorted(rfi)}, "POST", body=rfi)
+
+
+def update_rfi(uuid: str, changes: RfiChanges) -> dict:
+    """Change the given fields of an RFI and keep the others. A list replaces the stored one, so send all of it.
+
+    response and response_confidence record the answer, once the RFI is triaged. status moves a triaged RFI, e.g.
+    to In Progress, Delivered or Closed, never back to New. The feedback fields record what its owner said of the
+    answer, with the values of rfi_options. Sending the response stays with zsazsa's pages.
+    """
+    return _rfi("update_rfi", {"uuid": uuid, "fields": sorted(changes)}, "PATCH", uuid, body=changes)
+
+
+def triage_rfi(uuid: str, decision: Literal["acknowledge", "reject"], reason: str = "",
+               triage_checklist: list[str] | None = None) -> dict:
+    """Take the triage decision on a New RFI, only when the analyst asked for that decision.
+
+    acknowledge makes it Acknowledged; reject closes it, with the reason, which is then required, as a note.
+    triage_checklist: the keys of the points the analyst confirmed, see rfi_options.
+    """
+    body = _given(decision=decision, reason=reason, triage_checklist=triage_checklist)
+    return _rfi("triage_rfi", {"uuid": uuid, **body}, "POST", uuid, "/triage", body)
+
+
+def delete_rfi(uuid: str) -> dict:
+    """Delete an RFI for good. Confirm with the analyst first, naming it."""
+    return _rfi("delete_rfi", {"uuid": uuid}, "DELETE", uuid)
 
 
 # ── Stakeholders ─────────────────────────────────────────────────────────────
@@ -745,13 +889,14 @@ def build_server() -> MCPServer:
     server = MCPServer("zsazsa", instructions=INSTRUCTIONS)
     for tool in (search_products, search_stories, get_record, period_overview, resolve_entity, requirement_options,
                  find_scope_values, list_requirements, get_requirement, requirement_matches, export_requirements,
-                 stakeholder_options, list_stakeholders, get_stakeholder, export_stakeholders):
+                 rfi_options, list_rfis, get_rfi, stakeholder_options, list_stakeholders, get_stakeholder,
+                 export_stakeholders):
         server.add_tool(tool, annotations=_READ_ONLY)
-    for tool in (create_pir, create_gir, import_requirements, create_stakeholder, create_detection_request,
-                 create_campaign_profile, add_campaign_sources, create_threat_actor_profile):
+    for tool in (create_pir, create_gir, import_requirements, create_rfi, create_stakeholder,
+                 create_detection_request, create_campaign_profile, add_campaign_sources, create_threat_actor_profile):
         server.add_tool(tool, annotations=_ADDS)
-    for tool in (update_pir, update_gir, triage_pir, delete_requirement, update_stakeholder, delete_stakeholder,
-                 update_detection_request, update_campaign_profile, remove_campaign_source,
-                 update_threat_actor_profile, delete_product):
+    for tool in (update_pir, update_gir, triage_pir, delete_requirement, update_rfi, triage_rfi, delete_rfi,
+                 update_stakeholder, delete_stakeholder, update_detection_request, update_campaign_profile,
+                 remove_campaign_source, update_threat_actor_profile, delete_product):
         server.add_tool(tool, annotations=_CHANGES)
     return server

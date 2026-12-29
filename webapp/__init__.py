@@ -250,6 +250,7 @@ def create_app():
     from webapp.routes.api_v1 import bp as api_v1_bp
     from webapp.routes import api_v1_requirements  # noqa: F401 - adds the PIRs and GIRs to api_v1_bp
     from webapp.routes import api_v1_stakeholders  # noqa: F401 - adds the stakeholders to api_v1_bp
+    from webapp.routes import api_v1_rfis  # noqa: F401 - adds the RFIs to api_v1_bp
     from webapp.routes import api_v1_products  # noqa: F401 - adds the products to api_v1_bp
     from webapp.routes import api_v1_campaigns  # noqa: F401 - adds the campaign profile writes to api_v1_bp
     from webapp.routes import api_v1_threat_actor_profiles  # noqa: F401 - adds the threat actor profile writes

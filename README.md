@@ -258,7 +258,7 @@ The AI summarises reports, judges relevance for the analyser, writes briefing st
 
 ### Asking zsazsa from an AI client
 
-zsazsa has an **MCP server** that an AI client such as Claude Desktop, Claude Code or VS Code can use to search what zsazsa holds. An analyst can ask whether there are products on a threat actor, a malware family or a CVE, which stories were collected about it, including the ones that were rejected or dismissed and why, and what was collected and produced in a given month. The client's own model writes the answer; zsazsa only retrieves. With the API on, the client can also manage PIRs, GIRs and stakeholders, and draft detection engineering requests, campaign profiles and threat actor profiles. The server hands out nothing above the TLP set for it. See [MCP server](#mcp-server).
+zsazsa has an **MCP server** that an AI client such as Claude Desktop, Claude Code or VS Code can use to search what zsazsa holds. An analyst can ask whether there are products on a threat actor, a malware family or a CVE, which stories were collected about it, including the ones that were rejected or dismissed and why, and what was collected and produced in a given month. The client's own model writes the answer; zsazsa only retrieves. With the API on, the client can also manage PIRs, GIRs, RFIs and stakeholders, and draft detection engineering requests, campaign profiles and threat actor profiles. The server hands out nothing above the TLP set for it. See [MCP server](#mcp-server).
 
 ### Detection rules from Rulezet
 
@@ -487,7 +487,7 @@ Add a source in the same way, with the parser `Kraven Security`. Kraven Security
 
 ## MCP server
 
-`run_mcp.py` is an [MCP](https://modelcontextprotocol.io) server over stdio. An analyst's AI client starts it and asks it questions; the server answers with records from zsazsa and the client's model writes the answer. With the API on, it can also manage PIRs, GIRs and stakeholders, and draft some of the products. zsazsa makes no LLM call for this.
+`run_mcp.py` is an [MCP](https://modelcontextprotocol.io) server over stdio. An analyst's AI client starts it and asks it questions; the server answers with records from zsazsa and the client's model writes the answer. With the API on, it can also manage PIRs, GIRs, RFIs and stakeholders, and draft some of the products. zsazsa makes no LLM call for this.
 
 It runs on the zsazsa host, because it reads the zsazsa configuration with the keys of every MISP server. A client on another machine starts it over ssh.
 
@@ -523,6 +523,21 @@ With the [API](API.md) switched on, under Settings, Connections, API, the client
 The server makes these calls to zsazsa's API on the same host, with the analyst's own key. The checks are those of the API, and the key's role needs **Add**, **Modify Org** and **Tagger** to change anything. It finds the API at `ZSAZSA_BIND` and `ZSAZSA_PORT`, or else at 127.0.0.1 and `PORT`, so set those two variables for the server as well when the web app runs with them. `ZSAZSA_BIND` has to be an IP address there, because the server does not check the certificate of its own host: it refuses a host name, which could resolve to another machine. Sending a notification to the stakeholders stays with zsazsa's pages and the API.
 
 A requirement has no TLP and counts as TLP:AMBER, so these tools refuse when `MCP_MAX_TLP` or the API's `API_MAX_TLP` is lower. `requirement_matches` leaves out the events above either limit and those of MISP servers whose "Analyse its events" is off.
+
+### RFIs
+
+Through the API as well, the client can take an RFI from its intake to its response.
+
+| Tool | What it does |
+|---|---|
+| `rfi_options` | What the fields can be given: priorities, statuses, the triage checklist, product types, stakeholders, PIRs and GIRs |
+| `list_rfis`, `get_rfi` | The RFIs, with the filters of their page, or one of them in full |
+| `create_rfi` | Creates one, as New |
+| `triage_rfi` | Acknowledges a New RFI, or rejects and closes it with a reason |
+| `update_rfi` | Changes the fields given, and records the response, the status and the feedback once it is triaged |
+| `delete_rfi` | Deletes one for good |
+
+An RFI counts as TLP:AMBER, and has the strictest TLP of its output formats when that is stricter. The server sets no TLP above `MCP_MAX_TLP` on one, and leaves one above it out of a list and alone. Sending the response to its owner stays with zsazsa's pages and the API. The audit log has the names of the fields, not the request or the response in them.
 
 ### Stakeholders and products
 
@@ -631,7 +646,7 @@ The **asset database** is a CSV file of `"Supplier","Product","Version"` rows (u
 | `RULEZET_ENABLED` | Whether the Rulezet integration is on (on) |
 | `RULEZET_URL` | Base URL of a [Rulezet](https://rulezet.org) instance, searched by CVE or ATT&CK technique and used to validate a detection request's draft rule. Empty disables it |
 | `API_ENABLED` | Whether the [API](API.md) is on (off) |
-| `API_MAX_TLP` | The most restrictive TLP the API hands out: `clear`, `green`, `amber`, `amber+strict` (default) or `red`. PIRs, GIRs and stakeholders count as `amber` |
+| `API_MAX_TLP` | The most restrictive TLP the API hands out: `clear`, `green`, `amber`, `amber+strict` (default) or `red`. PIRs, GIRs, RFIs and stakeholders count as `amber` |
 | `ASSET_INVENTORY_ENABLED` | Only make an advisory for a CVE in a product of the asset inventory |
 | `ASSET_INVENTORY_FILE` | The asset inventory CSV file |
 | `ASSET_INVENTORY_REFRESH_MINUTES` | How often the file is read again |

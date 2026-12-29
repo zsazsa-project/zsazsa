@@ -2347,7 +2347,8 @@ def _rfi_ns(event):
         linked_pir_uuid=_obj_attr(obj, "linked-pir-uuid") or "",
         linked_gir_uuid=_obj_attr(obj, "linked-gir-uuid") or "",
         output_format_list=fmt_list,
-        deliverable_tlp=fmt_list[0]["tlp"] if fmt_list else "amber",
+        # The response goes out under the strictest TLP of its formats.
+        deliverable_tlp=strictest_tlp([f["tlp"] for f in fmt_list]) if fmt_list else "amber",
         response=_obj_attr(obj, "response") or "",
         response_confidence=_obj_attr(obj, "response-confidence") or "",
         feedback_requirement_met=_obj_attr(obj, "feedback-requirement-met") or "",

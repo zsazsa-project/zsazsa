@@ -428,9 +428,9 @@
                 {% endfor %}
               </select>
               <div class="form-text">
-                Products and collected events above this level are left out of its answers and only counted. PIRs, GIRs
-                and stakeholders have no TLP and count as TLP:AMBER, so below that the API refuses them, and so do the
-                MCP server's tools for them, which go through the API.
+                Products, RFIs and collected events above this level are left out of its answers and only counted.
+                PIRs, GIRs, RFIs and stakeholders count as TLP:AMBER at least, so below that the API refuses them, and
+                so do the MCP server's tools for them, which go through the API.
               </div>
             </div>
           </div>
@@ -1033,10 +1033,10 @@
               </select>
               <div class="form-text">
                 The MCP server (<code>run_mcp.py</code>) lets an analyst's AI client search zsazsa's products and
-                collected stories and, with the API on under Connections, manage PIRs, GIRs and stakeholders and
+                collected stories and, with the API on under Connections, manage PIRs, GIRs, RFIs and stakeholders and
                 make and change detection engineering requests, campaign profiles and threat actor profiles. Those go
-                through the API and stay within its TLP limit too, and PIRs, GIRs and stakeholders need that limit at
-                TLP:AMBER or above. Switched off, it
+                through the API and stay within its TLP limit too, and PIRs, GIRs, RFIs and stakeholders need that
+                limit at TLP:AMBER or above. Switched off, it
                 refuses every question, also from a client that is already connected. Records above this level are
                 left out of its answers and only counted. Whatever it does return can reach the model the analyst's
                 client uses, so set this to what your organisation allows to go to that model. An event without a TLP

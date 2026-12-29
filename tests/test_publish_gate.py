@@ -432,7 +432,7 @@ class _RfiFixture(_Gate):
     def setUp(self):
         super().setUp()
         self.client = _client(rfi.bp)
-        self.rfi = SimpleNamespace(id=UUID, rfi_id="RFI-00042", status="In Progress", priority="High",
+        self.rfi = SimpleNamespace(id=UUID, uuid=UUID, rfi_id="RFI-00042", status="In Progress", priority="High",
                                    deliverable_tlp="amber", question="Is our sector targeted?", context="",
                                    requester_name="", requester_team="", due_date=None, owner_uuid="", owner_name="",
                                    response="Yes, twice this month.", response_confidence="")
