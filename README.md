@@ -166,7 +166,7 @@ Each profile builds a **Diamond Model** view of the actor across adversary, infr
 
 ![docs/x-threatactorprofile2.png](docs/x-threatactorprofile2.png)
 
-The infrastructure you observed goes in an indicator feed, and a profile can embed one or more of them.
+The infrastructure you observed goes in an indicator feed, and a profile can embed one or more of them. Other tools can create and change draft profiles through the [API](API.md#threat-actor-profiles).
 
 ![docs/x-threatactorprofile3.png](docs/x-threatactorprofile3.png)
 
@@ -180,7 +180,7 @@ The **Overview** has the summary, a chart of when the activity was seen, and the
 
 **Profile** has the written parts: executive summary, scope and scale, primary threat to the organisation, current status, top recommendations and target information. **Build with AI** saves the form and has the AI write the parts ticked under the arrow beside it, citing the sources by number. The empty parts and the AI drafts nobody changed are ticked; tick a part you wrote to have it written again after sources were added or removed. It reads all sources unless you untick some there, and reads more of a source the more relevant it is rated. A part it wrote is marked as an AI draft, and as edited once you change it. **Analysis** says how far the analysis is, Initial, Ongoing or Completed, and is the analysis field of the campaign's event in MISP. **Attributed to** takes threat actors from the galaxies, or a name of your own.
 
-A campaign starts with the TLP of its strictest source and cannot go below it. It is reviewed, approved and sent like the other products. Approving writes the indicators you kept to the campaign's own MISP event. An approved campaign is locked; **Reopen** puts it back to a draft, and approving it again sends it as an update. Flash intel alerts and vulnerability advisories can be linked to it, or started from it with its sources filled in.
+A campaign starts with the TLP of its strictest source and cannot go below it. It is reviewed, approved and sent like the other products. Approving writes the indicators you kept to the campaign's own MISP event. An approved campaign is locked; **Reopen** puts it back to a draft, and approving it again sends it as an update. Flash intel alerts and vulnerability advisories can be linked to it, or started from it with its sources filled in. Other tools can start a campaign, add sources and write the profile through the [API](API.md#campaign-profiles).
 
 **MISP collections** keeps a collection of type Campaign for the campaign on each MISP server its sources come from, as a collection only holds what is on its own server. The **Collection** column on Sources and on Context and indicators has a box per server, in the colour of that server, and everything is ticked to begin with. The tab asks each server what it has, shows the events, context elements and indicators behind each bar, and says whether the collection is in sync. **Create collection** makes it, for your organisation only, and **Sync** adds and takes out what differs. Members other people added in MISP are left alone, and zsazsa never deletes a collection. MISP 2.5 keeps events and galaxy clusters in a collection; indicators and the analysis state need MISP 3, so until then the indicator boxes are kept and wait. A TLP:RED campaign only gets a collection on zsazsa's own MISP. The API key of a collection source needs the `perm_modify` permission for this.
 

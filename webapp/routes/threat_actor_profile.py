@@ -169,20 +169,11 @@ def _recipients_fragment(tlp: str, audience: str):
                            tlp_label=tlp, audience_label=audience)
 
 
-def _validate(data):
-    errors = []
-    if not data["title"]:
-        errors.append("Title is required.")
-    if not data["audience"]:
-        errors.append("Select at least one audience.")
-    return errors
-
-
 @bp.route("/new", methods=["GET", "POST"])
 def new():
     if request.method == "POST":
         data = _form_data(request.form)
-        errors = _validate(data)
+        errors = misp_store.tap_field_errors(data)
         if errors:
             for e in errors:
                 flash(e, "warning")
@@ -280,7 +271,7 @@ def edit(id):
         return redirect(url_for("threat_actor_profile.detail", id=id))
     if request.method == "POST":
         data = _form_data(request.form, tap_id=tap.tap_id)
-        errors = _validate(data)
+        errors = misp_store.tap_field_errors(data)
         if errors:
             for e in errors:
                 flash(e, "warning")

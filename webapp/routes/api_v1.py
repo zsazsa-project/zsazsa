@@ -319,9 +319,9 @@ def _page(name, records, as_json, tlp=None):
     return jsonify(answer)
 
 
-def _refuse_above_ceiling(tlp):
+def _refuse_above_ceiling(tlp, record="a request"):
     if not handed_out(tlp):
-        abort(422, f"tlp: the API hands out up to TLP:{tlp_ceiling().upper()}, so a request cannot be "
+        abort(422, f"tlp: the API hands out up to TLP:{tlp_ceiling().upper()}, so {record} cannot be "
                    f"TLP:{(tlp or 'amber').upper()} through it.")
 
 

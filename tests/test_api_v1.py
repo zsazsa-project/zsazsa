@@ -18,6 +18,7 @@ written.
 """
 
 import json
+import re
 import tempfile
 import threading
 import unittest
@@ -792,8 +793,7 @@ class TheDescription(unittest.TestCase):
              mock.patch.multiple(config, create=True, DB_FILE=f"{tmp}/test.db", LOG_FILE=f"{tmp}/test.log"), \
              mock.patch.object(collection_cache, "start_worker"):
             app = create_app()
-        served = {(str(rule).removeprefix("/api/v1").replace("<uuid:uuid>", "{uuid}")
-                   .replace("<uuid:item>", "{item}"), method.lower())
+        served = {(re.sub(r"<uuid:(\w+)>", r"{\1}", str(rule).removeprefix("/api/v1")), method.lower())
                   for rule in app.url_map.iter_rules() if rule.endpoint.startswith("api_v1.")
                   and rule.endpoint not in ("api_v1.openapi", "api_v1.docs")
                   for method in rule.methods - {"HEAD", "OPTIONS"}}

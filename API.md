@@ -140,6 +140,34 @@ Each also has `uuid`, `title` (`name` for a feed), `tlp`, `creator`, `created_at
 
 zsazsa returns what MISP lets the key see up to `API_MAX_TLP`, drafts and rejected products included, as its pages show them. Each product has its `tlp`, and a tool that passes a product on applies it, as zsazsa does when it delivers one.
 
+### Threat actor profiles
+
+A threat actor profile can be made, changed and deleted as with its form.
+
+| Call | Does |
+|---|---|
+| `POST /threat-actor-profiles` | Creates a draft, `201` with its `Location`. If MISP cannot read it back straight away, the reply has only `uuid` and `tap_id` |
+| `PATCH /threat-actor-profiles/<uuid>` | Changes the fields given and keeps the others, so `{}` changes nothing. A list replaces what is stored |
+| `DELETE /threat-actor-profiles/<uuid>` | Deletes it, `204`. MISP cannot bring it back |
+
+A profile needs a `title` and an `audience`, and is TLP:AMBER unless given. The other fields are those of the form, as `/api/v1/docs` lists them. The galaxy values, such as `threat_actors`, `sectors` and `mitre_attack_techniques`, are tagged on the profile, and one MISP does not know is kept without a tag, as on the form. `actor_types` are the names in `THREAT_ACTOR_TYPES`, `indicator_feeds` the uuids of feeds and `linked_pir_uuid` an active PIR. A published profile is a `409`. Publishing, notifying, the notes and the feedback stay with the pages.
+
+### Campaign profiles
+
+A campaign profile can also be made, changed and deleted, as on its pages.
+
+| Call | Does |
+|---|---|
+| `POST /campaign-profiles` | Creates a draft from a `title` and, if given, the `sources` it starts from, `201` with its `Location`. Their indicators are then read in the background, as on the page |
+| `PATCH /campaign-profiles/<uuid>` | Changes the fields given and keeps the others, so `{}` changes nothing |
+| `DELETE /campaign-profiles/<uuid>` | Deletes it, `204`. MISP cannot bring it back |
+| `POST /campaign-profiles/<uuid>/sources` | Adds the `sources` it does not have yet |
+| `DELETE /campaign-profiles/<uuid>/sources/<event_uuid>` | Takes a source out, with its indicators |
+
+A source is an event on Data collection, `{"event_uuid": "...", "source_id": "..."}`: the `uuid` and `source` in the address of its page there. One that is not on Data collection is a `422`. A tool sets `title`, `status`, `analysis`, `tlp`, `audience`, `attribution`, `attribution_confidence`, `linked_pir_uuid`, `author`, `notes`, the parts of the profile (`executive_summary`, `scope_scale`, `primary_threat`, `current_status`, `recommendations` and `targeting`) and `review_state`, which can be `draft` or `pending-review`. A part the AI drafted stays marked as a draft until it is changed.
+
+A profile is never shared wider than its strictest source, so a `tlp` below that keeps the TLP of the source, and adding a source can raise it. A new profile without sources is TLP:AMBER. A call that would make a profile stricter than `API_MAX_TLP` is a `422`. An approved profile is a `409`: it is reopened on its page first. The elements, the timeline, the AI assessment, approving, publishing and delivering stay with the pages.
+
 ## Trying it out
 
 The quickest way is `/api/v1/docs`: select **Authorize**, paste the key, and use **Try it out** on a call. The examples below do the same from a shell. Set the address zsazsa answers on and the key first:
@@ -169,6 +197,20 @@ List the requests waiting for a review, showing their ID and title (with `jq`):
 curl -s -H "Authorization: $KEY" \
      "$ZSAZSA/api/v1/detection-engineering/requests?review_state=pending-review" \
   | jq -r '.requests[] | "\(.der_id)  \(.title)"'
+```
+
+Make a campaign profile from an event on Data collection, then send it for review once its summary is written:
+
+```sh
+curl -s -X POST "$ZSAZSA/api/v1/campaign-profiles" \
+     -H "Authorization: $KEY" -H "Content-Type: application/json" \
+     -d '{"title": "ARTEX against cloud tenants",
+          "sources": [{"event_uuid": "4d1f2c6e-0b7a-4c39-9f0e-2a6b3c8d5e71", "source_id": "scraper"}]}'
+
+curl -s -X PATCH "$ZSAZSA/api/v1/campaign-profiles/<uuid>" \
+     -H "Authorization: $KEY" -H "Content-Type: application/json" \
+     -d '{"executive_summary": "Phishing of cloud tenants.", "audience": ["SOC"],
+          "review_state": "pending-review"}'
 ```
 
 Create a PIR and approve it, which makes it active:
