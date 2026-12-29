@@ -271,14 +271,14 @@ def _not_shared(sources: list) -> list[str]:
     return [s["id"] for s in sources if s["kind"] == "misp" and not s.get("analyse")]
 
 
-def shared_matches(matches: list[dict]) -> dict:
-    """The matches of a requirement's scope that may be handed out, as the API
-    gives them all. Those above the TLP ceiling are counted, and the sources
-    that are not shared are named."""
+def shared_matches(matches: list[dict], withheld: int) -> dict:
+    """The matches of a requirement's scope that may be handed out. Those above
+    the TLP ceiling are counted, with the ``withheld`` the API held back above
+    its own, and the sources that are not shared are named."""
     held = _not_shared(collection_cache._build_sources(with_manual=False))
     shared = [m for m in matches if m["source_id"] not in held]
     allowed = [m for m in shared if access.allowed(m["tlp"])]
-    return {"matches": allowed, "total": len(allowed), "withheld_above_tlp_ceiling": len(shared) - len(allowed),
+    return {"matches": allowed, "total": len(allowed), "withheld_above_tlp_ceiling": withheld + len(shared) - len(allowed),
             "sources_not_shared": held}
 
 
