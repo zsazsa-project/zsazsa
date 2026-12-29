@@ -4,7 +4,7 @@ from flask import Blueprint, flash, redirect, render_template, request, url_for
 
 from notifier import dispatcher
 from webapp import audit, misp_session, misp_store, org_store
-from webapp.models import cti_products, STAKEHOLDER_ROLES, TLP_LEVELS, subscribed_products
+from webapp.models import CONTACT_TYPES, cti_products, STAKEHOLDER_ROLES, TLP_LEVELS, subscribed_products
 from webapp.routes.stats import FOCUS_POINT_CATEGORIES, FOCUS_SETTINGS, focus_point_of, focus_points
 from webapp.utils import matching, product_detail_url, product_type_label, record_title
 
@@ -93,8 +93,8 @@ def _parse_subscriptions(form, previous_modes=None):
     return selected, modes
 
 
-def _parse_notification_channels(form, subscribed: list | None = None) -> list[str]:
-    """Channel subscriptions from the form, keeping the ones it cannot show.
+def kept_channels(selected, subscribed: list | None = None) -> list[str]:
+    """The channels selected, with the subscriptions the form cannot show.
 
     Only active channels get a checkbox, so a channel that is disabled while it is
     being reconfigured is absent from the submission. Dropping it would silently
@@ -104,8 +104,7 @@ def _parse_notification_channels(form, subscribed: list | None = None) -> list[s
     channels = dispatcher.notification_channels()
     active = {c["id"] for c in channels if c.get("id") and c.get("enabled")}
     hidden = [c["id"] for c in channels if c.get("id") and not c.get("enabled")]
-    selected = [cid for cid in form.getlist("notification_channels") if cid in active]
-    return selected + [cid for cid in hidden if cid in (subscribed or [])]
+    return [cid for cid in selected if cid in active] + [cid for cid in hidden if cid in (subscribed or [])]
 
 
 def _parse_scale(form, name, default=5):
@@ -131,8 +130,8 @@ def _form_data(form, stakeholder=None):
         "notes": form.get("notes"),
         "products": products,
         "product_modes": product_modes,
-        "notification_channels": _parse_notification_channels(
-            form, getattr(stakeholder, "notification_channels", None)),
+        "notification_channels": kept_channels(
+            form.getlist("notification_channels"), getattr(stakeholder, "notification_channels", None)),
         "influence": _parse_scale(form, "influence"),
         "interest": _parse_scale(form, "interest"),
         "engagement_strategy": form.get("engagement_strategy"),
@@ -144,6 +143,7 @@ def _render_form(stakeholder=None):
         "stakeholders/form.html",
         stakeholder=stakeholder,
         roles=STAKEHOLDER_ROLES,
+        contact_types=CONTACT_TYPES,
         products=cti_products(),
         tlp_levels=TLP_LEVELS,
         subscription_modes=misp_store.SUBSCRIPTION_MODES,
@@ -161,7 +161,7 @@ QUADRANTS = {
 }
 
 
-def _quadrant_for(influence, interest):
+def quadrant_for(influence, interest):
     """Return the (key, label) of the power/interest quadrant for the given scores."""
     high_influence = influence > 5
     high_interest = interest > 5
@@ -176,7 +176,7 @@ def _quadrant_for(influence, interest):
 
 def _place_on_matrix(stakeholder):
     """Annotate a stakeholder namespace with its matrix quadrant and plot position."""
-    stakeholder.quadrant_key, stakeholder.quadrant_label = _quadrant_for(stakeholder.influence, stakeholder.interest)
+    stakeholder.quadrant_key, stakeholder.quadrant_label = quadrant_for(stakeholder.influence, stakeholder.interest)
     # Inset from the 0/100 edges so dots for scores of 1 or 10 still sit fully inside the grid.
     stakeholder.interest_pct = 5 + (stakeholder.interest - 1) / 9 * 90
     stakeholder.influence_pct = 5 + (stakeholder.influence - 1) / 9 * 90
@@ -197,7 +197,7 @@ def _spread_overlapping(stakeholders):
             s.influence_pct = min(95, max(5, s.influence_pct + offset))
 
 
-def _sort_stakeholders(items, sort, direction):
+def sort_stakeholders(items, sort, direction):
     keys = {
         "name": lambda s: (s.name or "").lower(),
         "role": lambda s: (s.role or "").lower(),
@@ -206,6 +206,20 @@ def _sort_stakeholders(items, sort, direction):
     if keyfn:
         items = sorted(items, key=keyfn, reverse=(direction == "desc"))
     return items
+
+
+def stakeholder_filters(stakeholder_type="", organization="", role="", product=""):
+    """The tests of the list's filters, for webapp.utils.matching."""
+    tests = {}
+    if stakeholder_type:
+        tests["type"] = lambda s: s.stakeholder_type == stakeholder_type
+    if organization:
+        tests["organization"] = lambda s: s.organization == organization
+    if role:
+        tests["role"] = lambda s: s.role == role
+    if product:
+        tests["product"] = lambda s: product in subscribed_products(s)
+    return tests
 
 
 @bp.route("/", endpoint="list")
@@ -229,16 +243,8 @@ def list_stakeholders():
     org_filter = (request.args.get("organization") or "").strip()
     role_filter = (request.args.get("role") or "").strip()
     product_filter = (request.args.get("product") or "").strip()
-    tests = {}
-    if type_filter:
-        tests["type"] = lambda s: s.stakeholder_type == type_filter
-    if org_filter:
-        tests["organization"] = lambda s: s.organization == org_filter
-    if role_filter:
-        tests["role"] = lambda s: s.role == role_filter
-    if product_filter:
-        tests["product"] = lambda s: product_filter in products[s.uuid]
-    stakeholders = _sort_stakeholders(matching(all_stakeholders, tests), request.args.get("sort"), request.args.get("dir"))
+    tests = stakeholder_filters(type_filter, org_filter, role_filter, product_filter)
+    stakeholders = sort_stakeholders(matching(all_stakeholders, tests), request.args.get("sort"), request.args.get("dir"))
     by_product = matching(all_stakeholders, tests, skip="product")
     pirs, girs = misp_store.list_pirs(), misp_store.list_girs()
 

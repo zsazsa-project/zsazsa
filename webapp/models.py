@@ -20,6 +20,10 @@ STAKEHOLDER_ROLES = [
     "Other",
 ]
 
+STAKEHOLDER_TYPES = ["Internal", "External"]
+
+CONTACT_TYPES = ["Email", "Phone", "Teams", "Mattermost", "Other"]
+
 def cti_products():
     """Current CTI product types, read live from config.
 

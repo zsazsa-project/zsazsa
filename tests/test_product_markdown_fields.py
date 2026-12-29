@@ -153,7 +153,8 @@ class App(unittest.TestCase):
         return BeautifulSoup(response.data, "html.parser")
 
     def editor(self, page):
-        return [t["name"] for t in page.select("textarea[data-markdown]")]
+        # Not those in a <template>, which an older soupsieve still matches.
+        return [t["name"] for t in page.select("textarea[data-markdown]") if t.find_parent("template") is None]
 
     def assertRendered(self, html, what):
         for expected in RENDERED:

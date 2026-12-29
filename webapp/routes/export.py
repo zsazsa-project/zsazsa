@@ -4,6 +4,7 @@ from urllib.parse import quote
 from flask import Blueprint, Response
 
 from webapp import audit, misp_store, org_store, requirement_markdown
+from webapp.models import subscribed_products
 
 bp = Blueprint("export", __name__)
 
@@ -127,11 +128,9 @@ def _rfis_markdown():
     return "\n".join(lines)
 
 
-def _stakeholders_markdown():
-    stakeholders = misp_store.list_stakeholders()
+def stakeholders_markdown(stakeholders, pirs, girs):
+    """The stakeholders, with the PIRs and GIRs they own among ``pirs`` and ``girs``."""
     org_map = org_store.org_map()
-    pirs = misp_store.list_pirs()
-    girs = misp_store.list_girs()
     lines = [
         "# Stakeholders",
         f"Exported: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}",
@@ -157,8 +156,9 @@ def _stakeholders_markdown():
             if rendered_contacts:
                 lines.append(f"**Contacts:** {', '.join(rendered_contacts)}")
         lines.append(f"**TLP clearance:** TLP:{s.tlp_clearance.upper()}")
-        if s.products:
-            lines += ["", f"**Products subscribed:** {', '.join(s.products)}"]
+        products = subscribed_products(s)
+        if products:
+            lines += ["", f"**Products subscribed:** {', '.join(products)}"]
         owned_pirs = [p for p in pirs if p.owner_uuid == s.uuid]
         owned_girs = [g for g in girs if g.owner_uuid == s.uuid]
         if owned_pirs:
@@ -215,4 +215,5 @@ def threat_actor_profiles():
 def stakeholders():
     ts = datetime.now(timezone.utc).strftime("%Y%m%d")
     audit.record("export", "stakeholders", details=f"stakeholders-{ts}.md")
-    return _dl(_stakeholders_markdown(), f"stakeholders-{ts}.md")
+    text = stakeholders_markdown(misp_store.list_stakeholders(), misp_store.list_pirs(), misp_store.list_girs())
+    return _dl(text, f"stakeholders-{ts}.md")

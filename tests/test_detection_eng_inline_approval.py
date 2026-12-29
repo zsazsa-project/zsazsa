@@ -59,6 +59,11 @@ class InlineApproval(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         return BeautifulSoup(response.data, "html.parser")
 
+    def shown(self, page, css):
+        # The browser does not show what is in a <template>, and an older
+        # soupsieve still matches it there.
+        return [el for el in page.select(css) if el.find_parent("template") is None]
+
     def approve(self, **data):
         return self.client.post(
             f"{BASE}/{UUID}/approve", headers={"X-Forwarded-Prefix": "/zsazsa"},
@@ -72,7 +77,7 @@ class InlineApproval(unittest.TestCase):
         self.assertEqual(button.name, "button")
         self.assertEqual(button["aria-controls"], f"der-preview-{UUID}")
         row = page.find(id=button["aria-controls"])
-        self.assertIsNone(page.select_one(".preview-toggle-btn"))
+        self.assertEqual(self.shown(page, ".preview-toggle-btn"), [])
         form = row.select_one(".inline-approval-form")
         self.assertEqual(form["action"], f"/zsazsa{BASE}/{UUID}/approve")
         self.assertEqual(form.select_one('[name="return_to"]')["value"], "review")
@@ -117,7 +122,7 @@ class InlineApproval(unittest.TestCase):
                 self.der.status = status
                 page = self.page()
                 self.assertIsNotNone(page.select_one(".approval-open"))
-                self.assertIsNone(page.select_one(".preview-toggle-btn"))
+                self.assertEqual(self.shown(page, ".preview-toggle-btn"), [])
                 self.assertIsNotNone(page.select_one(".inline-approval-form"))
 
     def test_publish_rights_are_required_in_the_form_and_route(self):
