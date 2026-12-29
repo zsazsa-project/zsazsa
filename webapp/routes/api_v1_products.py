@@ -101,7 +101,7 @@ _TAP_CONTENT = (
 )
 _CAMPAIGN_CONTENT = (
     "scope_scale", "primary_threat", "current_status", "recommendations", "targeting", "attribution",
-    "attribution_confidence", "moments", "analysis", "update_number", "author", "rejection_reason",
+    "attribution_confidence", "moments", "analysis", "update_number", "author", "notes", "rejection_reason",
     "linked_pir_uuid", "linked_products",
 )
 _CAMPAIGN_SOURCE_FIELDS = (

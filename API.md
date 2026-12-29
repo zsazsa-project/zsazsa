@@ -8,7 +8,7 @@ zsazsa describes the API in OpenAPI at `/api/v1/openapi.json`, and `/api/v1/docs
 
 The API is off until a site admin switches it on, under Settings > Connections > API (`API_ENABLED`).
 
-The same card sets the most restrictive TLP it hands out (`API_MAX_TLP`), TLP:AMBER+STRICT by default. A product, or a collected event a PIR or GIR matches, above it is left out of a list and counted in `withheld_above_tlp`, and is a `404` when it is asked for. A detection engineering request cannot be created or changed to a TLP above it. PIRs, GIRs and stakeholders have no TLP and count as TLP:AMBER, so below that their calls are a `403`, and the MCP server's PIR and GIR tools, which go through the API, stop working too.
+The same card sets the most restrictive TLP it hands out (`API_MAX_TLP`), TLP:AMBER+STRICT by default. A product, or a collected event a PIR or GIR matches, above it is left out of a list and counted in `withheld_above_tlp`, and is a `404` when it is asked for. No request or profile can be created or changed to a TLP above it. PIRs, GIRs and stakeholders have no TLP and count as TLP:AMBER, so below that their calls are a `403`, and the MCP server's PIR and GIR tools, which go through the API, stop working too.
 
 ## Signing in
 
@@ -31,7 +31,7 @@ An error comes back as JSON, with a code and a message that names the field when
 | `403` | The key's user is in another organisation, its role lacks a permission above, the key is read-only, or the API hands out less than TLP:AMBER for a PIR, GIR or stakeholder |
 | `404` | The record is not there, the key cannot see it, or it is above `API_MAX_TLP` |
 | `409` | The record cannot be changed as asked, such as a published request, a PIR that is rejected or a stakeholder that owns a requirement |
-| `422` | A field that cannot be set, or a value that is not valid, in the body or in a filter |
+| `422` | A field that cannot be set, or a value that is not valid, in the body or in a filter, such as a TLP above `API_MAX_TLP` |
 | `500` | Something went wrong in zsazsa; its log has the details |
 | `502` | MISP did not take the change, or not all of it, with its reason |
 | `503` | MISP cannot be reached |
@@ -269,7 +269,7 @@ curl -s -H "Authorization: $KEY" "$ZSAZSA/api/v1/flash-intel-alerts/$FIA" \
 List the indicators of a campaign profile that are set for detection, with their type:
 
 ```sh
-curl -s -H "Authorization: $KEY" "$ZSAZSA/api/v1/campaign-profiles/$CAMPAIGN" \
+curl -s -H "Authorization: $KEY" "$ZSAZSA/api/v1/campaign-profiles/<uuid>" \
   | jq -r '.indicators[] | select(.to_ids) | "\(.type)  \(.value)"'
 ```
 

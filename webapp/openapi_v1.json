@@ -1891,6 +1891,7 @@
               "analysis": {"type": "string", "description": "How far the analysis is, as MISP has it."},
               "update_number": {"type": "integer"},
               "author": {"type": "string"},
+              "notes": {"type": "string", "description": "The analyst's own notes."},
               "rejection_reason": {"type": "string"},
               "linked_pir_uuid": {"type": "string"},
               "linked_products": {"type": "array", "items": {"type": "string"}, "description": "The UUIDs of the products linked to it."},

@@ -522,11 +522,11 @@ With the [API](API.md) switched on, under Settings, Connections, API, the client
 
 The server makes these calls to zsazsa's API on the same host, with the analyst's own key. The checks are those of the API, and the key's role needs **Add**, **Modify Org** and **Tagger** to change anything. It finds the API at `ZSAZSA_BIND` and `ZSAZSA_PORT`, or else at 127.0.0.1 and `PORT`, so set those two variables for the server as well when the web app runs with them. Sending a notification to the stakeholders stays with zsazsa's pages and the API.
 
-A requirement has no TLP and counts as TLP:AMBER, so these tools refuse when `MCP_MAX_TLP` or the API's `API_MAX_TLP` is lower. `requirement_matches` leaves out the events above `MCP_MAX_TLP` and those of MISP servers whose "Analyse its events" is off.
+A requirement has no TLP and counts as TLP:AMBER, so these tools refuse when `MCP_MAX_TLP` or the API's `API_MAX_TLP` is lower. `requirement_matches` leaves out the events above either limit and those of MISP servers whose "Analyse its events" is off.
 
 ### Stakeholders and products
 
-Through the API as well, the client can manage the stakeholders and make drafts of some products.
+Through the API as well, the client can manage the stakeholders, and make and change some products until they are approved or published.
 
 | Tool | What it does |
 |---|---|

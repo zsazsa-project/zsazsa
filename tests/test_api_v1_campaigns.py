@@ -127,6 +127,12 @@ class Changing(CampaignApi):
                          ("Phishing of tenants.", ["SOC"], "dormant", ["Fighting Ursa"], PIR, "ARTEX"))
         self.assertEqual(audit.get_logs(limit=1)[0]["action"], "update")
 
+    def test_the_notes_it_writes_are_read_back(self):
+        made = self.created()
+        self.api("PATCH", f"/{made['uuid']}", {"notes": "Ask the ISAC about the lures."})
+        read = self.client.get(f"/api/v1/campaign-profiles/{made['uuid']}", headers={"Authorization": "caller-key"})
+        self.assertEqual(read.get_json()["notes"], "Ask the ISAC about the lures.")
+
     def test_a_part_the_ai_drafted_stays_a_draft_when_another_changes(self):
         made = self.created()
         campaigns.change(made["uuid"], {"scope_scale": "Dozens of tenants.", "ai_sections": ["scope_scale"]})

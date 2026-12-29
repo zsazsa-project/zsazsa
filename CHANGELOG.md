@@ -12,13 +12,13 @@
 - An API, accessible with a MISP key. It is off until enabled under Settings > Connections.
 - PIRs and GIRs can be created, listed, changed, triaged, deleted, change in scope items and notifying the distribution via the API. They can also be exported as Markdown.
 - Stakeholders can be created, listed, changed, deleted and exported as Markdown via the API.
-- The API can read a daily briefing, flash intel alert or vulnerability advisory on its own, and list and read threat actor profiles, campaign profiles and indicator feeds. Its documentation shows the records in the order of the menu.
+- The API can read a daily briefing, flash intel alert or vulnerability advisory, and indicator feeds.
 - Campaign profiles can be created, changed and deleted via the API, and their sources added and removed.
 - Threat actor profiles can be created, changed and deleted via the API.
-- The API has a TLP limit under Settings > Connections > API, TLP:AMBER+STRICT by default. PIRs, GIRs and stakeholders count as TLP:AMBER, also for the MCP server's tools for them.
+- The API has a TLP limit.
 - A newsletter parser for the Kraven Security weekly post, *Triaging the Week*.
 - An MCP server, `run_mcp.py`, to search zsazsa's products and collected stories (#98). With the API on, it can also create and manage PIRs and GIRs. It requires the MISP authkey of a user in zsazsa's organisation, and is switched on and limited to a TLP under Settings, System, MCP server.
-- The MCP server can manage stakeholders, and make and change drafts of detection engineering requests, campaign profiles and threat actor profiles, through the API.
+- The MCP server can manage stakeholders through the API, and make and change detection engineering requests, campaign profiles and threat actor profiles until they are approved or published.
 - The Docker setup can install a second zsazsa on the same host, under a project name of its own.
 - Campaign profiles: articles and MISP events about the same activity brought together from Data collection, with context, indicators, vulnerabilities and a timeline. Includes an assessment with AI.
 - A source can be added to more than one threat landscape report (#95).
@@ -27,9 +27,9 @@
 
 ### Changed
 
-- Flash intel alerts state their confidence more carefully, and the relevance check no longer matches on a passing mention.
+- Flash intel alerts state their confidence more carefully.
 - Improved relevance check in analyser_relevance.md prompt 
-- The relevance check asks OpenAI for valid JSON, so fewer articles are left open because the model's answer could not be read.
+- The relevance check asks OpenAI for valid JSON.
 - Data collection opens with its filters ready and loads the events after that. A refresh updates the list without reloading the page.
 - The relevance of a threat landscape report's sources goes from very high to very low, as on Data collection and for campaigns.
 - A threat landscape report is never below the TLP of the strictest source in its analysis.
@@ -38,9 +38,8 @@
 
 ### Fixed
 
-- A threat landscape report could be approved and published without a target audience, and then went to nobody.
+- A threat landscape report could be approved and published without a target audience.
 - An alert, advisory or detection engineering request submitted for review when it is written, or from its edit page, is ongoing in MISP instead of staying a draft.
-- A record or product MISP accepts only in part is deleted again.
 - A published threat landscape report is marked complete in MISP, like the other products.
 - An approved detection engineering request stays published in MISP when its status or draft rule changes.
 - Briefings and advisories the analyser drafts name the analyser as their creator.
@@ -80,13 +79,10 @@
 - "Allow pushing extracted events" is a new setting for each MISP server, off by default.
 - "Include zsazsa header and source" is a new setting for each MISP server, off by default.
 - `flash_intel_generate.md` and `analyser_relevance.md` changed. Copy them into the Docker volumes if you run zsazsa in Docker.
-- The Kraven Security parser changes no database and no stored record. Nothing needs doing.
-- The collection cache gets two columns on start. Nothing needs doing; the new filters see an event once its source has been refreshed.
 - The MCP server needs the new dependency `mcp`: run `venv/bin/pip install -r requirements.txt`. The new setting `MCP_MAX_TLP` defaults to `amber` when it is not in your configuration. The MCP server is off until you switch it on (`MCP_ENABLED`).
 - The new setting `API_MAX_TLP` defaults to `amber+strict` when it is not in your configuration. Saving the settings writes it.
 - Campaign profiles are MISP events with the new objects `zsazsa-campaign` and `zsazsa-campaign-source` and the tag `zsazsa:ctiproduct="campaign-profile"`. The new setting `TAG_CAMPAIGN` has that value when it is not in your configuration. The collection cache gets four tables on start. Nothing needs doing.
 - For the MISP collections of a campaign on another MISP server, the user of that source's API key needs the MISP permission to modify (`perm_modify`). A key without it keeps working for everything else.
-- "Campaign profile" was already a product type stakeholders could subscribe to, without a product behind it. Those who did receive the campaign profiles you approve from now on, so check who is subscribed.
 - The new prompts `campaign_draft.md` and `campaign_context.md` are copied into a Docker installation's `docker/volumes/prompts` when it starts.
 - A report source rated medium before reads as moderate, and is saved as moderate when its triage changes. A report made again shows moderate where it showed medium; no count changes. `zsazsa-tlr-entry` is at version 4, for the new description of its relevance. Nothing needs doing.
 - `zsazsa-tlr-entry` also has the source's TLP, its CVEs and the imported threat report it is from (`tlp`, `cves`, `report-uuid`), as they were when it was added. For a report's older sources these are read from the collection cache while it still has their events. Nothing needs doing.

@@ -6,8 +6,6 @@ is published on its page, and a published one cannot be changed or deleted.
 Publishing, notifying, the notes and the feedback stay with the pages.
 """
 
-from datetime import date
-
 from flask import abort, jsonify, url_for
 
 from webapp import audit, misp_store
@@ -52,35 +50,29 @@ def _refuse_published(tap):
         abort(409, f"{tap.tap_id} is published, and a published profile cannot be changed or deleted.")
 
 
-def _checked(data, current_pir=""):
-    """``data`` as the form would store it, or a 422 with what is wrong."""
-    errors = misp_store.tap_field_errors(data)
+def _refuse_wrong(fields, current_pir=""):
+    """A 422 with what is wrong in ``fields``. A change is checked on its own:
+    a value the profile already has, such as a feed deleted since or an actor
+    type taken out of the settings, does not stop it."""
+    errors = misp_store.tap_field_errors(fields)
     if errors:
         abort(422, " ".join(errors))
-    pir = data.get("linked_pir_uuid")
+    pir = fields.get("linked_pir_uuid")
     if pir and pir not in {p.uuid for p in misp_store.list_selectable_pirs(current_pir)}:
         abort(422, f"linked_pir_uuid: {pir} is not an active PIR.")
-    feeds = {feed.uuid for feed in misp_store.list_indicator_feeds()}
-    unknown = [uuid for uuid in data.get("indicator_feeds", []) if uuid not in feeds]
-    if unknown:
-        abort(422, f"indicator_feeds: not an indicator feed: {', '.join(unknown)}.")
-    _refuse_above_ceiling(data.get("tlp", "amber"), "a threat actor profile")
-    return data
-
-
-def _stored(tap):
-    """The fields of a profile as the form sends them."""
-    data = {}
-    for field in misp_store._TAP_FIELDS:
-        value = getattr(tap, field)
-        data[field] = value.isoformat() if isinstance(value, date) else "" if value is None else value
-    return data
+    if fields.get("indicator_feeds"):
+        feeds = {feed.uuid for feed in misp_store.list_indicator_feeds()}
+        unknown = [uuid for uuid in fields["indicator_feeds"] if uuid not in feeds]
+        if unknown:
+            abort(422, f"indicator_feeds: not an indicator feed: {', '.join(unknown)}.")
 
 
 @bp.route("/threat-actor-profiles", methods=["POST"])
 def create_threat_actor_profile():
     _refuse_unless_can_write()
-    data = _checked(_read_body(_FIELDS))
+    data = _read_body(_FIELDS)
+    _refuse_wrong(data)
+    _refuse_above_ceiling(data.get("tlp", "amber"), "a threat actor profile")
     try:
         uuid = misp_store.create_threat_actor_profile(data)
     except RuntimeError as exc:
@@ -99,7 +91,10 @@ def change_threat_actor_profile(uuid):
     _refuse_published(tap)
     changes = _read_body(_FIELDS)
     if changes:
-        data = _checked({**_stored(tap), **changes}, tap.linked_pir_uuid)
+        # The profile needs its title and audience whatever the change.
+        _refuse_wrong({"title": tap.title, "audience": tap.audience, **changes}, tap.linked_pir_uuid)
+        data = {**{field: getattr(tap, field) for field in misp_store._TAP_FIELDS}, **changes}
+        _refuse_above_ceiling(data["tlp"], "a threat actor profile")
         try:
             misp_store.update_threat_actor_profile(tap.uuid, data)
         except RuntimeError as exc:

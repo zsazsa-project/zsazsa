@@ -122,7 +122,7 @@ class Changing(TapApi):
         self.assertEqual(reply.status_code, 200, reply.get_data(as_text=True))
         uuid, data = misp_store.update_threat_actor_profile.call_args.args
         self.assertEqual((uuid, data["title"], data["audience"], data["review_date"], data["creator"]),
-                         (STORED, "Lazarus", "SOC", "2027-01-15", "analyst@example.org"))
+                         (STORED, "Lazarus", "SOC", date(2027, 1, 15), "analyst@example.org"))
         changed = reply.get_json()
         self.assertEqual((changed["summary"], changed["sectors"], changed["title"]),
                          ("DPRK, financially driven.", ["Finance"], "Lazarus"))
@@ -132,6 +132,16 @@ class Changing(TapApi):
         self.assertEqual(self.api("PATCH", f"/{STORED}", {"summary": "DPRK."}).get_json()["linked_pir_uuid"],
                          "retired-pir")
         self.assertError(self.api("POST", body={**FORM, "linked_pir_uuid": "retired-pir"}), 422, "not an active PIR")
+
+    def test_what_the_profile_has_from_before_does_not_stop_a_change(self):
+        """A feed deleted since and an actor type taken out of the settings stay, as on the page."""
+        self.taps[STORED].indicator_feeds = ["0b0b0b0b-0000-4000-8000-00000000dead"]
+        self.taps[STORED].actor_types = ["Script kiddies"]
+        self.assertEqual(self.api("PATCH", f"/{STORED}", {"summary": "DPRK."}).status_code, 200)
+        data = misp_store.update_threat_actor_profile.call_args.args[1]
+        self.assertEqual((data["indicator_feeds"], data["actor_types"]),
+                         (["0b0b0b0b-0000-4000-8000-00000000dead"], ["Script kiddies"]))
+        self.assertError(self.api("PATCH", f"/{STORED}", {"actor_types": ["Script kiddies"]}), 422, "Script kiddies")
 
     def test_an_empty_change_writes_nothing(self):
         self.assertEqual(self.api("PATCH", f"/{STORED}", {}).get_json()["title"], "Lazarus")

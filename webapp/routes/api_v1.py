@@ -322,7 +322,7 @@ def _page(name, records, as_json, tlp=None):
 def _refuse_above_ceiling(tlp, record="a request"):
     if not handed_out(tlp):
         abort(422, f"tlp: the API hands out up to TLP:{tlp_ceiling().upper()}, so {record} cannot be "
-                   f"TLP:{(tlp or 'amber').upper()} through it.")
+                   f"TLP:{tlp.upper()} through it.")
 
 
 def _positive_int(name, default):
@@ -357,7 +357,7 @@ def create_request():
     data = _fields(creating=True)
     if not data.get("title"):
         abort(422, "title is required.")
-    _refuse_above_ceiling(data.get("tlp", ""))
+    _refuse_above_ceiling(data.get("tlp", "amber"))
     try:
         uuid, der_id = misp_store.create_der(data)
     except RuntimeError as exc:

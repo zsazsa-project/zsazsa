@@ -113,8 +113,7 @@ def create_campaign_profile():
     if "title" not in body:
         abort(422, "title is required.")
     sources = body.get("sources", [])
-    tlp = misp_store.strictest_tlp([s["tlp"] for s in sources]) if sources else "amber"
-    _refuse_above_ceiling(tlp, "a campaign profile")
+    _refuse_above_ceiling(campaigns.starting_tlp(sources), "a campaign profile")
     campaign = _done(lambda: campaigns.create(body["title"], sources), "take the campaign profile")
     _audited("create", campaign, f"{len(sources)} source(s)" if sources else "")
     if sources:

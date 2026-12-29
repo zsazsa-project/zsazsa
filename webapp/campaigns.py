@@ -187,6 +187,11 @@ def tlp_floor(campaign) -> str:
     return misp_store.strictest_tlp([s.tlp for s in campaign.sources]) if campaign.sources else "clear"
 
 
+def starting_tlp(sources) -> str:
+    """The TLP of a new profile with these sources: that of the strictest, or amber without any."""
+    return misp_store.strictest_tlp([s["tlp"] for s in sources]) if sources else "amber"
+
+
 def _sync_galaxy_tags(misp, event, campaign) -> None:
     """Give the profile's event the galaxy tags of its context elements."""
     wanted = {e["tag"] for group in campaign_overview.context(campaign).values() for e in group if e["tag"]}
@@ -235,7 +240,7 @@ def create(title: str, sources=()):
         raise CampaignError("A campaign needs a name.")
     misp = misp_store._misp()
     user = misp_session.current_user_email()
-    tlp = misp_store.strictest_tlp([s["tlp"] for s in sources]) if sources else "amber"
+    tlp = starting_tlp(sources)
     event = misp_store._make_event(_info(title), extra_tags=[f"tlp:{tlp}", 'workflow:state="draft"'])
     event.analysis = 0
     result = misp_store._add_event(misp, event, [config.TAG_CAMPAIGN], PRODUCT_NAME)

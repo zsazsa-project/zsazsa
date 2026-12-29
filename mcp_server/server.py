@@ -319,7 +319,7 @@ def find_scope_values(field: Literal["geographic_scope", "sectors", "threat_acto
     """The MISP galaxy values these scope fields of a requirement can have, at most 100, those with ``search`` in
     them when it is given. The other scope fields are free text."""
     return _amber_record("find_scope_values", _given(field=field, search=search), "GET", "/requirements/scope-values",
-                           field=field, search=search)
+                         field=field, search=search)
 
 
 def _closed(kind: str, include: bool) -> dict:
@@ -339,8 +339,8 @@ def list_requirements(kind: Kind, status: str = "", intel_level: str = "", prior
     if (priority and kind == "gir") or (review_cycle and kind == "pir"):
         raise ToolError("priority is for PIRs only, and review_cycle for GIRs only.")
     return _amber_record("list_requirements", arguments, "GET", f"/{kind}s", status=status, intel_level=intel_level,
-                           priority=priority, review_cycle=review_cycle, page=page,
-                           **_closed(kind, include_closed))
+                         priority=priority, review_cycle=review_cycle, page=page,
+                         **_closed(kind, include_closed))
 
 
 def get_requirement(kind: Kind, uuid: str) -> dict:
@@ -409,7 +409,7 @@ def import_requirements(kind: Kind, markdown: str, dry_run: bool = False) -> dic
     notes on what was left out: tell the analyst those.
     """
     return _amber_record("import_requirements", {"kind": kind, "dry_run": dry_run, "characters": len(markdown)}, "POST",
-                           f"/{kind}s/markdown", {"markdown": markdown, "dry_run": dry_run})
+                         f"/{kind}s/markdown", {"markdown": markdown, "dry_run": dry_run})
 
 
 def update_pir(uuid: str, changes: PirChanges) -> dict:
@@ -417,14 +417,14 @@ def update_pir(uuid: str, changes: PirChanges) -> dict:
     an empty string or list clears a field. status moves a PIR that was triaged, e.g. to Implemented or Retired;
     a Pending one needs triage_pir. A rejected PIR cannot be changed."""
     return _amber_record("update_pir", {"uuid": uuid, "changes": changes}, "PATCH", _record_path("pir", uuid),
-                           changes)
+                         changes)
 
 
 def update_gir(uuid: str, changes: GirChanges) -> dict:
     """Change the given fields of a GIR and keep the others. A list replaces the stored one, so send all of it;
     an empty string or list clears a field. status: Pending, Active or Retired."""
     return _amber_record("update_gir", {"uuid": uuid, "changes": changes}, "PATCH", _record_path("gir", uuid),
-                           changes)
+                         changes)
 
 
 def triage_pir(uuid: str, decision: Literal["acknowledged", "approved", "rejected", "deferred", "merged"],
@@ -493,8 +493,8 @@ def list_stakeholders(stakeholder_type: str = "", role: str = "", organization: 
     arguments = _given(stakeholder_type=stakeholder_type, role=role, organization=organization, product=product,
                        sort=sort, descending=descending, page=page)
     return _amber_record("list_stakeholders", arguments, "GET", "/stakeholders", type=stakeholder_type, role=role,
-                           organization=organization, product=product, sort=sort,
-                           dir="desc" if descending else "asc", page=page)
+                         organization=organization, product=product, sort=sort,
+                         dir="desc" if descending else "asc", page=page)
 
 
 def get_stakeholder(uuid: str) -> dict:
