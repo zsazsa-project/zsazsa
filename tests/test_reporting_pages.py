@@ -45,7 +45,7 @@ class Pages(unittest.TestCase):
             mock.patch.object(misp_store, "_test_connection", return_value={"ok": True}),
             mock.patch.object(misp_store, "test_scraper_misp", return_value={"ok": True}),
             mock.patch.object(misp_store, "test_webapp_misp", return_value={"ok": True}),
-            mock.patch.object(misp_store, "data_collection_source_counts", return_value=[]),
+            mock.patch.object(misp_store, "scraper_tag_counts", return_value=([], [])),
         ):
             self.enterContext(patch)
         self.client = create_app().test_client()

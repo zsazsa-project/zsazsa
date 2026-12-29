@@ -160,7 +160,7 @@ def widgets():
         actor_type_products = []
     try:
         # Live per-source counts from MISP (the authoritative store), not the local log.
-        throughput_by_source = misp_store.data_collection_source_counts()[:8]
+        throughput_by_source = misp_store.scraper_tag_counts()[0][:8]
     except Exception:
         logger.exception("Failed to load throughput by collection source")
         throughput_by_source = []

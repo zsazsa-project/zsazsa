@@ -2166,6 +2166,7 @@ a.pipeline-outcome:hover { background: var(--surface-hover); color: inherit; }
 .pipeline-feed a.name:hover { text-decoration: underline; }
 .pipeline-feed .num { text-align: right; font-variant-numeric: tabular-nums; }
 .pipeline-mailbox { padding: .5rem 0; border-top: 1px dashed var(--border-light); }
+.scraper-count-tabs .nav-link { font-size: .78rem; padding: .25rem .6rem; }
 
 /* A run that opens what it decided; the caret turns down while it is open. */
 .run-caret-cell { width: 1.2rem; padding-right: 0 !important; }

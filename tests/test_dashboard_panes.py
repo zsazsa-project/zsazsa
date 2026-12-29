@@ -241,8 +241,9 @@ class Loading(unittest.TestCase):
                   "total_24h": 0, "processed_24h": {}}
         empty = {name: mock.Mock(return_value=[]) for name in (
             "list_pirs", "list_girs", "list_pending_newsletters", "list_briefings",
-            "list_threat_actor_profiles", "list_tlrs", "list_ders", "data_collection_source_counts")}
+            "list_threat_actor_profiles", "list_tlrs", "list_ders")}
         with mock.patch.multiple(misp_store, **empty), \
+             mock.patch.object(misp_store, "scraper_tag_counts", return_value=([], [])), \
              mock.patch.object(campaigns, "list_campaigns", return_value=[]), \
              mock.patch.object(misp_store, "list_fias", return_value=[alert]) as self.list_fias, \
              mock.patch.object(misp_store, "list_veas", veas), \

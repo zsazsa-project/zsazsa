@@ -1,3 +1,5 @@
+import csv
+import io
 import logging
 import os
 import sqlite3
@@ -5,7 +7,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from flask import Blueprint, flash, jsonify, redirect, render_template, request, url_for
+from flask import Blueprint, Response, flash, jsonify, redirect, render_template, request, url_for
 
 import config
 from analyser import settings
@@ -635,8 +637,9 @@ def _newsletter_source_health(source_counts):
 
 @bp.route("/pipeline")
 def index():
-    # One MISP tag-statistics read, shared by the scraper's feeds and the email sources.
-    source_counts = misp_store.data_collection_source_counts()
+    # One MISP tag-statistics read, shared by the scraper's feeds, its sites
+    # and the email sources.
+    source_counts, site_counts = misp_store.scraper_tag_counts()
     pipeline = _pipeline_stats()
     overview = _overview()
     runs_shown = min(_RUNS_MOST, max(_RUNS_PAGE, request.args.get("runs", _RUNS_PAGE, type=int)))
@@ -661,6 +664,7 @@ def index():
         pipeline=pipeline,
         log_days=getattr(config, "EVENT_LOG_RETENTION_DAYS", 90),
         feeds=source_counts,
+        sites=site_counts,
         collection_days=collection_cache.scraper_since_days(),
         overview=overview,
         attention=_attention(scraper_misp, webapp_misp, source_health, imap_mailboxes, recent_runs,
@@ -677,6 +681,22 @@ def index():
         cache_interval_min=collection_cache.interval_s() // 60,
         indicator_stats=indicator_stats,
     )
+
+
+@bp.route("/pipeline/scraper-<any(feeds, sites):kind>.csv")
+def scraper_counts_csv(kind):
+    """The events per feed or per site of the scraper card, as CSV."""
+    feeds, sites = misp_store.scraper_tag_counts()
+    rows, key, header = (feeds, "source_feed", "feed") if kind == "feeds" else (sites, "site", "site")
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow([header, "tag", "events"])
+    for row in rows:
+        writer.writerow([misp_store._csv_safe(row[key]), misp_store._csv_safe(row["tag"]), row["n"]])
+    filename = f"scraper-{kind}-{datetime.now(timezone.utc):%Y%m%d}.csv"
+    audit.record("export", "scraper-counts", details=filename)
+    return Response(buf.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
 @bp.route("/pipeline/activity")

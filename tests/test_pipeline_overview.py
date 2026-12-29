@@ -1,8 +1,9 @@
 """The Pipeline page's Overview and the activity filters: the outcomes per day
 and by reason, what "Needs a look" lists and in what order, the counts beside
 each filter choice, each counted under the other filters, a day of the chart
-opening the activity on it, and a feed of the scraper opening Data collection
-on the events with its tag. Purging orphaned entries returns to the activity
+opening the activity on it, and a feed or a site of the scraper, each in a
+tab of its own, opening Data collection on the events with its tag. Each tab
+exports its list as CSV. Purging orphaned entries returns to the activity
 and is in the audit log.
 
 The database is temporary; MISP is not asked.
@@ -158,24 +159,31 @@ class OneDay(_TempLog):
 
 
 class PageLinks(_TempLog):
-    def page(self, feeds=()):
+    def get(self, path, feeds=(), sites=(), sources=()):
         for patch in (
             mock.patch.object(config, "LOG_FILE", str(Path(config.DB_FILE).with_name("test.log")), create=True),
             mock.patch.object(config, "MISP_SESSION_COOKIE_NAME", "MISP-test", create=True),
             mock.patch.object(config, "MISP_SESSION_REDIRECT_TO_LOGIN", False),
             mock.patch.object(config, "IMAP_SOURCES", [], create=True),
             mock.patch.object(collection_cache, "start_worker"),
-            mock.patch("webapp.routes.data_collection._sources", return_value=[]),
+            mock.patch("webapp.routes.data_collection._sources", return_value=list(sources)),
             mock.patch.object(misp_store, "_test_connection", return_value={"ok": True}),
             mock.patch.object(misp_store, "test_scraper_misp", return_value={"ok": True}),
             mock.patch.object(misp_store, "test_webapp_misp", return_value={"ok": True}),
-            mock.patch.object(misp_store, "data_collection_source_counts", return_value=list(feeds)),
+            mock.patch.object(misp_store, "scraper_tag_counts", return_value=(list(feeds), list(sites))),
             mock.patch.object(config, "MISP_SCRAPER_SINCE_DAYS", 30, create=True),
         ):
             self.enterContext(patch)
-        response = create_app().test_client().get("/pipeline")
+        self.record = self.enterContext(mock.patch("webapp.audit.record"))
+        return create_app().test_client().get(path)
+
+    def page(self, feeds=(), sites=(), sources=()):
+        response = self.get("/pipeline", feeds, sites, sources)
         self.assertEqual(response.status_code, 200)
         return BeautifulSoup(response.data, "html.parser")
+
+    def csv(self, kind, feeds=(), sites=()):
+        return self.get(f"/pipeline/scraper-{kind}.csv", feeds, sites)
 
     def test_each_day_and_its_date_open_the_activity_on_it(self):
         _log("product_created")
@@ -197,6 +205,81 @@ class PageLinks(_TempLog):
         self.assertIn("every event the scraper MISP has from it", link["title"])
         self.assertIn("only those of the last 30 days", link["title"])
         self.assertIn("hides the ones already set aside", link["title"])
+
+    def test_each_site_opens_data_collection_on_its_tag(self):
+        tag = "scraper:primary-data-collection-source:therecord.media"
+        page = self.page(sites=[{"site": "therecord.media", "tag": tag, "n": 12}])
+        link = page.select_one("#site-counts .pipeline-feed a.name")
+        self.assertEqual(link.get_text(), "therecord.media")
+        self.assertEqual(link["href"], "/collection/?tag=scraper:primary-data-collection-source:therecord.media")
+        self.assertIn("events of therecord.media", link["title"])
+        self.assertEqual(page.select_one("#site-counts .num").get_text(), "12")
+
+    def test_feeds_and_sites_are_tabs_side_by_side(self):
+        """The feeds open first; a tab without rows says so rather than
+        vanishing, and the sites tab says what puts the tag there."""
+        feed = {"source_feed": "Security.NL", "tag": "scraper:data-collection-source:Security.NL", "n": 3}
+        page = self.page([feed])
+        tabs = page.select(".scraper-count-tabs button")
+        self.assertEqual([t.get_text(strip=True) for t in tabs], ["Events per feed", "Events per site"])
+        self.assertIn("active", page.select_one("#feed-counts")["class"])
+        self.assertNotIn("active", page.select_one("#site-counts")["class"])
+        self.assertIn("add_source_website_as_tag", page.select_one("#site-counts").get_text())
+
+    def test_the_tabs_are_on_the_scraper_card_with_sites_alone(self):
+        site = {"site": "security.nl", "tag": "scraper:primary-data-collection-source:security.nl", "n": 4}
+        page = self.page(sites=[site], sources=[{"id": "scraper", "kind": "scraper", "label": "Scraper"}])
+        tabs = page.select(".scraper-count-tabs")
+        self.assertEqual(len(tabs), 1)
+        self.assertIn("Newest event", tabs[0].find_parent(class_="card").get_text())
+        self.assertIn("No event has a feed tag", page.select_one("#feed-counts").get_text())
+        self.assertEqual(page.select_one("#site-counts a.name").get_text(), "security.nl")
+
+    def test_no_feed_or_site_leaves_the_tabs_out(self):
+        self.assertIsNone(self.page().select_one(".scraper-count-tabs"))
+
+    def test_each_tab_shows_eight_and_has_its_own_show_all(self):
+        feeds = [{"source_feed": f"F{i}", "tag": f"scraper:data-collection-source:F{i}", "n": 20 - i} for i in range(9)]
+        sites = [{"site": f"s{i}.example", "tag": f"scraper:primary-data-collection-source:s{i}.example", "n": 20 - i}
+                 for i in range(10)]
+        page = self.page(feeds, sites)
+        for pane, total, noun in (("#feed-counts", 9, "feeds"), ("#site-counts", 10, "sites")):
+            self.assertEqual(len(page.select(f"{pane} .pipeline-feed.count-extra.d-none")), total - 8)
+            button = page.select_one(f"{pane} .toggle-counts")
+            self.assertEqual(button.get_text(" ", strip=True), f"Show all {total} {noun}")
+
+    def test_each_tab_links_its_own_csv(self):
+        feed = {"source_feed": "Security.NL", "tag": "scraper:data-collection-source:Security.NL", "n": 3}
+        site = {"site": "security.nl", "tag": "scraper:primary-data-collection-source:security.nl", "n": 4}
+        page = self.page([feed], [site])
+        self.assertEqual(page.select_one("#feed-counts a.scraper-counts-csv")["href"], "/pipeline/scraper-feeds.csv")
+        self.assertEqual(page.select_one("#site-counts a.scraper-counts-csv")["href"], "/pipeline/scraper-sites.csv")
+
+    def test_the_feeds_csv(self):
+        response = self.csv("feeds", feeds=[
+            {"source_feed": "Security.NL", "tag": "scraper:data-collection-source:Security.NL", "n": 274},
+            {"source_feed": "=HYPERLINK()", "tag": "scraper:data-collection-source:=HYPERLINK()", "n": 1}])
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, "text/csv")
+        self.assertRegex(response.headers["Content-Disposition"], r'attachment; filename="scraper-feeds-\d{8}\.csv"')
+        self.assertEqual(response.get_data(as_text=True).splitlines(), [
+            "feed,tag,events",
+            "Security.NL,scraper:data-collection-source:Security.NL,274",
+            "'=HYPERLINK(),scraper:data-collection-source:=HYPERLINK(),1"])
+        self.record.assert_called_once()
+        self.assertEqual(self.record.call_args.args, ("export", "scraper-counts"))
+
+    def test_the_sites_csv(self):
+        response = self.csv("sites", sites=[
+            {"site": "therecord.media", "tag": "scraper:primary-data-collection-source:therecord.media", "n": 9}])
+        self.assertEqual(response.get_data(as_text=True).splitlines(), [
+            "site,tag,events", "therecord.media,scraper:primary-data-collection-source:therecord.media,9"])
+
+    def test_an_empty_list_gives_the_header_only(self):
+        self.assertEqual(self.csv("sites").get_data(as_text=True).splitlines(), ["site,tag,events"])
+
+    def test_any_other_list_is_not_found(self):
+        self.assertEqual(self.csv("mailboxes").status_code, 404)
 
 
 class Attention(unittest.TestCase):
