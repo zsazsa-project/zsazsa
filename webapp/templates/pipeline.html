@@ -21,25 +21,52 @@
 {% else %}<span class="badge outcome-info">Not yet polled</span>{% endif %}
 {%- endmacro %}
 
-{# The events per data-collection-source tag on the scraper, live from MISP.
-   Each feed opens Data collection on the events with its tag, which can be
-   fewer: that page holds the scraper's last collection_days days only. #}
-{% macro feed_list(feeds, collection_days) -%}
-<div class="chart-label mt-3 mb-1" title="Live counts of the events with each data-collection-source tag on the scraper MISP">Events per feed</div>
-{% set max_n = feeds[0].n %}
-{% for row in feeds %}
-<div class="pipeline-feed{{ ' source-extra d-none' if loop.index > 8 }}">
+{# The events per feed (data-collection-source tag) or per site
+   (primary-data-collection-source tag) on the scraper, live from MISP. Each
+   row opens Data collection on the events with its tag, which can be fewer:
+   that page holds the scraper's last collection_days days only. #}
+{% macro count_list(rows, key, noun, collection_days) -%}
+{% set max_n = rows[0].n %}
+{% for row in rows %}
+<div class="pipeline-feed{{ ' count-extra d-none' if loop.index > 8 }}">
   <a class="name" href="{{ url_for('data_collection.index', tag=row.tag) }}"
-     title="Open Data collection on the events of {{ row.source_feed or 'this feed' }}. The count here is every event the scraper MISP has from it. Data collection lists only {{ 'those of the last %d days' % collection_days if collection_days else 'the newest' }}, up to its limit, and hides the ones already set aside, so it can show fewer.">{{ row.source_feed or 'Unknown' }}</a>
+     title="Open Data collection on the events of {{ row[key] or 'this ' ~ noun }}. The count here is every event the scraper MISP has from it. Data collection lists only {{ 'those of the last %d days' % collection_days if collection_days else 'the newest' }}, up to its limit, and hides the ones already set aside, so it can show fewer.">{{ row[key] or 'Unknown' }}</a>
   <span class="stats-track" style="--icon-color:var(--accent-blue);"><div style="width:{{ (row.n / max_n * 100) | int }}%;"></div></span>
   <span class="num">{{ row.n }}</span>
 </div>
 {% endfor %}
-{% if feeds | length > 8 %}
-<button type="button" class="btn btn-xs btn-link p-0" id="toggle-sources" data-total="{{ feeds | length }}">
-  Show all {{ feeds | length }} feeds
-</button>
-{% endif %}
+<div class="d-flex align-items-center mt-1">
+  {% if rows | length > 8 %}
+  <button type="button" class="btn btn-xs btn-link p-0 toggle-counts" data-noun="{{ noun }}s" data-total="{{ rows | length }}">
+    Show all {{ rows | length }} {{ noun }}s
+  </button>
+  {% endif %}
+  <a class="small text-muted ms-auto scraper-counts-csv" href="{{ url_for('pipeline.scraper_counts_csv', kind=noun ~ 's') }}"
+     title="Export the events per {{ noun }} as CSV" aria-label="Export the events per {{ noun }} as CSV"><i class="fas fa-file-csv"></i></a>
+</div>
+{%- endmacro %}
+
+{% macro scraper_counts(feeds, sites, collection_days) -%}
+<ul class="nav nav-tabs scraper-count-tabs mt-3 mb-2" role="tablist">
+  <li class="nav-item" role="presentation">
+    <button class="nav-link active" id="feed-counts-tab" data-bs-toggle="tab" data-bs-target="#feed-counts" type="button"
+            role="tab" aria-controls="feed-counts" aria-selected="true"
+            title="Live counts of the events with each data-collection-source tag on the scraper MISP">Events per feed</button>
+  </li>
+  <li class="nav-item" role="presentation">
+    <button class="nav-link" id="site-counts-tab" data-bs-toggle="tab" data-bs-target="#site-counts" type="button"
+            role="tab" aria-controls="site-counts" aria-selected="false"
+            title="Live counts of the events with each primary-data-collection-source tag on the scraper MISP: the site the article is on">Events per site</button>
+  </li>
+</ul>
+<div class="tab-content">
+  <div class="tab-pane show active" id="feed-counts" role="tabpanel" aria-labelledby="feed-counts-tab" tabindex="0">
+    {% if feeds %}{{ count_list(feeds, 'source_feed', 'feed', collection_days) }}{% else %}<p class="text-muted small mb-0">No event has a feed tag.</p>{% endif %}
+  </div>
+  <div class="tab-pane" id="site-counts" role="tabpanel" aria-labelledby="site-counts-tab" tabindex="0">
+    {% if sites %}{{ count_list(sites, 'site', 'site', collection_days) }}{% else %}<p class="text-muted small mb-0">No event has a site tag. The scraper adds one when its add_source_website_as_tag is on.</p>{% endif %}
+  </div>
+</div>
 {%- endmacro %}
 
 {# The mailboxes that send newsletters to the scraper, each with its email
@@ -372,7 +399,7 @@
                     <div>{{ src.newest_event or '-' }}</div>
                   </div>
                 </div>
-                {% if is_scraper and feeds %}{{ feed_list(feeds, collection_days) }}{% endif %}
+                {% if is_scraper and (feeds or sites) %}{{ scraper_counts(feeds, sites, collection_days) }}{% endif %}
               </div>
               {% if is_scraper and imap_mailboxes %}
               <div class="col-lg-6">{{ mailbox_list(imap_mailboxes, newsletter_sources) }}</div>
@@ -387,10 +414,10 @@
 
       {# The feeds and mailboxes go with the scraper; shown on their own when
          its health could not be read. #}
-      {% if not shown.scraper and (feeds or imap_mailboxes) %}
+      {% if not shown.scraper and (feeds or sites or imap_mailboxes) %}
       <div class="col-12">
         <div class="card content-card"><div class="card-body"><div class="row g-4">
-          {% if feeds %}<div class="col-lg-6">{{ feed_list(feeds, collection_days) }}</div>{% endif %}
+          {% if feeds or sites %}<div class="col-lg-6">{{ scraper_counts(feeds, sites, collection_days) }}</div>{% endif %}
           {% if imap_mailboxes %}<div class="col-lg-6">{{ mailbox_list(imap_mailboxes, newsletter_sources) }}</div>{% endif %}
         </div></div></div>
       </div>
@@ -722,17 +749,15 @@
   });
 })();
 
-(function () {
-  var btn = document.getElementById('toggle-sources');
-  if (!btn) return;
+document.querySelectorAll('.toggle-counts').forEach(function (btn) {
   btn.addEventListener('click', function () {
-    var extra = document.querySelectorAll('.source-extra');
+    var extra = btn.closest('.tab-pane').querySelectorAll('.count-extra');
     if (!extra.length) return;
     var hidden = extra[0].classList.contains('d-none');
     extra.forEach(function (el) { el.classList.toggle('d-none', !hidden); });
-    btn.textContent = hidden ? 'Show fewer feeds' : 'Show all ' + btn.dataset.total + ' feeds';
+    btn.textContent = hidden ? 'Show fewer ' + btn.dataset.noun : 'Show all ' + btn.dataset.total + ' ' + btn.dataset.noun;
   });
-})();
+});
 
 /* The run history, narrowed to an action and a status. A run's decisions
    row goes with it. */

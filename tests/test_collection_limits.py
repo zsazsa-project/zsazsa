@@ -155,7 +155,7 @@ class SourceHealth(_TempCache):
              mock.patch.object(misp_store, "_test_connection", return_value={"ok": True}), \
              mock.patch.object(misp_store, "test_scraper_misp", return_value={"ok": True}), \
              mock.patch.object(misp_store, "test_webapp_misp", return_value={"ok": True}), \
-             mock.patch.object(misp_store, "data_collection_source_counts", return_value=[]):
+             mock.patch.object(misp_store, "scraper_tag_counts", return_value=([], [])):
             core_db.init_db()
             page = create_app().test_client().get("/pipeline")
         text = BeautifulSoup(page.data, "html.parser").get_text(" ", strip=True)

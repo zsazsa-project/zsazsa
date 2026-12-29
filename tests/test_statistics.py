@@ -312,8 +312,33 @@ class SourceCounts(unittest.TestCase):
                                                       "scraper:data-collection-source:B": "0"}}
         with mock.patch.object(misp_store, "scraper_enabled", return_value=True), \
              mock.patch.object(misp_store, "_scraper_misp", return_value=misp):
-            self.assertEqual(misp_store.data_collection_source_counts(),
-                             [{"source_feed": "A", "tag": "scraper:data-collection-source:A", "n": 3}])
+            self.assertEqual(misp_store.scraper_tag_counts(),
+                             ([{"source_feed": "A", "tag": "scraper:data-collection-source:A", "n": 3}], []))
+
+    def test_feeds_and_sites_come_from_one_read(self):
+        misp = mock.create_autospec(PyMISP, instance=True)
+        misp.tags_statistics.return_value = {"tags": {
+            "scraper:data-collection-source:Security.NL": "5",
+            "scraper:primary-data-collection-source:security.nl": "7",
+            "scraper:primary-data-collection-source:therecord.media": "9",
+            "scraper:primary-data-collection-source:gone.example": "0",
+            "tlp:clear": "40"}}
+        with mock.patch.object(misp_store, "scraper_enabled", return_value=True), \
+             mock.patch.object(misp_store, "_scraper_misp", return_value=misp):
+            feeds, sites = misp_store.scraper_tag_counts()
+        self.assertEqual(feeds, [{"source_feed": "Security.NL", "tag": "scraper:data-collection-source:Security.NL", "n": 5}])
+        self.assertEqual(sites, [
+            {"site": "therecord.media", "tag": "scraper:primary-data-collection-source:therecord.media", "n": 9},
+            {"site": "security.nl", "tag": "scraper:primary-data-collection-source:security.nl", "n": 7}])
+        misp.tags_statistics.assert_called_once_with()
+
+    def test_an_unreachable_scraper_gives_no_feeds_and_no_sites(self):
+        misp = mock.create_autospec(PyMISP, instance=True)
+        misp.tags_statistics.side_effect = OSError("refused")
+        with mock.patch.object(misp_store, "scraper_enabled", return_value=True), \
+             mock.patch.object(misp_store, "_scraper_misp", return_value=misp), \
+             self.assertLogs("webapp.misp_store", "WARNING"):
+            self.assertEqual(misp_store.scraper_tag_counts(), ([], []))
 
 
 class _App(_TempDatabase):

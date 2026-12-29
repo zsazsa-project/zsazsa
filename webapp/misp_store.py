@@ -5086,44 +5086,49 @@ def finalize_newsletter(uuid: str, article_urls: list | None = None) -> None:
 
 
 _DATA_COLLECTION_SOURCE_TAG_PREFIX = "scraper:data-collection-source:"
+_PRIMARY_SOURCE_TAG_PREFIX = "scraper:primary-data-collection-source:"
 
 
-def data_collection_source_counts() -> list[dict]:
-    """Live event count per data-collection-source on the scraper MISP.
+def scraper_tag_counts() -> tuple[list[dict], list[dict]]:
+    """Live event counts on the scraper MISP per feed and per site.
 
-    Returns ``[{"source_feed": name, "tag": tag, "n": count}, ...]`` sorted by count, read
-    from MISP's tag statistics in a single call so it reflects the actual events
-    with each ``scraper:data-collection-source`` tag rather than the
-    analyser's processing log. Returns ``[]`` if there is no scraper or the
-    instance is unreachable.
+    Read from MISP's tag statistics in a single call, so they reflect the
+    actual events with each tag rather than the analyser's processing log. The
+    feeds are the ``scraper:data-collection-source`` tags, as
+    ``{"source_feed", "tag", "n"}``, the sites the
+    ``scraper:primary-data-collection-source`` tags, as ``{"site", "tag", "n"}``,
+    each sorted by count. Both are empty if there is no scraper or the instance
+    is unreachable.
     """
     if not scraper_enabled():
-        return []
+        return [], []
     try:
         stats = _scraper_misp().tags_statistics()
     except Exception as exc:
-        logger.warning("data_collection_source_counts failed: %s", exc)
-        return []
+        logger.warning("scraper_tag_counts failed: %s", exc)
+        return [], []
     tags = stats.get("tags") if isinstance(stats, dict) else None
     if not isinstance(tags, dict):
-        return []
-    rows = []
+        return [], []
+    feeds, sites = [], []
     for name, count in tags.items():
-        if not name.startswith(_DATA_COLLECTION_SOURCE_TAG_PREFIX):
-            continue
         try:
             n = int(count)
         except (TypeError, ValueError):
             continue
         # A tag no event has any more is no volume, and the panel scales its
-        # bars by the busiest source.
-        if n > 0:
-            rows.append({"source_feed": name[len(_DATA_COLLECTION_SOURCE_TAG_PREFIX):], "tag": name, "n": n})
-    rows.sort(key=lambda r: r["n"], reverse=True)
-    return rows
+        # bars by the busiest one.
+        if n <= 0:
+            continue
+        if name.startswith(_DATA_COLLECTION_SOURCE_TAG_PREFIX):
+            feeds.append({"source_feed": name[len(_DATA_COLLECTION_SOURCE_TAG_PREFIX):], "tag": name, "n": n})
+        elif name.startswith(_PRIMARY_SOURCE_TAG_PREFIX):
+            sites.append({"site": name[len(_PRIMARY_SOURCE_TAG_PREFIX):], "tag": name, "n": n})
+    feeds.sort(key=lambda r: r["n"], reverse=True)
+    sites.sort(key=lambda r: r["n"], reverse=True)
+    return feeds, sites
 
 
-_PRIMARY_SOURCE_TAG_PREFIX = "scraper:primary-data-collection-source:"
 _SCRAPER_HTTP_ERROR_TAG_PREFIX = "misp-scraper:HTTP="
 SCRAPER_SEEN_SOURCES_DAYS = 30
 

@@ -26,6 +26,7 @@
 - A source can be added to more than one threat landscape report (#95).
 - **Create product** on an event's page has every action of the one on Data collection.
 - A campaign profile can be kept as a MISP collection on each MISP server its sources come from. You choose what goes in, and the MISP collections tab creates it and shows whether it is in sync.
+- The scraper card on the Pipeline page has "Events per site" next to "Events per feed", counted from the site tag the scraper adds. Each site opens Data collection on its events, and both lists can be exported as CSV.
 
 ### Changed
 
