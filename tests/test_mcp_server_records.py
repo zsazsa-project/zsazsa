@@ -13,6 +13,7 @@ ApiOnThisHost hands the server's HTTP calls to its test client.
     python -m unittest tests.test_mcp_server_records
 """
 
+import json
 import unittest
 from unittest import mock
 
@@ -54,10 +55,20 @@ class StakeholderTools(ApiOnThisHost, Stakeholders):
     def test_the_list_sorts_as_its_page(self):
         for name, role in (("Grid CISO", "CISO / Leadership"), ("Analyst", "SOC")):
             server.create_stakeholder({"name": name, "role": role})
-        names = lambda **order: [s["name"] for s in server.list_stakeholders(**order)["stakeholders"]]
+        def names(**order):
+            return [s["name"] for s in server.list_stakeholders(**order)["stakeholders"]]
         self.assertEqual(names(), ["Analyst", "Grid CISO"])
         self.assertEqual(names(descending=True), ["Grid CISO", "Analyst"])
         self.assertEqual(names(sort="role"), ["Grid CISO", "Analyst"])
+
+    def test_the_audit_log_gets_no_contact_details(self):
+        made = server.create_stakeholder({"name": "Grid CISO",
+                                          "contacts": [{"type": "Email", "value": "ciso@grid.example"}]})
+        server.update_stakeholder(made["uuid"], {"contacts": [{"type": "Phone", "value": "+32 2 000 00 00"}]})
+        entries = [e for e in audit.get_logs(limit=50) if e["entity_type"] == "mcp"]
+        self.assertEqual([json.loads(e["details"])["arguments"]["fields"] for e in entries],
+                         [["contacts"], ["contacts", "name"]])
+        self.assertFalse([e for e in entries if "grid.example" in e["details"] or "+32" in e["details"]])
 
     def test_without_the_api_the_tool_says_so(self):
         with mock.patch.object(config, "API_ENABLED", False), self.assertRaisesRegex(ToolError, "API is switched off"):
@@ -93,6 +104,10 @@ class DetectionRequestTools(ApiOnThisHost, Api):
         self.assertEqual(str(above.exception), str(missing.exception))
         misp_store.create_der.assert_not_called()
         misp_store._write_der.assert_not_called()
+
+    def test_a_value_that_is_no_tlp_is_refused_by_the_api(self):
+        with self.assertRaisesRegex(ToolError, "The TLP has to be one of"):
+            server.create_detection_request({"title": "Detect WMI", "tlp": "purple"})
 
     def test_a_uuid_is_checked_before_the_api_is_asked(self):
         with self.assertRaisesRegex(ToolError, "not a UUID"):

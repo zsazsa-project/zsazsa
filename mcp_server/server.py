@@ -24,6 +24,7 @@ from typing_extensions import TypedDict
 
 from mcp_server import access, api, search
 from webapp import audit
+from webapp.models import TLP_LEVELS
 
 logger = logging.getLogger(__name__)
 
@@ -75,11 +76,12 @@ below alert_min_priority, as such a PIR gives no alert. Ask before deleting, as 
 delete cannot be undone.
 
 The stakeholder tools work on the people and teams zsazsa's products are for. Their \
-contact details are personal data. Create, change or delete one only when the analyst \
-asks for it. Call stakeholder_options before filling one in.
+contact details are personal data: pass them on only as far as the analyst asks. \
+Create, change or delete one only when the analyst asks for it. Call stakeholder_options before filling one in.
 
-The product tools make and change drafts of detection engineering requests, campaign \
-profiles and threat actor profiles, only when the analyst asks for it. Use \
+The product tools make detection engineering requests, campaign profiles and threat \
+actor profiles as drafts, and change them until they are approved or published, only \
+when the analyst asks for it. Use \
 search_products and get_record to read products. A campaign profile starts from \
 collected stories: find them with search_stories and give each as its uuid and its \
 source. Approving, publishing and sending a product stay with zsazsa's pages: tell \
@@ -516,14 +518,16 @@ def create_stakeholder(stakeholder: StakeholderFields) -> dict:
     {"Flash intel alert": "after-approval"}; "automated" sends without a review and needs the analyst's publish
     right. notification_channels: ids of channels of stakeholder_options. influence and interest: 1 to 10.
     """
-    return _amber_record("create_stakeholder", {"stakeholder": stakeholder}, "POST", "/stakeholders", stakeholder)
+    # The audit log gets the fields, not the contact details in them.
+    return _amber_record("create_stakeholder", {"fields": sorted(stakeholder)}, "POST", "/stakeholders",
+                         stakeholder)
 
 
 def update_stakeholder(uuid: str, changes: StakeholderFields) -> dict:
     """Change the given fields of a stakeholder and keep the others. A list or the subscriptions replace what is
     stored, so send all of it."""
-    return _amber_record("update_stakeholder", {"uuid": uuid, "changes": changes}, "PATCH", _stakeholder_path(uuid),
-                           changes)
+    return _amber_record("update_stakeholder", {"uuid": uuid, "fields": sorted(changes)}, "PATCH",
+                         _stakeholder_path(uuid), changes)
 
 
 def delete_stakeholder(uuid: str) -> dict:
@@ -552,8 +556,9 @@ def _product(tool: str, arguments: dict, kind: str, method: str, uuid: str = "",
         path = f"{path}/{_uuid(uuid)}"
 
     def work():
+        # A value that is no TLP level is the API's to refuse, with what it can be.
         tlp = (body or {}).get("tlp")
-        if tlp and not access.allowed(tlp):
+        if tlp in TLP_LEVELS and not access.allowed(tlp):
             raise api.ApiError(f"TLP:{tlp.upper()} is above the TLP this server may hand out.")
         if uuid and not access.allowed(api.call("GET", path)["tlp"]):
             raise api.ApiError(f"No such {name}.")
