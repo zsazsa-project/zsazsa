@@ -13,7 +13,8 @@
     {"name": "Vulnerability advisories", "description": "Listed only, for now."},
     {"name": "Daily threat briefings", "description": "Listed only, for now."},
     {"name": "PIRs", "description": "Priority intelligence requirements, with everything their pages in zsazsa do."},
-    {"name": "GIRs", "description": "General intelligence requirements, with everything their pages in zsazsa do."}
+    {"name": "GIRs", "description": "General intelligence requirements, with everything their pages in zsazsa do."},
+    {"name": "Stakeholders", "description": "Who zsazsa's products are for, as their list and form in zsazsa have them."}
   ],
   "paths": {
     "/detection-engineering/requests": {
@@ -899,6 +900,181 @@
           "503": {"$ref": "#/components/responses/Unavailable"}
         }
       }
+    },
+    "/stakeholders": {
+      "get": {
+        "tags": ["Stakeholders"],
+        "summary": "List stakeholders",
+        "operationId": "listStakeholders",
+        "parameters": [
+          {"name": "type", "in": "query", "schema": {"type": "string", "enum": ["Internal", "External"]}},
+          {"name": "role", "in": "query", "description": "One of the roles, or a role a stakeholder has from an older version of zsazsa.", "schema": {"type": "string"}},
+          {"name": "organization", "in": "query", "description": "The UUID of an organisation.", "schema": {"type": "string"}},
+          {"name": "product", "in": "query", "description": "A product type they are subscribed to.", "schema": {"type": "string"}},
+          {"name": "sort", "in": "query", "description": "By name unless given.", "schema": {"type": "string", "enum": ["name", "role"]}},
+          {"name": "dir", "in": "query", "schema": {"type": "string", "enum": ["asc", "desc"]}},
+          {"name": "page", "in": "query", "schema": {"type": "integer", "minimum": 1, "default": 1}},
+          {"name": "limit", "in": "query", "description": "100 at most.", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 100}}
+        ],
+        "responses": {
+          "200": {"description": "A page of stakeholders", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StakeholderList"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "503": {"$ref": "#/components/responses/Unavailable"},
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      },
+      "post": {
+        "tags": ["Stakeholders"],
+        "summary": "Create a stakeholder",
+        "description": "A field not listed is refused.",
+        "operationId": "createStakeholder",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/NewStakeholder"},
+              "example": {
+                "name": "SOC lead",
+                "stakeholder_type": "Internal",
+                "role": "SOC",
+                "contacts": [{"type": "Email", "value": "soc@example.org"}],
+                "tlp_clearance": "amber",
+                "subscriptions": {"Flash intel alert": "after-approval", "Daily threat briefing": "after-approval"},
+                "influence": 7,
+                "interest": 8
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created. When MISP could not read it back, the body has only uuid and name.",
+            "headers": {"Location": {"description": "The new stakeholder", "schema": {"type": "string"}}},
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Stakeholder"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/stakeholders/markdown": {
+      "get": {
+        "tags": ["Stakeholders"],
+        "summary": "Export stakeholders as Markdown",
+        "description": "The export of the stakeholder page, with the PIRs and GIRs each owns. The filters and sort are those of the list; there are no pages.",
+        "operationId": "exportStakeholders",
+        "parameters": [
+          {"name": "type", "in": "query", "schema": {"type": "string", "enum": ["Internal", "External"]}},
+          {"name": "role", "in": "query", "description": "One of the roles, or a role a stakeholder has from an older version of zsazsa.", "schema": {"type": "string"}},
+          {"name": "organization", "in": "query", "description": "The UUID of an organisation.", "schema": {"type": "string"}},
+          {"name": "product", "in": "query", "description": "A product type they are subscribed to.", "schema": {"type": "string"}},
+          {"name": "sort", "in": "query", "description": "By name unless given.", "schema": {"type": "string", "enum": ["name", "role"]}},
+          {"name": "dir", "in": "query", "schema": {"type": "string", "enum": ["asc", "desc"]}}
+        ],
+        "responses": {
+          "200": {"description": "The stakeholders", "content": {"text/markdown": {"schema": {"type": "string"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "503": {"$ref": "#/components/responses/Unavailable"},
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/stakeholders/options": {
+      "get": {
+        "tags": ["Stakeholders"],
+        "summary": "What the fields of a stakeholder can be given",
+        "operationId": "getStakeholderOptions",
+        "responses": {
+          "200": {"description": "The choices", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StakeholderOptions"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/stakeholders/{uuid}": {
+      "parameters": [
+        {
+          "name": "uuid",
+          "in": "path",
+          "required": true,
+          "description": "Anything but a UUID is a 404, MISP's numeric event id included.",
+          "schema": {"type": "string", "format": "uuid"}
+        }
+      ],
+      "get": {
+        "tags": ["Stakeholders"],
+        "summary": "Read a stakeholder",
+        "operationId": "getStakeholder",
+        "responses": {
+          "200": {"description": "The stakeholder", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Stakeholder"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "patch": {
+        "tags": ["Stakeholders"],
+        "summary": "Change a stakeholder",
+        "description": "Changes the fields given and keeps the others; an empty object changes nothing. A list or the subscriptions replace what is stored.",
+        "operationId": "updateStakeholder",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StakeholderFields"}, "example": {"tlp_clearance": "amber+strict"}}}},
+        "responses": {
+          "200": {"description": "The stakeholder as it is now", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Stakeholder"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "delete": {
+        "tags": ["Stakeholders"],
+        "summary": "Delete a stakeholder",
+        "description": "Refused while it owns a PIR, GIR or RFI. MISP cannot bring it back.",
+        "operationId": "deleteStakeholder",
+        "responses": {
+          "204": {"description": "Deleted"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/stakeholders/{uuid}/markdown": {
+      "parameters": [
+        {
+          "name": "uuid",
+          "in": "path",
+          "required": true,
+          "description": "Anything but a UUID is a 404, MISP's numeric event id included.",
+          "schema": {"type": "string", "format": "uuid"}
+        }
+      ],
+      "get": {
+        "tags": ["Stakeholders"],
+        "summary": "Export one stakeholder as Markdown",
+        "operationId": "exportStakeholder",
+        "responses": {
+          "200": {"description": "The stakeholder", "content": {"text/markdown": {"schema": {"type": "string"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
     }
   },
   "components": {
@@ -1365,6 +1541,104 @@
           "limit": {"type": "integer"},
           "total": {"type": "integer", "description": "How many match, on every page."}
         }
+      },
+      "StakeholderFields": {
+        "type": "object",
+        "properties": {
+          "name": {"type": "string", "description": "Cannot be empty."},
+          "stakeholder_type": {"type": "string", "enum": ["Internal", "External"]},
+          "role": {
+            "type": "string",
+            "enum": ["", "SOC", "Incident Response", "Cyber Threat Intelligence", "Threat Hunting", "Detection Engineering", "Vulnerability Management", "Third Party Risk Management", "IT Security", "CISO / Leadership", "Other"]
+          },
+          "organization": {"type": "string", "description": "The UUID of an organisation from GET /stakeholders/options, or empty."},
+          "contacts": {
+            "type": "array",
+            "description": "At most one is preferred; the first is when none is.",
+            "items": {
+              "type": "object",
+              "required": ["type", "value"],
+              "properties": {"type": {"type": "string", "enum": ["Email", "Phone", "Teams", "Mattermost", "Other"]}, "value": {"type": "string"}, "preferred": {"type": "boolean"}}
+            }
+          },
+          "tlp_clearance": {"type": "string", "enum": ["clear", "green", "amber", "amber+strict", "red"], "description": "The highest TLP of a product they get."},
+          "subscriptions": {
+            "type": "object",
+            "additionalProperties": {"type": "string", "enum": ["automated", "after-approval"]},
+            "description": "The product types they get, each with its delivery. automated takes MISP's publish right, unless the product is automated already."
+          },
+          "notification_channels": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "The ids of channels that are switched on. One that is switched off is kept, even when a change leaves it out."
+          },
+          "influence": {"type": "integer", "minimum": 1, "maximum": 10},
+          "interest": {"type": "integer", "minimum": 1, "maximum": 10},
+          "engagement_strategy": {"type": "string"},
+          "notes": {"type": "string"}
+        }
+      },
+      "NewStakeholder": {
+        "allOf": [
+          {"$ref": "#/components/schemas/StakeholderFields"},
+          {"type": "object", "required": ["name"], "description": "External, TLP:AMBER, an influence and interest of 5 and no subscriptions, unless given."}
+        ]
+      },
+      "Stakeholder": {
+        "type": "object",
+        "properties": {
+          "uuid": {"type": "string", "format": "uuid"},
+          "name": {"type": "string"},
+          "stakeholder_type": {"type": "string", "enum": ["Internal", "External"]},
+          "role": {"type": "string", "description": "One of the roles, or a role an older version of zsazsa saved."},
+          "organization": {"type": "string"},
+          "contacts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["type", "value"],
+              "properties": {"type": {"type": "string", "enum": ["Email", "Phone", "Teams", "Mattermost", "Other"]}, "value": {"type": "string"}, "preferred": {"type": "boolean"}}
+            }
+          },
+          "tlp_clearance": {"type": "string", "enum": ["clear", "green", "amber", "amber+strict", "red"]},
+          "subscriptions": {"type": "object", "additionalProperties": {"type": "string", "enum": ["automated", "after-approval"]}},
+          "notification_channels": {"type": "array", "items": {"type": "string"}},
+          "influence": {"type": "integer"},
+          "interest": {"type": "integer"},
+          "engagement_strategy": {"type": "string"},
+          "notes": {"type": "string"},
+          "organization_name": {"type": "string"},
+          "quadrant": {"type": "string", "description": "Where influence and interest put them on the stakeholder matrix."},
+          "owns": {"type": "array", "items": {"type": "string"}, "description": "The ids of the PIRs, GIRs and RFIs they own."},
+          "created_at": {"type": "string", "format": "date-time", "nullable": true},
+          "misp_url": {"type": "string"}
+        }
+      },
+      "StakeholderList": {
+        "type": "object",
+        "properties": {
+          "stakeholders": {"type": "array", "items": {"$ref": "#/components/schemas/Stakeholder"}},
+          "page": {"type": "integer"},
+          "limit": {"type": "integer"},
+          "total": {"type": "integer", "description": "How many match, on every page."}
+        }
+      },
+      "StakeholderOptions": {
+        "type": "object",
+        "properties": {
+          "stakeholder_types": {"type": "array", "items": {"type": "string"}},
+          "roles": {"type": "array", "items": {"type": "string"}},
+          "contact_types": {"type": "array", "items": {"type": "string"}},
+          "tlp_levels": {"type": "array", "items": {"type": "string"}},
+          "product_types": {"type": "array", "items": {"type": "string"}},
+          "subscription_modes": {"type": "array", "items": {"type": "string"}},
+          "organisations": {"type": "array", "items": {"type": "object", "properties": {"uuid": {"type": "string"}, "name": {"type": "string"}}}},
+          "notification_channels": {
+            "type": "array",
+            "description": "Those that are switched on.",
+            "items": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "type": {"type": "string"}}}
+          }
+        }
       }
     },
     "responses": {
@@ -1372,7 +1646,7 @@
       "Unauthorized": {"description": "No key, or one MISP refuses", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
       "Forbidden": {"description": "The key's user is in another organisation, its role lacks a permission, or the key is read-only", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
       "NotFound": {"description": "No such record, or one the key cannot see", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
-      "Conflict": {"description": "The record cannot be changed as asked, such as a published request or a rejected PIR", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "Conflict": {"description": "The record cannot be changed as asked, such as a published request, a rejected PIR or a stakeholder that owns a requirement", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
       "Unprocessable": {"description": "A field that cannot be set, or a value that is not valid, in the body or the query", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
       "NotTaken": {"description": "MISP did not take the write, or not all of it, with its reason", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
       "Unavailable": {"description": "MISP cannot be reached", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}

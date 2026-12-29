@@ -12,7 +12,7 @@ The API is off until a site admin switches it on, under Settings > Connections >
 
 A tool sends the MISP API key of its own user in the `Authorization` header. zsazsa asks MISP who the key belongs to on every call, and makes each MISP call for it with that key: MISP decides what the tool may see and change, and the audit log names its user. That user has to be in the organisation of the key zsazsa stores its records with (`MISP_WEBAPP_KEY`).
 
-Give the tool a MISP user of its own. To create, change and delete, its role needs **Add**, **Modify Org** and **Tagger**, and the key must not be read-only. Modify Org is there because the records made on zsazsa's pages were saved by the user of `MISP_WEBAPP_KEY`, and Tagger because zsazsa finds its records by their tags. The tool needs neither site admin nor publish rights. A role without those three permissions can still list and read.
+Give the tool a MISP user of its own. To create, change and delete, its role needs **Add**, **Modify Org** and **Tagger**, and the key must not be read-only. Modify Org is there because the records made on zsazsa's pages were saved by the user of `MISP_WEBAPP_KEY`, and Tagger because zsazsa finds its records by their tags. The tool needs no site admin, and publish rights only to switch a stakeholder's product to automated delivery. A role without those three permissions can still list and read.
 
 ## Errors
 
@@ -28,7 +28,7 @@ An error comes back as JSON, with a code and a message that names the field when
 | `401` | No key, or one MISP refuses |
 | `403` | The key's user is in another organisation, its role lacks a permission above, or the key is read-only |
 | `404` | The record is not there, or the key cannot see it |
-| `409` | The record cannot be changed as asked, such as a published request or a PIR that is rejected |
+| `409` | The record cannot be changed as asked, such as a published request, a PIR that is rejected or a stakeholder that owns a requirement |
 | `422` | A field that cannot be set, or a value that is not valid, in the body or in a filter |
 | `500` | Something went wrong in zsazsa; its log has the details |
 | `502` | MISP did not take the change, or not all of it, with its reason |
@@ -99,6 +99,26 @@ A label can be bold, plain, a bullet or a heading, and a list can be on one line
 
 Each requirement gets a new id and is Pending, whatever the text says. It needs a question or topic and an intelligence level: when one of them has none, nothing is created. A text with GIRs in it is refused for `/pirs/markdown`, and the other way round. One whose question or topic zsazsa has already is skipped, so the same text can be sent again. The reply has a `result` for each, `created`, `exists` or `read`, the `fields` as they were read and `notes` on what was left out, such as a sector that is not in the galaxy. Add `"dry_run": true` to see that without creating anything.
 
+## Stakeholders
+
+What the stakeholder list and form do, and the export.
+
+| Call | Does |
+|---|---|
+| `POST /stakeholders` | Creates one, `201` with its `Location`. If MISP cannot read it back straight away, the reply has only `uuid` and `name` |
+| `GET /stakeholders` | Lists them by name. Filters: `type`, `role`, `organization` and `product`, as on the stakeholder page. `sort` is `name` or `role`, `dir` is `asc` or `desc`. Pages: `page` and `limit`, 100 at most |
+| `GET /stakeholders/<uuid>` | Returns one |
+| `PATCH /stakeholders/<uuid>` | Changes the fields given and keeps the others. A list or the subscriptions replace what is stored |
+| `DELETE /stakeholders/<uuid>` | Deletes it, `204`. One that owns a PIR, GIR or RFI is a `409`. MISP cannot bring it back |
+| `GET /stakeholders/markdown`, `GET /stakeholders/<uuid>/markdown` | Exports them, with the filters of the list, or one of them, as the export on the stakeholder page |
+| `GET /stakeholders/options` | What the fields can be given, with the organisations and the notification channels that are switched on |
+
+A stakeholder needs a `name`. The other fields are `stakeholder_type`, `role`, `organization`, `contacts`, `tlp_clearance`, `subscriptions`, `notification_channels`, `influence`, `interest`, `engagement_strategy` and `notes`. A new one is External, with TLP:AMBER, an influence and interest of 5 and no subscriptions, unless given. `organization` is the UUID of an organisation under Community, and `notification_channels` has the ids of channels that are switched on. A contact has a `type`, a `value` and can be `preferred`; when none is, the first one is.
+
+`subscriptions` has the product types and how each is delivered, `after-approval` or `automated`: `{"Flash intel alert": "automated"}`. Automated delivery publishes a product to the stakeholder with nobody reviewing it, so switching a product to it takes MISP's publish right, as on the form. A product that is automated already stays so for anyone. A channel that is switched off keeps its subscribers, even when a change leaves it out.
+
+A value that does not exist is a `422`, unless the stakeholder already has it. A stakeholder that comes back also has `uuid`, `organization_name`, its `quadrant` on the stakeholder matrix, the ids of the records it `owns`, `created_at` and `misp_url`.
+
 ## Alerts, advisories and briefings
 
 These can be listed, for now. Each list is newest first, filters as its page in zsazsa does, and pages with `page` and `limit`, 100 at most. A key that cannot write can list.
@@ -154,6 +174,26 @@ PIR=$(curl -s -X POST "$ZSAZSA/api/v1/pirs" \
 curl -s -X POST "$ZSAZSA/api/v1/pirs/$PIR/triage" \
      -H "Authorization: $KEY" -H "Content-Type: application/json" \
      -d '{"decision": "approved"}' | jq '{pir_id, status}'
+```
+
+Create a stakeholder who gets the flash intel alerts once they are approved, then make it the owner of that PIR:
+
+```sh
+SH=$(curl -s -X POST "$ZSAZSA/api/v1/stakeholders" \
+     -H "Authorization: $KEY" -H "Content-Type: application/json" \
+     -d '{"name": "SOC lead", "stakeholder_type": "Internal", "role": "SOC",
+          "contacts": [{"type": "Email", "value": "soc@example.org"}],
+          "subscriptions": {"Flash intel alert": "after-approval"}}' | jq -r .uuid)
+
+curl -s -X PATCH "$ZSAZSA/api/v1/pirs/$PIR" \
+     -H "Authorization: $KEY" -H "Content-Type: application/json" \
+     -d "{\"owner_uuid\": \"$SH\"}" | jq '{pir_id, owner_name}'
+```
+
+Export the internal stakeholders:
+
+```sh
+curl -s -H "Authorization: $KEY" "$ZSAZSA/api/v1/stakeholders/markdown?type=Internal" > stakeholders.md
 ```
 
 Export the PIRs, and import them in another zsazsa:

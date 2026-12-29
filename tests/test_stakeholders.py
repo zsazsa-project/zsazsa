@@ -28,6 +28,7 @@ from pymisp import MISPEvent, PyMISP
 
 import config
 from webapp import collection_cache, create_app, misp_session, misp_store, org_store, sso_users
+from webapp.models import CONTACT_TYPES
 from webapp.routes import export, requirements
 
 UUID = "5f0c7a3e-1b2c-4d5e-8f90-a1b2c3d4e5f6"
@@ -282,25 +283,27 @@ class Sightings(TempDatabase):
 
 
 class Export(unittest.TestCase):
-    def test_the_organisation_is_named_and_requirements_are_read_once(self):
-        """The export showed the organisation's UUID, and searched MISP for all
-        PIRs and all GIRs again for every stakeholder."""
+    def test_the_organisation_is_named(self):
+        """The export showed the organisation's UUID."""
         stakeholders = [_stakeholder(organization=ORG_UUID, contacts=[
                             {"type": "Email", "value": "ada@example.org", "preferred": True}]),
                         _stakeholder(uuid="b" * 36, name="Bob")]
         pir = SimpleNamespace(owner_uuid=UUID, pir_id="PIR-001", question="Who targets the grid?")
-        with mock.patch.object(misp_store, "list_stakeholders", return_value=stakeholders), \
-             mock.patch.object(misp_store, "list_pirs", return_value=[pir]) as list_pirs, \
-             mock.patch.object(misp_store, "list_girs", return_value=[]), \
-             mock.patch.object(org_store, "org_map", return_value={ORG_UUID: "CIRCL"}):
-            text = export._stakeholders_markdown()
-        list_pirs.assert_called_once()
+        with mock.patch.object(org_store, "org_map", return_value={ORG_UUID: "CIRCL"}):
+            text = export.stakeholders_markdown(stakeholders, [pir], [])
         self.assertIn("**Organisation:** CIRCL", text)
         self.assertIn("**Contacts:** Email: ada@example.org (preferred)", text)
         self.assertNotIn("**Email:**", text)
         ada, bob = text.split("## Bob")
         self.assertIn("- PIR-001: Who targets the grid?", ada)
         self.assertNotIn("PIR-001", bob)
+
+    def test_a_product_type_no_longer_offered_is_left_out(self):
+        stakeholder = _stakeholder(products=["Flash intel alert", "Pew-pew map"])
+        with mock.patch.object(config, "PRODUCT_TYPES", ["Flash intel alert"]), \
+             mock.patch.object(org_store, "org_map", return_value={}):
+            text = export.stakeholders_markdown([stakeholder], [], [])
+        self.assertIn("**Products subscribed:** Flash intel alert\n", text)
 
 
 class _PageClient(TempDatabase):
@@ -329,8 +332,21 @@ class _PageClient(TempDatabase):
 class Pages(_PageClient):
     def test_a_blank_name_creates_nothing(self):
         with mock.patch.object(misp_store, "create_stakeholder") as create:
-            self.post("/stakeholders/new", name="   ")
+            page = self.post("/stakeholders/new", name="   ")
         create.assert_not_called()
+        # The form again, with each contact type in the template for a new contact.
+        template = BeautifulSoup(page.get_data(as_text=True), "html.parser").find("template", id="contact-template")
+        self.assertEqual([o["value"] for o in template.find_all("option")], CONTACT_TYPES)
+
+    def test_a_stored_contact_offers_each_contact_type(self):
+        contact = {"type": "Phone", "value": "+32 2 000 00 00", "preferred": True}
+        with mock.patch.object(misp_store, "get_stakeholder", return_value=_stakeholder(contacts=[contact])):
+            page = BeautifulSoup(self.client.get(f"/stakeholders/{UUID}/edit").data, "html.parser")
+        rows = [row for row in page.select(".contact-row") if row.find_parent("template") is None]
+        self.assertEqual(len(rows), 1)
+        options = rows[0].find_all("option")
+        self.assertEqual([o["value"] for o in options], CONTACT_TYPES)
+        self.assertEqual([o["value"] for o in options if o.has_attr("selected")], ["Phone"])
 
     def test_an_edit_saves_over_the_same_stakeholder(self):
         with mock.patch.object(misp_store, "get_stakeholder", return_value=_stakeholder()), \

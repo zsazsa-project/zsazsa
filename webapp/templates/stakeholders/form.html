@@ -105,7 +105,7 @@
             {% for c in contact_list %}
             <div class="contact-row d-flex gap-2 mb-2 align-items-center">
               <select name="contact_type" class="form-select form-select-sm" style="width:8rem;flex-shrink:0;">
-                {% for t in ['Email','Phone','Teams','Mattermost','Other'] %}
+                {% for t in contact_types %}
                 <option value="{{ t }}" {{ 'selected' if c.type == t }}>{{ t }}</option>
                 {% endfor %}
               </select>
@@ -125,11 +125,9 @@
           <template id="contact-template">
             <div class="contact-row d-flex gap-2 mb-2 align-items-center">
               <select name="contact_type" class="form-select form-select-sm" style="width:8rem;flex-shrink:0;">
-                <option value="Email">Email</option>
-                <option value="Phone">Phone</option>
-                <option value="Teams">Teams</option>
-                <option value="Mattermost">Mattermost</option>
-                <option value="Other">Other</option>
+                {% for t in contact_types %}
+                <option value="{{ t }}">{{ t }}</option>
+                {% endfor %}
               </select>
               <input type="text" name="contact_value" class="form-control form-control-sm" placeholder="Value">
               <div class="form-check form-check-inline mb-0" style="white-space:nowrap;" title="Mark as preferred contact">

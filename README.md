@@ -54,7 +54,7 @@ The dashboard gives an **operational overview**: pipeline state, active requirem
 
 ### Stakeholders
 
-A stakeholder is linked to an organisation and has an internal or external role, contact details, a TLP clearance, product subscriptions and delivery preferences. Stakeholders own PIRs and GIRs or are in their distribution, and the list can be exported as Markdown. A stakeholder's page puts the scope items of those PIRs and GIRs beside the focus points, each a link to its line in the scope and focus points statistics.
+A stakeholder is linked to an organisation and has an internal or external role, contact details, a TLP clearance, product subscriptions and delivery preferences. Stakeholders own PIRs and GIRs or are in their distribution, and the list can be exported as Markdown. Other tools can manage and export them through the [API](API.md#stakeholders). A stakeholder's page puts the scope items of those PIRs and GIRs beside the focus points, each a link to its line in the scope and focus points statistics.
 
 ![docs/2-stakeholders.png](docs/2-stakeholders.png)
 

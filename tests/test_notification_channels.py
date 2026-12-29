@@ -9,7 +9,6 @@ import unittest
 from unittest import mock
 
 from flask import Flask
-from werkzeug.datastructures import MultiDict
 
 import config as _config
 from webapp.routes import config_page, stakeholders
@@ -128,8 +127,7 @@ class Subscriptions(unittest.TestCase):
         _config.NOTIFICATION_CHANNELS = self._orig
 
     def parse(self, submitted, current=None):
-        form = MultiDict([("notification_channels", cid) for cid in submitted])
-        return stakeholders._parse_notification_channels(form, current)
+        return stakeholders.kept_channels(submitted, current)
 
     def test_editing_a_stakeholder_keeps_a_disabled_channel_subscription(self):
         self.assertEqual(sorted(self.parse(["soc"], current=["soc", "paused"])),

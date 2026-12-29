@@ -13,7 +13,8 @@ It has detection engineering requests (create, list, read and update) and
 lists of the flash intel alerts, vulnerability advisories and daily threat
 briefings. Approval, publishing, delivery, the engineering status, source
 events and the linked PIR stay with the web pages. The PIRs and GIRs are in
-api_v1_requirements.py, on the same blueprint.
+api_v1_requirements.py and the stakeholders in api_v1_stakeholders.py, on the
+same blueprint.
 """
 
 import json
