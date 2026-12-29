@@ -90,8 +90,7 @@ def _girs_markdown():
     return requirement_markdown.export("gir", misp_store.list_girs(), misp_store.list_stakeholders())
 
 
-def _rfis_markdown():
-    rfis = misp_store.list_rfis()
+def rfis_markdown(rfis):
     lines = [
         "# Requests for Information",
         f"Exported: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}",
@@ -201,7 +200,7 @@ def girs():
 def rfis():
     ts = datetime.now(timezone.utc).strftime("%Y%m%d")
     audit.record("export", "rfis", details=f"rfis-{ts}.md")
-    return _dl(_rfis_markdown(), f"rfis-{ts}.md")
+    return _dl(rfis_markdown(misp_store.list_rfis()), f"rfis-{ts}.md")
 
 
 @bp.route("/threat-actor-profiles")

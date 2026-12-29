@@ -8,13 +8,13 @@ zsazsa describes the API in OpenAPI at `/api/v1/openapi.json`, and `/api/v1/docs
 
 The API is off until a site admin switches it on, under Settings > Connections > API (`API_ENABLED`).
 
-The same card sets the most restrictive TLP it hands out (`API_MAX_TLP`), TLP:AMBER+STRICT by default. A product, or a collected event a PIR or GIR matches, above it is left out of a list and counted in `withheld_above_tlp`, and is a `404` when it is asked for. No request or profile can be created or changed to a TLP above it. PIRs, GIRs and stakeholders have no TLP and count as TLP:AMBER, so below that their calls are a `403`, and the MCP server's PIR and GIR tools, which go through the API, stop working too.
+The same card sets the most restrictive TLP it hands out (`API_MAX_TLP`), TLP:AMBER+STRICT by default. A product, or a collected event a PIR or GIR matches, above it is left out of a list and counted in `withheld_above_tlp`, and is a `404` when it is asked for. No request or profile can be created or changed to a TLP above it. PIRs, GIRs and stakeholders have no TLP and count as TLP:AMBER, so below that their calls are a `403`, and the MCP server's tools for them, which go through the API, stop working too. RFIs count as TLP:AMBER as well, and an RFI has the strictest TLP of its output formats when that is stricter.
 
 ## Signing in
 
 A tool sends the MISP API key of its own user in the `Authorization` header. zsazsa asks MISP who the key belongs to on every call, and makes each MISP call for it with that key: MISP decides what the tool may see and change, and the audit log names its user. That user has to be in the organisation of the key zsazsa stores its records with (`MISP_WEBAPP_KEY`).
 
-Give the tool a MISP user of its own. To create, change and delete, its role needs **Add**, **Modify Org** and **Tagger**, and the key must not be read-only. Modify Org is there because the records made on zsazsa's pages were saved by the user of `MISP_WEBAPP_KEY`, and Tagger because zsazsa finds its records by their tags. The tool needs no site admin, and publish rights only to switch a stakeholder's product to automated delivery or to raise a stakeholder's TLP clearance. A role without those three permissions can still list and read.
+Give the tool a MISP user of its own. To create, change and delete, its role needs **Add**, **Modify Org** and **Tagger**, and the key must not be read-only. Modify Org is there because the records made on zsazsa's pages were saved by the user of `MISP_WEBAPP_KEY`, and Tagger because zsazsa finds its records by their tags. The tool needs no site admin, and publish rights only to switch a stakeholder's product to automated delivery, to raise a stakeholder's TLP clearance or to send the response to an RFI. A role without those three permissions can still list and read.
 
 ## Errors
 
@@ -28,9 +28,9 @@ An error comes back as JSON, with a code and a message that names the field when
 |---|---|
 | `400` | The body is not a JSON object |
 | `401` | No key, or one MISP refuses |
-| `403` | The key's user is in another organisation, its role lacks a permission above, the key is read-only, or the API hands out less than TLP:AMBER for a PIR, GIR or stakeholder |
+| `403` | The key's user is in another organisation, its role lacks a permission above, the key is read-only, or the API hands out less than TLP:AMBER for a PIR, GIR, RFI or stakeholder |
 | `404` | The record is not there, the key cannot see it, or it is above `API_MAX_TLP` |
-| `409` | The record cannot be changed as asked, such as a published request, a PIR that is rejected or a stakeholder that owns a requirement |
+| `409` | The record cannot be changed as asked, such as a published request, a PIR that is rejected, an RFI that is not triaged yet or a stakeholder that owns a requirement |
 | `422` | A field that cannot be set, or a value that is not valid, in the body or in a filter, such as a TLP above `API_MAX_TLP` |
 | `500` | Something went wrong in zsazsa; its log has the details |
 | `502` | MISP did not take the change, or not all of it, with its reason |
@@ -100,6 +100,27 @@ The export is the one of the PIR and GIR pages. The import takes that format, as
 A label can be bold, plain, a bullet or a heading, and a list can be on one line or in bullets, with quotes around an entry that has a comma in it. The question or topic needs no label when it comes first. Stakeholders, GIRs, sources and galaxy values go by name.
 
 Each requirement gets a new id and is Pending, whatever the text says. It needs a question or topic and an intelligence level: when one of them has none, nothing is created. A text with GIRs in it is refused for `/pirs/markdown`, and the other way round. One whose question or topic zsazsa has already is skipped, so the same text can be sent again. The reply has a `result` for each, `created`, `exists` or `read`, the `fields` as they were read and `notes` on what was left out, such as a sector that is not in the galaxy. Add `"dry_run": true` to see that without creating anything.
+
+## RFIs
+
+What the RFI pages do, from the intake to the response and the feedback.
+
+| Call | Does |
+|---|---|
+| `POST /rfis` | Creates one, `201` with its `Location`. It is always New. If MISP cannot read it back straight away, the reply has only `uuid` and `rfi_id` |
+| `GET /rfis` | Lists them, newest first. Filters: `status`, `priority` and `sla`, as on the RFI page. Closed RFIs are left out unless you ask for that status or add `closed=1`. `sort` is `id`, `question`, `status`, `requester` or `sla`, `dir` is `asc` or `desc`. Pages: `page` and `limit`, 100 at most |
+| `GET /rfis/<uuid>` | Returns one, with its notes and the names of its attachments |
+| `PATCH /rfis/<uuid>` | Changes the fields given and keeps the others. A list replaces the stored one |
+| `DELETE /rfis/<uuid>` | Deletes it, `204`. MISP cannot bring it back |
+| `POST /rfis/<uuid>/triage` | Takes a `decision`, `acknowledge` or `reject`, with a `reason` to reject and the `triage_checklist`. A rejected RFI is closed, with the reason as a note |
+| `GET /rfis/markdown`, `GET /rfis/<uuid>/markdown` | Exports them, with the filters of the list, or one of them, as the export on the RFI page |
+| `GET /rfis/<uuid>/notification` | The notification to its owner and whether they get it |
+| `POST /rfis/<uuid>/notification` | Sends it in the background, `202`. The body is `{}`, or has a `markdown` to replace the text |
+| `GET /rfis/options` | What the fields can be given, with the stakeholders, the active PIRs and the GIRs |
+
+An RFI needs a `question`. The other fields are `context`, `requester_name`, `requester_team`, `owner_uuid` or `owner_name`, `priority`, `assigned_analyst`, `due_date`, `linked_pir_uuid`, `linked_gir_uuid` and `output_format_list`. A new one has the priority Medium unless given, and the due date of the SLA of its priority. `output_format_list` has the products the answer should come in, each with its TLP: `[{"format": "Flash intel alert", "tlp": "amber"}]`. The strictest of them is the TLP of the RFI, which comes back as `tlp`.
+
+A new RFI is New and leaves it through triage only. After that, `PATCH` records the `response` and its `response_confidence`, moves the `status` on to In Progress, Delivered or Closed, but not back to New, and corrects the `triage_checklist`. The feedback of its owner goes in `feedback_requirement_met`, `feedback_on_time`, `feedback_usefulness` and `feedback_suggestions`. The notification goes to the owner. Once the RFI has a response, the notification includes it, sending it takes MISP's publish right, and an owner who is not cleared for the TLP of the RFI does not get it. Notes and attachments are added on the RFI page.
 
 ## Stakeholders
 

@@ -256,7 +256,8 @@ def _owner(uuid, name, stored):
     if not uuid:
         return {"owner_uuid": "", "owner_name": name, "owner_role": ""}
     if uuid == stored.get("owner_uuid"):
-        return {field: stored[field] for field in ("owner_uuid", "owner_name", "owner_role")}
+        # An RFI keeps no role.
+        return {field: stored.get(field, "") for field in ("owner_uuid", "owner_name", "owner_role")}
     owner = next((s for s in _stakeholders() if s.uuid == uuid), None)
     if owner is None:
         abort(422, f"owner_uuid: {uuid} is not the UUID of a registered stakeholder.")

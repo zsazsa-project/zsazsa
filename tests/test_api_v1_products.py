@@ -238,7 +238,7 @@ class TheOrder(unittest.TestCase):
     def test_the_records_come_in_the_order_of_the_menu(self):
         spec = api_v1._OPENAPI
         order = [tag["name"] for tag in spec["tags"]]
-        self.assertEqual(order, ["Stakeholders", "PIRs", "GIRs", "Daily threat briefings", "Flash intel alerts",
+        self.assertEqual(order, ["Stakeholders", "PIRs", "GIRs", "RFIs", "Daily threat briefings", "Flash intel alerts",
                                  "Vulnerability advisories", "Threat actor profiles", "Campaign profiles",
                                  "Indicator feeds", "Detection engineering requests"])
         # The paths too, so the file reads as the page shows it. One of two

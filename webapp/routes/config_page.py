@@ -646,8 +646,8 @@ RULEZET_URL = {values.get('RULEZET_URL', '')!r}
 # The API under /api/v1, for other tools to work with zsazsa (see API.md). A
 # tool signs in with the MISP API key of its own user, in the same organisation
 # as MISP_WEBAPP_KEY. API_MAX_TLP is the most restrictive TLP it hands out:
-# clear, green, amber, amber+strict or red. PIRs, GIRs and stakeholders count
-# as amber.
+# clear, green, amber, amber+strict or red. PIRs, GIRs, RFIs and stakeholders
+# count as amber.
 API_ENABLED = {bool(values.get('API_ENABLED', False))}
 API_MAX_TLP = {values.get('API_MAX_TLP', 'amber+strict')!r}
 

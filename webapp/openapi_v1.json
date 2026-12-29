@@ -3,7 +3,7 @@
   "info": {
     "title": "zsazsa API",
     "version": "1",
-    "description": "For other tools to work with zsazsa's records. Sign in with the MISP API key of a user of your own, in the same organisation as the key zsazsa stores its records with: select Authorize and paste the key. Every MISP call made for you uses that key, so MISP decides what you may see and change. To create, change or delete, the key's role needs Add, Modify Org and Tagger, and the key must not be read-only. Records above the TLP the API hands out, set under Settings, are left out; PIRs, GIRs and stakeholders count as TLP:AMBER."
+    "description": "For other tools to work with zsazsa's records. Sign in with the MISP API key of a user of your own, in the same organisation as the key zsazsa stores its records with: select Authorize and paste the key. Every MISP call made for you uses that key, so MISP decides what you may see and change. To create, change or delete, the key's role needs Add, Modify Org and Tagger, and the key must not be read-only. Records above the TLP the API hands out, set under Settings, are left out; PIRs, GIRs and stakeholders count as TLP:AMBER, and an RFI at least as that."
   },
   "servers": [{"url": "/api/v1"}],
   "security": [{"mispKey": []}],
@@ -11,6 +11,7 @@
     {"name": "Stakeholders", "description": "Who zsazsa's products are for, as their list and form in zsazsa have them."},
     {"name": "PIRs", "description": "Priority intelligence requirements, with everything their pages in zsazsa do."},
     {"name": "GIRs", "description": "General intelligence requirements, with everything their pages in zsazsa do."},
+    {"name": "RFIs", "description": "Requests for information, from intake and triage to the response, the feedback and the notification of the owner."},
     {"name": "Daily threat briefings", "description": "Listed and read one by one."},
     {"name": "Flash intel alerts", "description": "Listed and read one by one."},
     {"name": "Vulnerability advisories", "description": "Listed and read one by one."},
@@ -921,6 +922,262 @@
           "200": {"description": "A page of values", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ScopeValueList"}}}},
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/rfis": {
+      "get": {
+        "tags": ["RFIs"],
+        "summary": "List RFIs",
+        "description": "By ID, newest first, unless sorted. An RFI above the TLP the API hands out is left out and counted.",
+        "operationId": "listRfis",
+        "parameters": [
+          {"name": "status", "in": "query", "schema": {"type": "string", "enum": ["New", "Acknowledged", "In Progress", "Delivered", "Closed"]}},
+          {"name": "priority", "in": "query", "schema": {"type": "string", "enum": ["High", "Medium", "Low"]}},
+          {"name": "sla", "in": "query", "schema": {"type": "string", "enum": ["Overdue", "Due soon", "No due date", "On track", "Done"]}},
+          {"name": "closed", "in": "query", "description": "1 to list the closed ones too. Asking for a status lists those of it, closed or not.", "schema": {"type": "string", "enum": ["0", "1"]}},
+          {"name": "sort", "in": "query", "schema": {"type": "string", "enum": ["id", "question", "status", "requester", "sla"]}},
+          {"name": "dir", "in": "query", "schema": {"type": "string", "enum": ["asc", "desc"]}},
+          {"name": "page", "in": "query", "schema": {"type": "integer", "minimum": 1, "default": 1}},
+          {"name": "limit", "in": "query", "description": "100 at most.", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 100}}
+        ],
+        "responses": {
+          "200": {"description": "A page of RFIs", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RfiList"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "post": {
+        "tags": ["RFIs"],
+        "summary": "Create an RFI",
+        "description": "A field not listed is refused. A new RFI is New; without a due date it gets that of the SLA of its priority.",
+        "operationId": "createRfi",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/NewRfi"},
+              "example": {
+                "question": "Is the energy sector in Belgium targeted by the group behind the latest wiper?",
+                "requester_name": "SOC lead",
+                "priority": "High",
+                "output_format_list": [{"format": "Flash intel alert", "tlp": "amber"}]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created. When MISP could not read it back, the body has only uuid and rfi_id.",
+            "headers": {"Location": {"description": "The new RFI", "schema": {"type": "string"}}},
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Rfi"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/rfis/markdown": {
+      "get": {
+        "tags": ["RFIs"],
+        "summary": "Export RFIs as Markdown",
+        "description": "Those the filters of the list let through, as the export on the RFI page has them, without those above the TLP the API hands out.",
+        "operationId": "exportRfis",
+        "parameters": [
+          {"name": "status", "in": "query", "schema": {"type": "string", "enum": ["New", "Acknowledged", "In Progress", "Delivered", "Closed"]}},
+          {"name": "priority", "in": "query", "schema": {"type": "string", "enum": ["High", "Medium", "Low"]}},
+          {"name": "sla", "in": "query", "schema": {"type": "string", "enum": ["Overdue", "Due soon", "No due date", "On track", "Done"]}},
+          {"name": "closed", "in": "query", "schema": {"type": "string", "enum": ["0", "1"]}}
+        ],
+        "responses": {
+          "200": {"description": "The RFIs", "content": {"text/markdown": {"schema": {"type": "string"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/rfis/options": {
+      "get": {
+        "tags": ["RFIs"],
+        "summary": "What an RFI can be given",
+        "operationId": "rfiOptions",
+        "responses": {
+          "200": {"description": "The choices of the form", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RfiOptions"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/rfis/{uuid}": {
+      "parameters": [
+        {
+          "name": "uuid",
+          "in": "path",
+          "required": true,
+          "description": "Anything but a UUID is a 404, MISP's numeric event id included.",
+          "schema": {"type": "string", "format": "uuid"}
+        }
+      ],
+      "get": {
+        "tags": ["RFIs"],
+        "summary": "Read an RFI",
+        "description": "With its notes and the names of its attachments.",
+        "operationId": "getRfi",
+        "responses": {
+          "200": {"description": "The RFI", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Rfi"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "patch": {
+        "tags": ["RFIs"],
+        "summary": "Change an RFI",
+        "description": "Changes the fields given and keeps the others; an empty object changes nothing. The response waits for the triage. The status moves only after the triage, and never back to New.",
+        "operationId": "updateRfi",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RfiChanges"}, "example": {"status": "Delivered", "response": "Yes, twice this month.", "response_confidence": "moderate"}}}
+        },
+        "responses": {
+          "200": {"description": "The RFI as it is now", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Rfi"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "delete": {
+        "tags": ["RFIs"],
+        "summary": "Delete an RFI",
+        "description": "MISP cannot bring it back.",
+        "operationId": "deleteRfi",
+        "responses": {
+          "204": {"description": "Deleted"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/rfis/{uuid}/markdown": {
+      "parameters": [
+        {
+          "name": "uuid",
+          "in": "path",
+          "required": true,
+          "description": "Anything but a UUID is a 404, MISP's numeric event id included.",
+          "schema": {"type": "string", "format": "uuid"}
+        }
+      ],
+      "get": {
+        "tags": ["RFIs"],
+        "summary": "Export an RFI as Markdown",
+        "operationId": "exportRfi",
+        "responses": {
+          "200": {"description": "The RFI", "content": {"text/markdown": {"schema": {"type": "string"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/rfis/{uuid}/triage": {
+      "parameters": [
+        {
+          "name": "uuid",
+          "in": "path",
+          "required": true,
+          "description": "Anything but a UUID is a 404, MISP's numeric event id included.",
+          "schema": {"type": "string", "format": "uuid"}
+        }
+      ],
+      "post": {
+        "tags": ["RFIs"],
+        "summary": "Triage an RFI",
+        "description": "acknowledge makes a New RFI Acknowledged. reject closes it, with the reason as a note.",
+        "operationId": "triageRfi",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/RfiTriage"},
+              "example": {"decision": "acknowledge", "triage_checklist": ["clear_question", "requester_identified"]}
+            }
+          }
+        },
+        "responses": {
+          "200": {"description": "The RFI as it is now", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Rfi"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/rfis/{uuid}/notification": {
+      "parameters": [
+        {
+          "name": "uuid",
+          "in": "path",
+          "required": true,
+          "description": "Anything but a UUID is a 404, MISP's numeric event id included.",
+          "schema": {"type": "string", "format": "uuid"}
+        }
+      ],
+      "get": {
+        "tags": ["RFIs"],
+        "summary": "Preview the notification",
+        "description": "To the owner. It has the response once there is one, and then reaches the owner only when they are cleared for the TLP of the RFI.",
+        "operationId": "previewRfiNotification",
+        "responses": {
+          "200": {"description": "The notification", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RfiNotification"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "post": {
+        "tags": ["RFIs"],
+        "summary": "Notify its owner",
+        "description": "Sends in the background; the audit log has the result. Sending the response takes MISP's publish right.",
+        "operationId": "sendRfiNotification",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/NotificationText"}}}},
+        "responses": {
+          "202": {
+            "description": "The notification that is being sent",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RfiNotification"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
           "422": {"$ref": "#/components/responses/Unprocessable"},
           "503": {"$ref": "#/components/responses/Unavailable"}
         }
@@ -2399,6 +2656,129 @@
             "description": "Those that are switched on.",
             "items": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "type": {"type": "string"}}}
           }
+        }
+      },
+      "RfiFields": {
+        "type": "object",
+        "properties": {
+          "question": {"type": "string"},
+          "context": {"type": "string"},
+          "requester_name": {"type": "string"},
+          "requester_team": {"type": "string"},
+          "owner_uuid": {"type": "string", "description": "A registered stakeholder. Give owner_uuid or owner_name, not both."},
+          "owner_name": {"type": "string", "description": "An owner who is not registered."},
+          "priority": {"type": "string", "enum": ["High", "Medium", "Low"]},
+          "assigned_analyst": {"type": "string"},
+          "due_date": {"type": "string", "format": "date"},
+          "linked_pir_uuid": {"type": "string", "description": "An active PIR."},
+          "linked_gir_uuid": {"type": "string"},
+          "output_format_list": {"type": "array", "items": {"type": "object", "required": ["format", "tlp"], "properties": {"format": {"type": "string", "description": "A product type."}, "tlp": {"type": "string", "enum": ["clear", "green", "amber", "amber+strict", "red"]}}}, "description": "The products the answer should come in, each with its TLP. The strictest is the TLP of the RFI."}
+        }
+      },
+      "NewRfi": {
+        "allOf": [
+          {"$ref": "#/components/schemas/RfiFields"},
+          {"type": "object", "required": ["question"], "description": "A new RFI is New, with the priority Medium unless given."}
+        ]
+      },
+      "RfiChanges": {
+        "allOf": [
+          {"$ref": "#/components/schemas/RfiFields"},
+          {
+            "type": "object",
+            "properties": {
+              "status": {"type": "string", "enum": ["New", "Acknowledged", "In Progress", "Delivered", "Closed"]},
+              "triage_checklist": {"type": "array", "items": {"type": "string", "enum": ["clear_question", "requester_identified", "not_duplicate", "priority_realistic", "sources_available"]}, "description": "The points of the triage that are met."},
+              "response": {"type": "string"},
+              "response_confidence": {"type": "string", "enum": ["", "low", "moderate", "high"]},
+              "feedback_requirement_met": {"type": "string", "enum": ["", "Yes", "Partially", "No"]},
+              "feedback_on_time": {"type": "string", "enum": ["", "Yes", "No"]},
+              "feedback_usefulness": {"type": "string", "enum": ["", "Very useful", "Somewhat useful", "Not useful"]},
+              "feedback_suggestions": {"type": "string"}
+            }
+          }
+        ]
+      },
+      "Rfi": {
+        "type": "object",
+        "properties": {
+          "uuid": {"type": "string", "format": "uuid"},
+          "rfi_id": {"type": "string"},
+          "tlp": {"type": "string", "description": "The strictest TLP of its output formats, TLP:AMBER when it has none."},
+          "sla": {"type": "string", "enum": ["Overdue", "Due soon", "No due date", "On track", "Done"]},
+          "triaged_by": {"type": "string"},
+          "triaged_at": {"type": "string"},
+          "rejection_reason": {"type": "string"},
+          "notes": {"type": "array", "items": {"type": "object", "properties": {"title": {"type": "string"}, "content": {"type": "string"}, "date": {"type": "string"}}}},
+          "attachments": {"type": "array", "items": {"type": "object", "properties": {"uuid": {"type": "string"}, "filename": {"type": "string"}}}, "description": "Downloaded from its page."},
+          "creator": {"type": "string"},
+          "created_at": {"type": "string", "format": "date-time", "nullable": true},
+          "misp_url": {"type": "string"},
+          "question": {"type": "string"},
+          "context": {"type": "string"},
+          "requester_name": {"type": "string"},
+          "requester_team": {"type": "string"},
+          "owner_uuid": {"type": "string", "description": "Empty for an owner who is not registered."},
+          "owner_name": {"type": "string"},
+          "priority": {"type": "string", "enum": ["High", "Medium", "Low"]},
+          "assigned_analyst": {"type": "string"},
+          "due_date": {"type": "string", "format": "date"},
+          "linked_pir_uuid": {"type": "string"},
+          "linked_gir_uuid": {"type": "string"},
+          "output_format_list": {"type": "array", "items": {"type": "object", "required": ["format", "tlp"], "properties": {"format": {"type": "string", "description": "A product type."}, "tlp": {"type": "string", "enum": ["clear", "green", "amber", "amber+strict", "red"]}}}, "description": "The products the answer should come in, each with its TLP. The strictest is the TLP of the RFI."},
+          "status": {"type": "string", "enum": ["New", "Acknowledged", "In Progress", "Delivered", "Closed"]},
+          "triage_checklist": {"type": "array", "items": {"type": "string", "enum": ["clear_question", "requester_identified", "not_duplicate", "priority_realistic", "sources_available"]}, "description": "The points of the triage that are met."},
+          "response": {"type": "string"},
+          "response_confidence": {"type": "string", "enum": ["", "low", "moderate", "high"]},
+          "feedback_requirement_met": {"type": "string", "enum": ["", "Yes", "Partially", "No"]},
+          "feedback_on_time": {"type": "string", "enum": ["", "Yes", "No"]},
+          "feedback_usefulness": {"type": "string", "enum": ["", "Very useful", "Somewhat useful", "Not useful"]},
+          "feedback_suggestions": {"type": "string"}
+        }
+      },
+      "RfiList": {
+        "type": "object",
+        "properties": {
+          "rfis": {"type": "array", "items": {"$ref": "#/components/schemas/Rfi"}},
+          "page": {"type": "integer"},
+          "limit": {"type": "integer"},
+          "total": {"type": "integer", "description": "How many match, on every page."},
+          "withheld_above_tlp": {"type": "integer", "description": "How many more match, above the TLP the API hands out."}
+        }
+      },
+      "RfiTriage": {
+        "type": "object",
+        "required": ["decision"],
+        "properties": {
+          "decision": {"type": "string", "enum": ["acknowledge", "reject"]},
+          "reason": {"type": "string", "description": "Required to reject."},
+          "triage_checklist": {"type": "array", "items": {"type": "string", "enum": ["clear_question", "requester_identified", "not_duplicate", "priority_realistic", "sources_available"]}, "description": "The points that are met."}
+        }
+      },
+      "RfiNotification": {
+        "allOf": [
+          {"$ref": "#/components/schemas/Notification"},
+          {"type": "object", "properties": {"not_cleared": {"type": "string", "description": "The owner left out as not cleared for the TLP of the RFI, empty when none is."}}}
+        ]
+      },
+      "RfiOptions": {
+        "type": "object",
+        "properties": {
+          "priorities": {"type": "array", "items": {"type": "string"}},
+          "statuses": {"type": "array", "items": {"type": "string"}},
+          "sla_days": {"type": "object", "description": "The days to the due date for each priority."},
+          "sla_states": {"type": "array", "items": {"type": "string"}},
+          "triage_decisions": {"type": "array", "items": {"type": "string"}},
+          "triage_checklist": {"type": "object", "description": "The points of the triage, by key."},
+          "response_confidences": {"type": "array", "items": {"type": "string"}},
+          "feedback_requirement_met": {"type": "array", "items": {"type": "string"}},
+          "feedback_on_time": {"type": "array", "items": {"type": "string"}},
+          "feedback_usefulness": {"type": "array", "items": {"type": "string"}},
+          "output_formats": {"type": "array", "items": {"type": "string"}},
+          "tlp_levels": {"type": "array", "items": {"type": "string"}},
+          "stakeholders": {"type": "array", "items": {"type": "object", "properties": {"uuid": {"type": "string"}, "name": {"type": "string"}, "role": {"type": "string"}}}},
+          "pirs": {"type": "array", "description": "The active PIRs.", "items": {"type": "object", "properties": {"uuid": {"type": "string"}, "pir_id": {"type": "string"}, "question": {"type": "string"}}}},
+          "girs": {"type": "array", "items": {"type": "object", "properties": {"uuid": {"type": "string"}, "gir_id": {"type": "string"}, "topic": {"type": "string"}}}}
         }
       }
     },

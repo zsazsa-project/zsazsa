@@ -348,11 +348,11 @@ class SuggestedDueDate(unittest.TestCase):
     def test_it_follows_the_sla_for_the_priority(self):
         for priority, days in rfi_routes.misp_store.RFI_SLA_DAYS.items():
             expected = (date.today() + timedelta(days=days)).isoformat()
-            self.assertEqual(rfi_routes._suggested_due_date(priority), expected, priority)
+            self.assertEqual(rfi_routes.suggested_due_date(priority), expected, priority)
 
     def test_an_unknown_priority_falls_back_to_the_medium_sla(self):
         expected = (date.today() + timedelta(days=5)).isoformat()
-        self.assertEqual(rfi_routes._suggested_due_date("Whenever"), expected)
+        self.assertEqual(rfi_routes.suggested_due_date("Whenever"), expected)
 
 
 if __name__ == "__main__":

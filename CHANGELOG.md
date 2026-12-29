@@ -15,10 +15,12 @@
 - The API can read a daily briefing, flash intel alert or vulnerability advisory, and indicator feeds.
 - Campaign profiles can be created, changed and deleted via the API, and their sources added and removed.
 - Threat actor profiles can be created, changed and deleted via the API.
+- RFIs can be created, listed, triaged, changed, deleted and exported via the API, which can also record their response and feedback and notify their owner.
 - The API has a TLP limit.
 - A newsletter parser for the Kraven Security weekly post, *Triaging the Week*.
 - An MCP server, `run_mcp.py`, to search zsazsa's products and collected stories (#98). With the API on, it can also create and manage PIRs and GIRs. It requires the MISP authkey of a user in zsazsa's organisation, and is switched on and limited to a TLP under Settings, System, MCP server.
 - The MCP server can manage stakeholders through the API, and make and change detection engineering requests, campaign profiles and threat actor profiles until they are approved or published.
+- The MCP server can manage RFIs through the API, from their triage to their response and feedback.
 - The Docker setup can install a second zsazsa on the same host, under a project name of its own.
 - Campaign profiles: articles and MISP events about the same activity brought together from Data collection, with context, indicators, vulnerabilities and a timeline. Includes an assessment with AI.
 - A source can be added to more than one threat landscape report (#95).
@@ -73,6 +75,7 @@
 - An IPv6 address that leads to an internal IPv4 address (NAT64) is refused as a URL to fetch.
 - Raising a stakeholder's TLP clearance requires MISP's publish right, on the stakeholder form, through the API and through the MCP server, as setting automated delivery already did.
 - The MCP server refuses a host name in `ZSAZSA_BIND`. It does not check the certificate of the web application on its own host, so the analyst's key must not go to a name that could resolve to another machine.
+- The response to an RFI goes only to an owner cleared for the strictest TLP of its output formats. It used to be the TLP of the first one.
 
 ### Upgrading
 
