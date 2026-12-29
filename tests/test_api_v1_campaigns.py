@@ -148,6 +148,22 @@ class Changing(CampaignApi):
         self.assertEqual(self.api("PATCH", f"/{made['uuid']}", {"tlp": "clear"}).get_json()["tlp"], "amber")
         self.assertError(self.api("PATCH", f"/{made['uuid']}", {"tlp": "red"}), 422, "TLP:RED")
 
+    def test_one_a_background_read_left_above_the_limit_comes_back_without_its_content(self):
+        made = self.created(B)
+        real_save = campaigns.save_profile
+
+        def read_meanwhile(uuid, data, opened):
+            # The read of the sources finds the event is TLP:RED after all.
+            campaigns.update_sources(uuid, {B: {"tlp": "red"}})
+            return real_save(uuid, data, opened)
+
+        with mock.patch.object(campaigns, "save_profile", side_effect=read_meanwhile):
+            reply = self.api("PATCH", f"/{made['uuid']}", {"notes": "Secret findings."})
+        self.assertEqual(reply.status_code, 200, reply.get_data(as_text=True))
+        self.assertEqual(reply.get_json(), {"uuid": made["uuid"], "cp_id": made["cp_id"], "tlp": "red",
+                                            "withheld_above_tlp": 1})
+        self.assertEqual(campaigns.get_campaign(made["uuid"]).notes, "Secret findings.")
+
     def test_a_value_that_is_not_valid_is_refused(self):
         uuid = self.created()["uuid"]
         for body, text in (({"status": "paused"}, "status"), ({"analysis": "Done"}, "analysis"),

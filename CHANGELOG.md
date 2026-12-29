@@ -71,6 +71,8 @@
 - Every part of a long Mattermost message is headed with the product's TLP, not only the first.
 - The MCP server no longer returns error text that names the servers behind zsazsa.
 - An IPv6 address that leads to an internal IPv4 address (NAT64) is refused as a URL to fetch.
+- Raising a stakeholder's TLP clearance requires MISP's publish right, on the stakeholder form, through the API and through the MCP server, as setting automated delivery already did.
+- The MCP server refuses a host name in `ZSAZSA_BIND`. It does not check the certificate of the web application on its own host, so the analyst's key must not go to a name that could resolve to another machine.
 
 ### Upgrading
 
@@ -90,6 +92,8 @@
 - `threat_landscape_trends.md` reads the triage of a report's sources. If you changed it on the Prompts tab, or keep your own copy as a Docker installation does, take its new version.
 - A threat landscape report in review or approved becomes `workflow:state="ongoing"` at its next move.
 - An approved detection engineering request left unpublished by a status change is published again at its next change.
+- An analyst without the publish right can no longer raise a stakeholder's TLP clearance. Clearances already set stay as they are.
+- If the MCP server gets a host name in `ZSAZSA_BIND`, such as the server's own name, set it to the IP address the web application listens on. `localhost` still works.
 - `data/ai_features.json`, with the settings of the AI tab, is no longer part of the code. **If you run zsazsa from a git checkout, copy that file somewhere else before you pull**, and put it back afterwards. Otherwise the pull either refuses to run, when you saved the AI tab, or removes the file, and every AI feature falls back to the default provider and model. A Docker installation keeps its own copy in `data/` and needs nothing.
 
 ## 1.0.11

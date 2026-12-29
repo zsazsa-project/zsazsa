@@ -14,7 +14,7 @@ The same card sets the most restrictive TLP it hands out (`API_MAX_TLP`), TLP:AM
 
 A tool sends the MISP API key of its own user in the `Authorization` header. zsazsa asks MISP who the key belongs to on every call, and makes each MISP call for it with that key: MISP decides what the tool may see and change, and the audit log names its user. That user has to be in the organisation of the key zsazsa stores its records with (`MISP_WEBAPP_KEY`).
 
-Give the tool a MISP user of its own. To create, change and delete, its role needs **Add**, **Modify Org** and **Tagger**, and the key must not be read-only. Modify Org is there because the records made on zsazsa's pages were saved by the user of `MISP_WEBAPP_KEY`, and Tagger because zsazsa finds its records by their tags. The tool needs no site admin, and publish rights only to switch a stakeholder's product to automated delivery. A role without those three permissions can still list and read.
+Give the tool a MISP user of its own. To create, change and delete, its role needs **Add**, **Modify Org** and **Tagger**, and the key must not be read-only. Modify Org is there because the records made on zsazsa's pages were saved by the user of `MISP_WEBAPP_KEY`, and Tagger because zsazsa finds its records by their tags. The tool needs no site admin, and publish rights only to switch a stakeholder's product to automated delivery or to raise a stakeholder's TLP clearance. A role without those three permissions can still list and read.
 
 ## Errors
 
@@ -166,7 +166,7 @@ A campaign profile can also be made, changed and deleted, as on its pages.
 
 A source is an event on Data collection, `{"event_uuid": "...", "source_id": "..."}`: the `uuid` and `source` in the address of its page there. One that is not on Data collection is a `422`. A tool sets `title`, `status`, `analysis`, `tlp`, `audience`, `attribution`, `attribution_confidence`, `linked_pir_uuid`, `author`, `notes`, the parts of the profile (`executive_summary`, `scope_scale`, `primary_threat`, `current_status`, `recommendations` and `targeting`) and `review_state`, which can be `draft` or `pending-review`. A part the AI drafted stays marked as a draft until it is changed.
 
-A profile is never shared wider than its strictest source, so a `tlp` below that keeps the TLP of the source, and adding a source can raise it. A new profile without sources is TLP:AMBER. A call that would make a profile stricter than `API_MAX_TLP` is a `422`. An approved profile is a `409`: it is reopened on its page first. The elements, the timeline, the AI assessment, approving, publishing and delivering stay with the pages.
+A profile is never shared wider than its strictest source, so a `tlp` below that keeps the TLP of the source, and adding a source can raise it. A new profile without sources is TLP:AMBER. A call that would make a profile stricter than `API_MAX_TLP` is a `422`. When a source read in the background makes it stricter all the same, the answer to the call has only the profile's `uuid`, `cp_id` and `tlp`, with `withheld_above_tlp`. An approved profile is a `409`: it is reopened on its page first. The elements, the timeline, the AI assessment, approving, publishing and delivering stay with the pages.
 
 ## Trying it out
 

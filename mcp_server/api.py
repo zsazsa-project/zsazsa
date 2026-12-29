@@ -8,6 +8,7 @@ The calls are signed with the analyst's own key and go to the web application
 on this host, at the address and port run_webapp.py listens on.
 """
 
+import ipaddress
 import logging
 import os
 
@@ -27,10 +28,23 @@ class ApiError(Exception):
 
 
 def _address() -> str:
+    """The API of the web application on this host. ZSAZSA_BIND has to be an IP
+    address: the certificate is not checked, which is safe for an address of
+    this host but not for a name that could resolve to another one."""
     scheme = "https" if getattr(config, "SSL_ENABLED", False) else "http"
-    host = os.environ.get("ZSAZSA_BIND") or "0.0.0.0"
+    bind = os.environ.get("ZSAZSA_BIND") or "0.0.0.0"
+    # docker/setup.sh takes localhost for 127.0.0.1 as well.
+    bind = "127.0.0.1" if bind == "localhost" else bind
+    try:
+        ip = ipaddress.ip_address(bind)
+    except ValueError:
+        raise ApiError(f"ZSAZSA_BIND is {bind}, which is not an IP address. Give the MCP server the address "
+                       "the web application listens on, such as 127.0.0.1.") from None
+    if ip.is_unspecified:
+        ip = ipaddress.ip_address("::1" if ip.version == 6 else "127.0.0.1")
+    host = f"[{ip}]" if ip.version == 6 else str(ip)
     port = os.environ.get("ZSAZSA_PORT") or getattr(config, "PORT", 5000)
-    return f"{scheme}://{'127.0.0.1' if host == '0.0.0.0' else host}:{port}/api/v1"
+    return f"{scheme}://{host}:{port}/api/v1"
 
 
 def call(method: str, path: str, body: dict | None = None, **query) -> dict:

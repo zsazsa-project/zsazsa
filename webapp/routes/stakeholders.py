@@ -93,6 +93,23 @@ def _parse_subscriptions(form, previous_modes=None):
     return selected, modes
 
 
+def raises_clearance(before, after) -> bool:
+    """Whether ``after`` clears a stakeholder for more than ``before``, which
+    is amber for a new one."""
+    return not misp_store._tlp_cleared(before, after)
+
+
+def _parse_clearance(form, previous):
+    """The TLP clearance on the form. Raising it takes the publish right, as
+    automated delivery does: the stakeholder then gets every product up to it,
+    on each of its channels. Without the right ``previous`` is kept."""
+    clearance = form.get("tlp_clearance", "amber")
+    if raises_clearance(previous, clearance) and not misp_session.current_user_can_publish():
+        flash(misp_session.publish_denied_message("raise a stakeholder's TLP clearance"), "warning")
+        return previous or "amber"
+    return clearance
+
+
 def kept_channels(selected, subscribed: list | None = None) -> list[str]:
     """The channels selected, with the subscriptions the form cannot show.
 
@@ -126,7 +143,7 @@ def _form_data(form, stakeholder=None):
         "organization": form.get("organization"),
         "stakeholder_type": form.get("stakeholder_type", "External"),
         "contacts": _parse_contacts(form),
-        "tlp_clearance": form.get("tlp_clearance", "amber"),
+        "tlp_clearance": _parse_clearance(form, getattr(stakeholder, "tlp_clearance", None)),
         "notes": form.get("notes"),
         "products": products,
         "product_modes": product_modes,
@@ -150,6 +167,7 @@ def _render_form(stakeholder=None):
         default_subscription_mode=misp_store.DEFAULT_SUBSCRIPTION_MODE,
         notification_channels=[c for c in dispatcher.notification_channels() if c.get("enabled")],
         organisations=org_store.list_organisations(),
+        can_publish=misp_session.current_user_can_publish(),
     )
 
 

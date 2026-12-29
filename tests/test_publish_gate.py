@@ -3,7 +3,8 @@
 The detail pages disable the buttons for an analyst without perm_publish, but the
 routes behind them take a plain POST, so each one has to refuse on its own:
 approving or publishing, publishing from the wizard, resending and notifying,
-and sending the response to an RFI.
+sending the response to an RFI, and switching a stakeholder to automated
+delivery or raising its TLP clearance.
 A published alert or advisory cannot be edited at all, or a resend would deliver
 something other than what was approved, and publishing it again is a resend.
 
@@ -482,6 +483,34 @@ class AutomatedDelivery(unittest.TestCase):
 
     def test_a_publisher_may_switch_to_automated(self):
         self.assertEqual(self.parse(True), "automated")
+
+
+class RaisingAClearance(unittest.TestCase):
+    """A stakeholder is sent every product up to its clearance, on each of its
+    channels, so raising the clearance takes the publish right. Lowering it,
+    or keeping it, does not."""
+
+    def parse(self, can_publish, chosen, stored=None):
+        app = Flask(__name__)
+        app.secret_key = "test"
+        with app.test_request_context("/"), \
+             mock.patch("webapp.misp_session.current_user_can_publish", return_value=can_publish):
+            return stakeholders._parse_clearance(MultiDict([("tlp_clearance", chosen)]), stored)
+
+    def test_raising_it_is_refused_and_the_stored_one_kept(self):
+        self.assertEqual(self.parse(False, "red", "amber"), "amber")
+        self.assertEqual(self.parse(False, "amber+strict", "clear"), "clear")
+
+    def test_a_new_stakeholder_may_be_cleared_up_to_amber(self):
+        self.assertEqual(self.parse(False, "amber"), "amber")
+        self.assertEqual(self.parse(False, "red"), "amber")
+
+    def test_keeping_or_lowering_it_needs_no_publisher(self):
+        self.assertEqual(self.parse(False, "red", "red"), "red")
+        self.assertEqual(self.parse(False, "green", "red"), "green")
+
+    def test_a_publisher_may_raise_it(self):
+        self.assertEqual(self.parse(True, "red", "clear"), "red")
 
 
 if __name__ == "__main__":

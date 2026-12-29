@@ -759,6 +759,16 @@ class FormPage(_PageClient):
     def test_an_edit_keeps_the_stored_clearance(self):
         self.assertEqual(self.clearance(self.form(_stakeholder(tlp_clearance="red"))), ["red"])
 
+    def test_only_a_publisher_is_offered_a_higher_clearance(self):
+        with mock.patch("webapp.misp_session.current_user_can_publish", return_value=False):
+            page = self.form(_stakeholder(tlp_clearance="green"))
+        offered = [box["value"] for box in page.select('input[name="tlp_clearance"]:not([disabled])')]
+        self.assertEqual(offered, ["clear", "green"])
+        self.assertIn("Only users with MISP publish rights can raise it.", page.get_text())
+        with mock.patch("webapp.misp_session.current_user_can_publish", return_value=True):
+            page = self.form(_stakeholder(tlp_clearance="green"))
+        self.assertEqual(page.select('input[name="tlp_clearance"][disabled]'), [])
+
     def test_a_clearance_no_longer_offered_falls_back_to_the_first(self):
         self.assertEqual(self.clearance(self.form(_stakeholder(tlp_clearance="white"))), ["clear"])
 

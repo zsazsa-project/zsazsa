@@ -9,6 +9,8 @@ stay with the pages. An approved profile cannot be changed or deleted.
 
 A profile is never shared wider than its strictest source, so its TLP can go
 up when a source is added, and no call makes it one the API cannot hand out.
+One that went above it all the same, through a source read in the background,
+comes back from a write without its content.
 """
 
 from flask import abort, jsonify, url_for
@@ -101,6 +103,15 @@ def _profile(campaign, changes):
     return entered, {part: campaigns.digest(getattr(campaign, part)) for part in _PARTS}
 
 
+def _answer(campaign):
+    """The profile as a write left it. Its TLP can have gone up since it was
+    looked up, when a source read in the background turned out stricter, and
+    then it comes back without its content, as the MCP server does."""
+    if not handed_out(campaign.tlp):
+        return {"uuid": campaign.uuid, "cp_id": campaign.cp_id, "tlp": campaign.tlp, "withheld_above_tlp": 1}
+    return _campaign_detail(campaign)
+
+
 def _audited(action, campaign, details):
     audit.record(action, "campaign", entity_id=campaign.uuid, entity_label=campaign.cp_id,
                  details=f"api; {details}" if details else "api")
@@ -118,7 +129,7 @@ def create_campaign_profile():
     _audited("create", campaign, f"{len(sources)} source(s)" if sources else "")
     if sources:
         campaign_sources.start_reading(campaign, {s["event_uuid"] for s in sources})
-    return jsonify(_campaign_detail(campaign)), 201, {"Location": url_for(".read_campaign_profile",
+    return jsonify(_answer(campaign)), 201, {"Location": url_for(".read_campaign_profile",
                                                                           uuid=campaign.uuid)}
 
 
@@ -138,7 +149,7 @@ def change_campaign_profile(uuid):
         campaign = _done(lambda: move(campaign.uuid), "take the change")
     if changes or review_state:
         _audited("update", campaign, ", ".join([*changes, *(["review_state"] if review_state else [])]))
-    return jsonify(_campaign_detail(campaign))
+    return jsonify(_answer(campaign))
 
 
 @bp.route("/campaign-profiles/<uuid:uuid>", methods=["DELETE"])
@@ -165,7 +176,7 @@ def add_campaign_sources(uuid):
     if added:
         _audited("update", campaign, f"added {len(added)} source(s)")
         campaign_sources.start_reading(campaign, {s["event_uuid"] for s in added})
-    return jsonify(_campaign_detail(campaign))
+    return jsonify(_answer(campaign))
 
 
 @bp.route("/campaign-profiles/<uuid:uuid>/sources/<uuid:event_uuid>", methods=["DELETE"])
@@ -177,4 +188,4 @@ def remove_campaign_source(uuid, event_uuid):
         abort(404, "That event is not a source of this campaign profile.")
     campaign, _ = _done(lambda: campaigns.remove_sources(campaign.uuid, [str(event_uuid)]), "remove the source")
     _audited("update", campaign, f"removed source {event_uuid}")
-    return jsonify(_campaign_detail(campaign))
+    return jsonify(_answer(campaign))

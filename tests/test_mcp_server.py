@@ -682,12 +682,22 @@ class RequirementCalls(unittest.TestCase):
         for settings, env, address in (({}, {}, "http://127.0.0.1:5000"),
                                        ({"PORT": 5055, "SSL_ENABLED": True}, {}, "https://127.0.0.1:5055"),
                                        ({}, {"ZSAZSA_BIND": "0.0.0.0", "ZSAZSA_PORT": "5001"}, "http://127.0.0.1:5001"),
-                                       ({}, {"ZSAZSA_BIND": "172.17.0.1"}, "http://172.17.0.1:5000")):
+                                       ({}, {"ZSAZSA_BIND": "172.17.0.1"}, "http://172.17.0.1:5000"),
+                                       ({}, {"ZSAZSA_BIND": "localhost"}, "http://127.0.0.1:5000"),
+                                       ({}, {"ZSAZSA_BIND": "::"}, "http://[::1]:5000"),
+                                       ({}, {"ZSAZSA_BIND": "fd00::5"}, "http://[fd00::5]:5000")):
             with self.subTest(address), mock.patch.multiple(config, **{"PORT": 5000, **settings}), mock.patch.dict(os.environ, env):
                 server.requirement_options()
                 self.assertEqual(self.request.call_args.args, ("GET", f"{address}/api/v1/requirements/options"))
         kwargs = self.request.call_args.kwargs
         self.assertEqual((kwargs["headers"], kwargs["allow_redirects"]), ({"Authorization": "key"}, False))
+
+    def test_a_host_name_to_bind_to_is_refused_as_the_key_would_go_unchecked(self):
+        # The certificate is not checked, so a name that resolves elsewhere
+        # would send the analyst's key to another machine.
+        with mock.patch.dict(os.environ, {"ZSAZSA_BIND": "zsazsa.example.org"}):
+            self.refused("not an IP address")
+        self.request.assert_not_called()
 
     def test_nothing_is_called_while_the_api_is_off_or_amber_may_not_leave(self):
         with mock.patch.object(config, "API_ENABLED", False):

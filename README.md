@@ -520,7 +520,7 @@ With the [API](API.md) switched on, under Settings, Connections, API, the client
 | `triage_pir` | Takes the triage decision on a Pending PIR, which its owner and distribution are told of in their chat channels |
 | `delete_requirement` | Deletes one for good |
 
-The server makes these calls to zsazsa's API on the same host, with the analyst's own key. The checks are those of the API, and the key's role needs **Add**, **Modify Org** and **Tagger** to change anything. It finds the API at `ZSAZSA_BIND` and `ZSAZSA_PORT`, or else at 127.0.0.1 and `PORT`, so set those two variables for the server as well when the web app runs with them. Sending a notification to the stakeholders stays with zsazsa's pages and the API.
+The server makes these calls to zsazsa's API on the same host, with the analyst's own key. The checks are those of the API, and the key's role needs **Add**, **Modify Org** and **Tagger** to change anything. It finds the API at `ZSAZSA_BIND` and `ZSAZSA_PORT`, or else at 127.0.0.1 and `PORT`, so set those two variables for the server as well when the web app runs with them. `ZSAZSA_BIND` has to be an IP address there, because the server does not check the certificate of its own host: it refuses a host name, which could resolve to another machine. Sending a notification to the stakeholders stays with zsazsa's pages and the API.
 
 A requirement has no TLP and counts as TLP:AMBER, so these tools refuse when `MCP_MAX_TLP` or the API's `API_MAX_TLP` is lower. `requirement_matches` leaves out the events above either limit and those of MISP servers whose "Analyse its events" is off.
 
@@ -747,7 +747,7 @@ A session lasts as long as MISP's `Session.timeout`. While you work in zsazsa, i
 
 With `MISP_SESSION_REDIRECT_TO_LOGIN` on, a visitor without a session is sent to MISP's login page; with it off, they work as `admin@admin.test`. Two URLs work without a session because they are handed out: an indicator feed's public URL, and the Diamond Model image of a published threat actor profile in a Mattermost or Teams post, signed with `SECRET_KEY`.
 
-Approving, publishing and sending a product, delivering an indicator feed or switching its URL, sending the response to an RFI, and setting a stakeholder to automated delivery take MISP's **publish** permission (`perm_publish`). MISP keeps a user's role from their login, so a change to it counts after they log in again. The settings pages take **site admin**, asked of MISP on every visit with the user's own session; when MISP cannot be asked, they stay closed.
+Approving, publishing and sending a product, delivering an indicator feed or switching its URL, sending the response to an RFI, setting a stakeholder to automated delivery and raising a stakeholder's TLP clearance take MISP's **publish** permission (`perm_publish`). MISP keeps a user's role from their login, so a change to it counts after they log in again. The settings pages take **site admin**, asked of MISP on every visit with the user's own session; when MISP cannot be asked, they stay closed.
 
 Single sign-on is in use once the redirect is on, a cookie name is set, or zsazsa has recognised anyone through a session (they are listed on the community page). From then on, a request without a user can neither publish nor open the settings. To go back to working without it, clear `MISP_SESSION_COOKIE_NAME`, turn the redirect off, run `sqlite3 data/analyser.db 'DELETE FROM sso_users'` (or your `DB_FILE`) and restart zsazsa.
 

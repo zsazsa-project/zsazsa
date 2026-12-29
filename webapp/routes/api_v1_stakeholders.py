@@ -2,10 +2,10 @@
 
 A caller creates, lists, reads, changes, deletes and exports a stakeholder. The
 calls are on the blueprint of api_v1.py, which signs the caller in, and follow
-the rules of the pages in stakeholders.py: switching a product to automated
-delivery takes MISP's publish right, a notification channel that is switched
-off keeps its subscribers, and a stakeholder that owns a PIR, GIR or RFI is not
-deleted.
+the rules of the pages in stakeholders.py: raising a TLP clearance and
+switching a product to automated delivery take MISP's publish right, a
+notification channel that is switched off keeps its subscribers, and a
+stakeholder that owns a PIR, GIR or RFI is not deleted.
 
 Unlike the pages, which only offer what can be chosen, the API checks each
 value: a role, organisation, product type or channel has to exist. A value the
@@ -113,6 +113,9 @@ def _checked(fields, stored):
         abort(422, f"role: {role} is not a stakeholder role.")
     if organization and organization not in (*_organisation_uuids(), stored.get("organization")):
         abort(422, f"organization: {organization} is not the UUID of a registered organisation.")
+    if ("tlp_clearance" in fields and pages.raises_clearance(stored.get("tlp_clearance"), fields["tlp_clearance"])
+            and not misp_session.current_user_can_publish()):
+        abort(403, misp_session.publish_denied_message("raise a stakeholder's TLP clearance"))
     if "subscriptions" in fields:
         fields.update(_products(fields.pop("subscriptions"), stored))
     if "notification_channels" in fields:

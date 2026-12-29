@@ -516,7 +516,8 @@ def create_stakeholder(stakeholder: StakeholderFields) -> dict:
     unless given. organization: the UUID of an organisation of stakeholder_options. contacts: each a type and a
     value, one of them preferred. subscriptions: product types and how each is delivered, as
     {"Flash intel alert": "after-approval"}; "automated" sends without a review and needs the analyst's publish
-    right. notification_channels: ids of channels of stakeholder_options. influence and interest: 1 to 10.
+    right, as does a tlp_clearance above amber. notification_channels: ids of channels of stakeholder_options.
+    influence and interest: 1 to 10.
     """
     # The audit log gets the fields, not the contact details in them.
     return _amber_record("create_stakeholder", {"fields": sorted(stakeholder)}, "POST", "/stakeholders",
@@ -525,7 +526,7 @@ def create_stakeholder(stakeholder: StakeholderFields) -> dict:
 
 def update_stakeholder(uuid: str, changes: StakeholderFields) -> dict:
     """Change the given fields of a stakeholder and keep the others. A list or the subscriptions replace what is
-    stored, so send all of it."""
+    stored, so send all of it. Raising tlp_clearance needs the analyst's publish right."""
     return _amber_record("update_stakeholder", {"uuid": uuid, "fields": sorted(changes)}, "PATCH",
                          _stakeholder_path(uuid), changes)
 

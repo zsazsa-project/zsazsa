@@ -1173,7 +1173,7 @@
           }}
         },
         "responses": {
-          "201": {"description": "Created", "headers": {"Location": {"description": "The new profile", "schema": {"type": "string"}}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Campaign"}}}},
+          "201": {"description": "Created", "headers": {"Location": {"description": "The new profile", "schema": {"type": "string"}}}, "content": {"application/json": {"schema": {"oneOf": [{"$ref": "#/components/schemas/Campaign"}, {"$ref": "#/components/schemas/CampaignWithheld"}]}}}},
           "400": {"$ref": "#/components/responses/BadRequest"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
@@ -1213,7 +1213,7 @@
           }}
         },
         "responses": {
-          "200": {"description": "The profile as it is now", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Campaign"}}}},
+          "200": {"description": "The profile as it is now", "content": {"application/json": {"schema": {"oneOf": [{"$ref": "#/components/schemas/Campaign"}, {"$ref": "#/components/schemas/CampaignWithheld"}]}}}},
           "400": {"$ref": "#/components/responses/BadRequest"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
@@ -1257,7 +1257,7 @@
           }}
         },
         "responses": {
-          "200": {"description": "The profile as it is now", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Campaign"}}}},
+          "200": {"description": "The profile as it is now", "content": {"application/json": {"schema": {"oneOf": [{"$ref": "#/components/schemas/Campaign"}, {"$ref": "#/components/schemas/CampaignWithheld"}]}}}},
           "400": {"$ref": "#/components/responses/BadRequest"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
@@ -1280,7 +1280,7 @@
         "description": "Takes the event and its indicators out of the profile.",
         "operationId": "removeCampaignSource",
         "responses": {
-          "200": {"description": "The profile as it is now", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Campaign"}}}},
+          "200": {"description": "The profile as it is now", "content": {"application/json": {"schema": {"oneOf": [{"$ref": "#/components/schemas/Campaign"}, {"$ref": "#/components/schemas/CampaignWithheld"}]}}}},
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "404": {"$ref": "#/components/responses/NotFound"},
@@ -1873,6 +1873,16 @@
           "withheld_above_tlp": {"type": "integer", "description": "How many more match, above the TLP the API hands out."}
         }
       },
+      "CampaignWithheld": {
+        "description": "A profile a write left above the TLP the API hands out, because a source read in the background was stricter than Data collection had it. Reading it is then a 404.",
+        "type": "object",
+        "properties": {
+          "uuid": {"type": "string", "format": "uuid"},
+          "cp_id": {"type": "string"},
+          "tlp": {"type": "string"},
+          "withheld_above_tlp": {"type": "integer", "enum": [1]}
+        }
+      },
       "Campaign": {
         "description": "A profile as its page shows it, without what the analyst left out.",
         "allOf": [
@@ -2312,7 +2322,7 @@
               "properties": {"type": {"type": "string", "enum": ["Email", "Phone", "Teams", "Mattermost", "Other"]}, "value": {"type": "string"}, "preferred": {"type": "boolean"}}
             }
           },
-          "tlp_clearance": {"type": "string", "enum": ["clear", "green", "amber", "amber+strict", "red"], "description": "The highest TLP of a product they get."},
+          "tlp_clearance": {"type": "string", "enum": ["clear", "green", "amber", "amber+strict", "red"], "description": "The highest TLP of a product they get. One above the stored clearance, or above amber for a new stakeholder, takes MISP's publish right."},
           "subscriptions": {
             "type": "object",
             "additionalProperties": {"type": "string", "enum": ["automated", "after-approval"]},

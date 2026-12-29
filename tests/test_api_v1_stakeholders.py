@@ -3,9 +3,9 @@ under the same rules.
 
 A stakeholder needs a name. What a field refers to has to exist: a role, an
 organisation, a product type, a notification channel that is switched on.
-Automated delivery takes the publish right, a channel that is switched off
-keeps its subscribers, and a stakeholder that owns a requirement is not
-deleted. It also pins that the OpenAPI description says what the code does.
+Raising a TLP clearance and automated delivery take the publish right, a
+channel that is switched off keeps its subscribers, and a stakeholder that
+owns a requirement is not deleted. It also pins that the OpenAPI description says what the code does.
 
 The store runs for real against the autospec of PyMISP of the requirements
 tests, which keeps the events in a dict, so what a call returns is what was
@@ -64,7 +64,8 @@ class Creating(Stakeholders):
             "engagement_strategy": "Quarterly briefing", "notes": "Prefers calls.",
         }
         self.assertEqual(set(fields), set(api_v1_stakeholders._FIELDS))
-        stakeholder = self.created(**fields)
+        # A clearance above amber takes the publish right.
+        stakeholder = self.created(key="publisher-key", **fields)
         self.assertEqual({name: stakeholder[name] for name in fields}, fields)
         self.assertEqual((stakeholder["organization_name"], stakeholder["quadrant"], stakeholder["owns"]),
                          ("Grid operator", "Keep Satisfied", []))
@@ -146,6 +147,33 @@ class AutomatedDelivery(Stakeholders):
                          both)
         self.assertError(self.api("PATCH", f"/stakeholders/{uuid}", {"subscriptions": {
             "Flash intel alert": "automated", "Daily threat briefing": "automated"}}), 403, "publish rights")
+
+
+class RaisingTheClearance(Stakeholders):
+    """Every product up to its clearance reaches a stakeholder on each of its
+    channels, so a clearance above the one stored, or above amber for a new
+    stakeholder, takes the publish right. Through the MCP server too, which
+    calls these."""
+
+    def test_it_takes_the_publish_right(self):
+        reply = self.api("POST", "/stakeholders", {"name": "SOC lead", "tlp_clearance": "red"})
+        self.assertError(reply, 403, "raise a stakeholder's TLP clearance")
+        self.assertEqual(self.events, {})
+        uuid = self.created(tlp_clearance="green")["uuid"]
+        for clearance in ("amber", "red"):
+            with self.subTest(clearance):
+                self.assertError(self.api("PATCH", f"/stakeholders/{uuid}", {"tlp_clearance": clearance}), 403,
+                                 "publish rights")
+        self.assertEqual(self.api("GET", f"/stakeholders/{uuid}").get_json()["tlp_clearance"], "green")
+        raised = self.api("PATCH", f"/stakeholders/{uuid}", {"tlp_clearance": "red"}, key="publisher-key")
+        self.assertEqual(raised.get_json()["tlp_clearance"], "red")
+
+    def test_keeping_or_lowering_it_does_not(self):
+        uuid = self.created(key="publisher-key", tlp_clearance="red")["uuid"]
+        for clearance in ("red", "amber+strict", "clear"):
+            with self.subTest(clearance):
+                reply = self.api("PATCH", f"/stakeholders/{uuid}", {"tlp_clearance": clearance, "notes": clearance})
+                self.assertEqual(reply.get_json()["tlp_clearance"], clearance)
 
 
 class Changing(Stakeholders):

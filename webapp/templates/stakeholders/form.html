@@ -227,15 +227,17 @@
         <div class="mb-4">
           <span class="form-label d-block">TLP clearance</span>
           <div class="choice-group" role="radiogroup" aria-label="TLP clearance">
+            {# Raising the clearance takes the publish right, as the route has it. #}
+            {% set raise_from = tlp_levels.index(current_tlp) %}
             {% for tlp in tlp_levels %}
             <input type="radio" class="btn-check" name="tlp_clearance" id="tlp_{{ loop.index }}" value="{{ tlp }}"
-                   {{ 'checked' if tlp == current_tlp }}>
+                   {{ 'checked' if tlp == current_tlp }}{{ ' disabled' if not can_publish and loop.index0 > raise_from }}>
             <label class="choice" for="tlp_{{ loop.index }}">
               <span class="tlp-badge tlp-{{ tlp | slug }}">TLP:{{ tlp | upper }}</span>
             </label>
             {% endfor %}
           </div>
-          <div class="form-text">Maximum TLP classification this stakeholder may receive.</div>
+          <div class="form-text">Maximum TLP classification this stakeholder may receive.{% if not can_publish %} Only users with MISP publish rights can raise it.{% endif %}</div>
         </div>
 
         {% if notification_channels %}
