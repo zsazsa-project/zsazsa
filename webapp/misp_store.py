@@ -2859,6 +2859,36 @@ _TAP_FIELDS = (
 )
 
 
+def tap_field_errors(data):
+    """What is wrong with the fields of a threat actor profile, one message
+    each. The profile form and the API both check with this. The galaxy values
+    are left out: one MISP does not know is kept and just not tagged."""
+    errors = []
+    if not data.get("title", "").strip():
+        errors.append("Title is required.")
+    roles = [role for role in data.get("audience", "").split(", ") if role]
+    if not roles:
+        errors.append("Select at least one audience.")
+    not_roles = [role for role in roles if role not in STAKEHOLDER_ROLES]
+    if not_roles:
+        errors.append(f"Not a stakeholder role for the audience: {', '.join(not_roles)}.")
+    if data.get("tlp", "amber") not in TLP_LEVELS:
+        errors.append(f"The TLP has to be one of: {', '.join(TLP_LEVELS)}.")
+    if data.get("source_reliability") and data["source_reliability"] not in FIA_RELIABILITIES:
+        errors.append(f"The source reliability has to be one of: {', '.join(FIA_RELIABILITIES)}, or none.")
+    if data.get("source_credibility") and data["source_credibility"] not in FIA_CREDIBILITIES:
+        errors.append(f"The source credibility has to be one of: {', '.join(FIA_CREDIBILITIES)}, or none.")
+    confidences = [value for value, _label, _meaning in ESTIMATIVE_CONFIDENCE]
+    for field, label in (("assessment_confidence", "assessment"), ("origin_confidence", "origin")):
+        if data.get(field) and data[field] not in confidences:
+            errors.append(f"The {label} confidence has to be one of: {', '.join(confidences)}, or none.")
+    types = {actor_type["name"] for actor_type in getattr(config, "THREAT_ACTOR_TYPES", [])}
+    not_types = [actor_type for actor_type in data.get("actor_types", []) if actor_type not in types]
+    if not_types:
+        errors.append(f"Not a threat actor type: {', '.join(not_types)}.")
+    return errors
+
+
 def publish_threat_actor_profile(uuid):
     tap = get_threat_actor_profile(uuid)
     if tap is None:

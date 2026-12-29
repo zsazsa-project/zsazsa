@@ -13,6 +13,8 @@
 - PIRs and GIRs can be created, listed, changed, triaged, deleted, change in scope items and notifying the distribution via the API. They can also be exported as Markdown.
 - Stakeholders can be created, listed, changed, deleted and exported as Markdown via the API.
 - The API can read a daily briefing, flash intel alert or vulnerability advisory on its own, and list and read threat actor profiles, campaign profiles and indicator feeds. Its documentation shows the records in the order of the menu.
+- Campaign profiles can be created, changed and deleted via the API, and their sources added and removed.
+- Threat actor profiles can be created, changed and deleted via the API.
 - The API has a TLP limit under Settings > Connections > API, TLP:AMBER+STRICT by default. PIRs, GIRs and stakeholders count as TLP:AMBER, also for the MCP server's PIR and GIR tools.
 - A newsletter parser for the Kraven Security weekly post, *Triaging the Week*.
 - An MCP server, `run_mcp.py`, to search zsazsa's products and collected stories (#98). With the API on, it can also create and manage PIRs and GIRs. It requires the MISP authkey of a user in zsazsa's organisation, and is switched on and limited to a TLP under Settings, System, MCP server.

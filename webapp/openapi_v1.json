@@ -1059,6 +1059,28 @@
           "422": {"$ref": "#/components/responses/Unprocessable"},
           "503": {"$ref": "#/components/responses/Unavailable"}
         }
+      },
+      "post": {
+        "tags": ["Threat actor profiles"],
+        "summary": "Create a profile",
+        "description": "A draft, stored as the profile form stores it. It needs a title and an audience, and is TLP:AMBER unless given.",
+        "operationId": "createThreatActorProfile",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {
+            "schema": {"$ref": "#/components/schemas/NewThreatActorProfile"},
+            "example": {"title": "Fighting Ursa", "audience": ["SOC"], "threat_actors": ["APT28"], "tlp": "green"}
+          }}
+        },
+        "responses": {
+          "201": {"description": "Created. If MISP cannot read it back straight away, the reply has only uuid and tap_id", "headers": {"Location": {"description": "The new profile", "schema": {"type": "string"}}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ThreatActorProfile"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
       }
     },
     "/threat-actor-profiles/{uuid}": {
@@ -1074,6 +1096,45 @@
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "404": {"$ref": "#/components/responses/NotFound"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "patch": {
+        "tags": ["Threat actor profiles"],
+        "summary": "Change a profile",
+        "description": "Changes the fields given and keeps the others; an empty object changes nothing. A list replaces what is stored. A published profile cannot be changed.",
+        "operationId": "updateThreatActorProfile",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {
+            "schema": {"$ref": "#/components/schemas/ThreatActorProfileChanges"},
+            "example": {"summary": "Russian military intelligence.", "sectors": ["Government"]}
+          }}
+        },
+        "responses": {
+          "200": {"description": "The profile as it is now", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ThreatActorProfile"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "delete": {
+        "tags": ["Threat actor profiles"],
+        "summary": "Delete a profile",
+        "description": "A published profile cannot be deleted. MISP cannot bring it back.",
+        "operationId": "deleteThreatActorProfile",
+        "responses": {
+          "204": {"description": "Deleted"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
           "503": {"$ref": "#/components/responses/Unavailable"}
         }
       }
@@ -1098,6 +1159,29 @@
           "422": {"$ref": "#/components/responses/Unprocessable"},
           "503": {"$ref": "#/components/responses/Unavailable"}
         }
+      },
+      "post": {
+        "tags": ["Campaign profiles"],
+        "summary": "Create a profile",
+        "description": "A draft, from the events of Data collection it is about. Their indicators are then read in the background, as on the page. It is as strict as its strictest source, or TLP:AMBER without one.",
+        "operationId": "createCampaignProfile",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {
+            "schema": {"$ref": "#/components/schemas/NewCampaign"},
+            "example": {"title": "ARTEX against tenants", "sources": [{"event_uuid": "4d1f2c6e-0b7a-4c39-9f0e-2a6b3c8d5e71", "source_id": "scraper"}]}
+          }}
+        },
+        "responses": {
+          "201": {"description": "Created", "headers": {"Location": {"description": "The new profile", "schema": {"type": "string"}}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Campaign"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
       }
     },
     "/campaign-profiles/{uuid}": {
@@ -1113,6 +1197,95 @@
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "404": {"$ref": "#/components/responses/NotFound"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "patch": {
+        "tags": ["Campaign profiles"],
+        "summary": "Change a profile",
+        "description": "Changes the fields given and keeps the others; an empty object changes nothing. A part the AI drafted stays a draft until it is changed. The TLP never goes below that of the strictest source. An approved profile cannot be changed.",
+        "operationId": "updateCampaignProfile",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {
+            "schema": {"$ref": "#/components/schemas/CampaignChanges"},
+            "example": {"executive_summary": "Phishing of cloud tenants.", "audience": ["SOC"], "review_state": "pending-review"}
+          }}
+        },
+        "responses": {
+          "200": {"description": "The profile as it is now", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Campaign"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "delete": {
+        "tags": ["Campaign profiles"],
+        "summary": "Delete a profile",
+        "description": "An approved profile cannot be deleted. MISP cannot bring it back.",
+        "operationId": "deleteCampaignProfile",
+        "responses": {
+          "204": {"description": "Deleted"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/campaign-profiles/{uuid}/sources": {
+      "parameters": [
+        {"name": "uuid", "in": "path", "required": true, "description": "Anything but a UUID is a 404, MISP's numeric event id included.", "schema": {"type": "string", "format": "uuid"}}
+      ],
+      "post": {
+        "tags": ["Campaign profiles"],
+        "summary": "Add sources",
+        "description": "Adds the events of Data collection it does not have yet, and reads their indicators in the background. The TLP goes up to that of the strictest source.",
+        "operationId": "addCampaignSources",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {
+            "schema": {"$ref": "#/components/schemas/CampaignSources"},
+            "example": {"sources": [{"event_uuid": "4d1f2c6e-0b7a-4c39-9f0e-2a6b3c8d5e71", "source_id": "scraper"}]}
+          }}
+        },
+        "responses": {
+          "200": {"description": "The profile as it is now", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Campaign"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/campaign-profiles/{uuid}/sources/{event_uuid}": {
+      "parameters": [
+        {"name": "uuid", "in": "path", "required": true, "description": "Anything but a UUID is a 404, MISP's numeric event id included.", "schema": {"type": "string", "format": "uuid"}},
+        {"name": "event_uuid", "in": "path", "required": true, "description": "The event of the source.", "schema": {"type": "string", "format": "uuid"}}
+      ],
+      "delete": {
+        "tags": ["Campaign profiles"],
+        "summary": "Remove a source",
+        "description": "Takes the event and its indicators out of the profile.",
+        "operationId": "removeCampaignSource",
+        "responses": {
+          "200": {"description": "The profile as it is now", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Campaign"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
           "503": {"$ref": "#/components/responses/Unavailable"}
         }
       }
@@ -1591,6 +1764,85 @@
           }
         ]
       },
+      "NewThreatActorProfile": {
+        "type": "object",
+        "required": ["title", "audience"],
+        "properties": {
+          "title": {"type": "string", "description": "Cannot be empty."},
+          "summary": {"type": "string"},
+          "threat_actors": {"type": "array", "items": {"type": "string"}, "description": "Threat actor galaxy values. One MISP does not know is kept, but not tagged."},
+          "audience": {"type": "array", "minItems": 1, "items": {"type": "string", "enum": ["SOC", "Incident Response", "Cyber Threat Intelligence", "Threat Hunting", "Detection Engineering", "Vulnerability Management", "Third Party Risk Management", "IT Security", "CISO / Leadership", "Other"]}},
+          "tlp": {"type": "string", "enum": ["clear", "green", "amber", "amber+strict", "red"]},
+          "linked_pir_uuid": {"type": "string", "description": "An active PIR, or empty."},
+          "source_reliability": {"type": "string", "enum": ["", "A", "B", "C", "D", "E", "F"]},
+          "source_credibility": {"type": "string", "enum": ["", "1", "2", "3", "4", "5", "6"]},
+          "attribution_rationale": {"type": "string"},
+          "assessment_confidence": {"type": "string", "enum": ["", "low", "moderate", "high"]},
+          "review_date": {"type": "string", "format": "date", "description": "Or empty."},
+          "actor_types": {"type": "array", "items": {"type": "string"}, "description": "Names from THREAT_ACTOR_TYPES in zsazsa's configuration."},
+          "synonyms": {"type": "string"},
+          "suspected_origin": {"type": "string"},
+          "origin_confidence": {"type": "string", "enum": ["", "low", "moderate", "high"]},
+          "motivation": {"type": "string"},
+          "sponsorship": {"type": "string"},
+          "capabilities": {"type": "string"},
+          "mode_of_operation": {"type": "string"},
+          "infrastructure": {"type": "string"},
+          "rec_prevention": {"type": "string"},
+          "rec_detection": {"type": "string"},
+          "rec_response": {"type": "string"},
+          "indicator_feeds": {"type": "array", "items": {"type": "string", "format": "uuid"}, "description": "The uuids of indicator feeds."},
+          "geographic_scope": {"type": "array", "items": {"type": "string"}},
+          "sectors": {"type": "array", "items": {"type": "string"}},
+          "mitre_attack_techniques": {"type": "array", "items": {"type": "string"}},
+          "threat_types": {"type": "array", "items": {"type": "string"}},
+          "time_frame": {"type": "string"},
+          "technology": {"type": "array", "items": {"type": "string"}},
+          "vendor": {"type": "array", "items": {"type": "string"}},
+          "external_references": {"type": "array", "items": {"type": "string"}, "description": "One line each."},
+          "feedback_deadline": {"type": "string", "format": "date", "description": "Or empty."},
+          "author": {"type": "string"}
+        }
+      },
+      "ThreatActorProfileChanges": {
+        "type": "object",
+        "properties": {
+          "title": {"type": "string", "description": "Cannot be empty."},
+          "summary": {"type": "string"},
+          "threat_actors": {"type": "array", "items": {"type": "string"}, "description": "Threat actor galaxy values. One MISP does not know is kept, but not tagged."},
+          "audience": {"type": "array", "minItems": 1, "items": {"type": "string", "enum": ["SOC", "Incident Response", "Cyber Threat Intelligence", "Threat Hunting", "Detection Engineering", "Vulnerability Management", "Third Party Risk Management", "IT Security", "CISO / Leadership", "Other"]}},
+          "tlp": {"type": "string", "enum": ["clear", "green", "amber", "amber+strict", "red"]},
+          "linked_pir_uuid": {"type": "string", "description": "An active PIR, or empty."},
+          "source_reliability": {"type": "string", "enum": ["", "A", "B", "C", "D", "E", "F"]},
+          "source_credibility": {"type": "string", "enum": ["", "1", "2", "3", "4", "5", "6"]},
+          "attribution_rationale": {"type": "string"},
+          "assessment_confidence": {"type": "string", "enum": ["", "low", "moderate", "high"]},
+          "review_date": {"type": "string", "format": "date", "description": "Or empty."},
+          "actor_types": {"type": "array", "items": {"type": "string"}, "description": "Names from THREAT_ACTOR_TYPES in zsazsa's configuration."},
+          "synonyms": {"type": "string"},
+          "suspected_origin": {"type": "string"},
+          "origin_confidence": {"type": "string", "enum": ["", "low", "moderate", "high"]},
+          "motivation": {"type": "string"},
+          "sponsorship": {"type": "string"},
+          "capabilities": {"type": "string"},
+          "mode_of_operation": {"type": "string"},
+          "infrastructure": {"type": "string"},
+          "rec_prevention": {"type": "string"},
+          "rec_detection": {"type": "string"},
+          "rec_response": {"type": "string"},
+          "indicator_feeds": {"type": "array", "items": {"type": "string", "format": "uuid"}, "description": "The uuids of indicator feeds."},
+          "geographic_scope": {"type": "array", "items": {"type": "string"}},
+          "sectors": {"type": "array", "items": {"type": "string"}},
+          "mitre_attack_techniques": {"type": "array", "items": {"type": "string"}},
+          "threat_types": {"type": "array", "items": {"type": "string"}},
+          "time_frame": {"type": "string"},
+          "technology": {"type": "array", "items": {"type": "string"}},
+          "vendor": {"type": "array", "items": {"type": "string"}},
+          "external_references": {"type": "array", "items": {"type": "string"}, "description": "One line each."},
+          "feedback_deadline": {"type": "string", "format": "date", "description": "Or empty."},
+          "author": {"type": "string"}
+        }
+      },
       "CampaignSummary": {
         "type": "object",
         "properties": {
@@ -1649,6 +1901,52 @@
             }
           }
         ]
+      },
+      "CampaignSource": {
+        "type": "object",
+        "required": ["event_uuid", "source_id"],
+        "description": "An event as Data collection lists it, by its uuid and the id of its collection source.",
+        "properties": {
+          "event_uuid": {"type": "string", "format": "uuid"},
+          "source_id": {"type": "string"}
+        }
+      },
+      "NewCampaign": {
+        "type": "object",
+        "required": ["title"],
+        "properties": {
+          "title": {"type": "string"},
+          "sources": {"type": "array", "minItems": 1, "items": {"$ref": "#/components/schemas/CampaignSource"}}
+        }
+      },
+      "CampaignSources": {
+        "type": "object",
+        "required": ["sources"],
+        "properties": {
+          "sources": {"type": "array", "minItems": 1, "items": {"$ref": "#/components/schemas/CampaignSource"}}
+        }
+      },
+      "CampaignChanges": {
+        "type": "object",
+        "properties": {
+          "title": {"type": "string", "description": "Cannot be empty."},
+          "status": {"type": "string", "enum": ["active", "dormant", "concluded"]},
+          "analysis": {"type": "string", "enum": ["Initial", "Ongoing", "Completed"]},
+          "tlp": {"type": "string", "enum": ["clear", "green", "amber", "amber+strict", "red"], "description": "Never below that of the strictest source."},
+          "audience": {"type": "array", "items": {"type": "string", "enum": ["SOC", "Incident Response", "Cyber Threat Intelligence", "Threat Hunting", "Detection Engineering", "Vulnerability Management", "Third Party Risk Management", "IT Security", "CISO / Leadership", "Other"]}},
+          "attribution": {"type": "array", "items": {"type": "string"}},
+          "attribution_confidence": {"type": "string", "enum": ["", "low", "moderate", "high"]},
+          "linked_pir_uuid": {"type": "string", "description": "An active PIR, or empty."},
+          "author": {"type": "string"},
+          "notes": {"type": "string"},
+          "executive_summary": {"type": "string"},
+          "scope_scale": {"type": "string"},
+          "primary_threat": {"type": "string"},
+          "current_status": {"type": "string"},
+          "recommendations": {"type": "string"},
+          "targeting": {"type": "string"},
+          "review_state": {"type": "string", "enum": ["draft", "pending-review"], "description": "Approving and rejecting are done in zsazsa."}
+        }
       },
       "IndicatorFeedSummary": {
         "type": "object",
