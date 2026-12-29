@@ -11,7 +11,6 @@ certs
 # Runtime state. data/ is a volume; the image keeps only the shipped files.
 data/*
 !data/.gitkeep
-!data/ai_features.json
 !data/mitre-attack-pattern.json
 
 # Not part of the application.

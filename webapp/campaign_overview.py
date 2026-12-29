@@ -387,9 +387,10 @@ def render_markdown(campaign, indicators, preview_url="") -> str:
         lines.append("")
     chosen = kept(indicators)
     if chosen:
-        lines += ["## Indicators", "", f"{len(chosen)} indicators"
-                  + (f", of which the {_MARKDOWN_INDICATORS} most sources name:" if len(chosen) > _MARKDOWN_INDICATORS
-                     else ":"), "", "| Indicator | Type | Sources |", "| --- | --- | --- |"]
+        count = f"{len(chosen)} indicator{'s' if len(chosen) != 1 else ''}"
+        if len(chosen) > _MARKDOWN_INDICATORS:
+            count += f", of which the {_MARKDOWN_INDICATORS} most sources name"
+        lines += ["## Indicators", "", count + ":", "", "| Indicator | Type | Sources |", "| --- | --- | --- |"]
         lines += ["| `" + i["shown"].replace("|", "\\|").replace("`", "'") + f"` | {i['type'].replace('|', ' / ')} "
                   f"| {_cites(i['sources'])} |" for i in chosen[:_MARKDOWN_INDICATORS]]
         lines.append("")

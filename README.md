@@ -258,7 +258,7 @@ The AI summarises reports, judges relevance for the analyser, writes briefing st
 
 ### Asking zsazsa from an AI client
 
-zsazsa has an **MCP server** that an AI client such as Claude Desktop, Claude Code or VS Code can use to search what zsazsa holds. An analyst can ask whether there are products on a threat actor, a malware family or a CVE, which stories were collected about it, including the ones that were rejected or dismissed and why, and what was collected and produced in a given month. The client's own model writes the answer; zsazsa only retrieves. With the API on, the client can also create and manage PIRs and GIRs. The server hands out nothing above the TLP set for it. See [MCP server](#mcp-server).
+zsazsa has an **MCP server** that an AI client such as Claude Desktop, Claude Code or VS Code can use to search what zsazsa holds. An analyst can ask whether there are products on a threat actor, a malware family or a CVE, which stories were collected about it, including the ones that were rejected or dismissed and why, and what was collected and produced in a given month. The client's own model writes the answer; zsazsa only retrieves. With the API on, the client can also manage PIRs, GIRs and stakeholders, and draft detection engineering requests, campaign profiles and threat actor profiles. The server hands out nothing above the TLP set for it. See [MCP server](#mcp-server).
 
 ### Detection rules from Rulezet
 
@@ -487,7 +487,7 @@ Add a source in the same way, with the parser `Kraven Security`. Kraven Security
 
 ## MCP server
 
-`run_mcp.py` is an [MCP](https://modelcontextprotocol.io) server over stdio. An analyst's AI client starts it and asks it questions; the server answers with records from zsazsa and the client's model writes the answer. It can also create and manage PIRs and GIRs. zsazsa makes no LLM call for this.
+`run_mcp.py` is an [MCP](https://modelcontextprotocol.io) server over stdio. An analyst's AI client starts it and asks it questions; the server answers with records from zsazsa and the client's model writes the answer. With the API on, it can also manage PIRs, GIRs and stakeholders, and draft some of the products. zsazsa makes no LLM call for this.
 
 It runs on the zsazsa host, because it reads the zsazsa configuration with the keys of every MISP server. A client on another machine starts it over ssh.
 

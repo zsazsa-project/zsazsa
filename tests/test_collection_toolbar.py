@@ -121,6 +121,12 @@ class TheToolbar(unittest.TestCase):
         self.assertNotIn("data-xr-url", boxes["c" * 36].attrs)
         self.assertEqual(boxes["c" * 36]["data-title"], "Article not extracted yet")
 
+    def test_a_row_sorts_on_its_title_in_lower_case(self):
+        """The filter was applied to the empty fallback only, so a sort on the
+        title put every capitalised title before the lower-case ones."""
+        row = self.rows.select_one('tr[data-uuid="' + "c" * 36 + '"]')
+        self.assertEqual(row["data-title"], "article not extracted yet")
+
     def test_the_source_buttons_are_styled_before_the_table(self):
         after_the_table = self.html[self.html.index('id="events-tbody"'):]
         styles = "".join(s.get_text() for s in BeautifulSoup(after_the_table, "html.parser").select("style"))

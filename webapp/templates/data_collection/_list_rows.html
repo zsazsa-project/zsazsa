@@ -14,7 +14,7 @@
 {%- set _dismissed = dismissed_tag in e.tags %}
 <tr class="event-row{% if 'workflow:state="rejected"' in e.tags %} wf-rejected-row{% endif %}{% if _dismissed %} event-dismissed-row{% endif %}{% if e.uuid in briefing_excluded_uuids %} briefing-excluded-row{% endif %}"
     data-date="{{ e.date or '' }}"
-    data-title="{{ e.info or '' | lower }}"
+    data-title="{{ (e.info or '') | lower }}"
     data-search-text="{{ ((e.info or '') ~ ' ' ~ (e.galaxy_names | join(' ') if e.galaxy_names is defined else '') ~ ' ' ~ (e.req_matches | map(attribute='id') | join(' '))) | lower | e }}"
     data-tags='{{ e.tags | tojson }}'
     data-source-id="{{ e.source_id }}"
@@ -46,13 +46,13 @@
     <a href="#" class="event-preview-link"
        data-uuid="{{ e.uuid }}" data-source-id="{{ e.source_id }}">{{ e.info or '(untitled)' }}</a>
     {%- if 'workflow:state="rejected"' in e.tags %}
-    <i class="fas fa-ban ms-1 reject-state-marker" style="font-size:.6rem;color:var(--neutral-500);cursor:default;vertical-align:middle;" title="Grayed out: workflow state is rejected"></i>
+    <i class="fas fa-ban ms-1 reject-state-marker" style="font-size:.6rem;color:var(--neutral-500);cursor:default;vertical-align:middle;" title="Greyed out: workflow state is rejected"></i>
     {%- endif %}
     {%- if _dismissed %}
-    <i class="fas fa-eye-slash ms-1 dismiss-state-marker" style="font-size:.6rem;color:var(--neutral-500);cursor:default;vertical-align:middle;" title="Grayed out: dismissed by an analyst"></i>
+    <i class="fas fa-eye-slash ms-1 dismiss-state-marker" style="font-size:.6rem;color:var(--neutral-500);cursor:default;vertical-align:middle;" title="Greyed out: dismissed by an analyst"></i>
     {%- endif %}
     {%- if e.uuid in briefing_excluded_uuids %}
-    <i class="fas fa-newspaper ms-1" style="font-size:.6rem;color:var(--icon-warn-muted);cursor:default;vertical-align:middle;" title="Grayed out: title matches a daily briefing exclusion pattern. This event is skipped from automated briefings."></i>
+    <i class="fas fa-newspaper ms-1" style="font-size:.6rem;color:var(--icon-warn-muted);cursor:default;vertical-align:middle;" title="Greyed out: title matches a daily briefing exclusion pattern. This event is skipped from automated briefings."></i>
     {%- endif %}
     {%- set ns = namespace(
       has_tags=false,

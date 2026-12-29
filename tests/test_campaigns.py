@@ -442,6 +442,7 @@ class TheOverview(CampaignCase):
         text = campaign_overview.render_markdown(campaign, found)
         self.assertIn("TLP:GREEN", text)
         self.assertIn("evil[.]example", text)
+        self.assertIn("\n1 indicator:\n", text)
         self.assertNotIn("for us only", text)
 
 

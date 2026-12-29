@@ -1939,7 +1939,7 @@
 
     /* Toggle the small ban icon next to the title */
     if (rejected) {
-      addRowStateMarker(row, 'reject-state-marker', 'fa-ban', 'Grayed out: workflow state is rejected');
+      addRowStateMarker(row, 'reject-state-marker', 'fa-ban', 'Greyed out: workflow state is rejected');
     } else {
       var marker = row.querySelector('.reject-state-marker');
       if (marker) marker.remove();
@@ -1970,7 +1970,7 @@
     if (tags.indexOf(DISMISSED_TAG) === -1) tags.push(DISMISSED_TAG);
     row.dataset.tags = JSON.stringify(tags);
 
-    addRowStateMarker(row, 'dismiss-state-marker', 'fa-eye-slash', 'Grayed out: dismissed by an analyst');
+    addRowStateMarker(row, 'dismiss-state-marker', 'fa-eye-slash', 'Greyed out: dismissed by an analyst');
 
     var dismissBtn = row.querySelector('.dismiss-event-btn');
     if (dismissBtn) dismissBtn.remove();

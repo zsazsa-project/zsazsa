@@ -623,10 +623,12 @@ def send_notification(kind, uuid):
     _refuse_unless_can_write()
     body = _read_body({"markdown": _text})
     req = _found(kind, uuid)
-    preview = pages.notification_preview(kind, req)
+    # Built once, so the reply names those the job sends to.
+    prepared = pages.notification(kind, req)
+    preview = pages.notification_preview(kind, req, prepared)
     if not preview["recipient_count"]:
         abort(409, f"{_matching.requirement_id(req)} has no stakeholder in its distribution to notify.")
-    pages.send_notification(kind, req, body.get("markdown", ""))
+    pages.send_notification(kind, req, body.get("markdown", ""), prepared)
     return jsonify({**preview, "markdown": body.get("markdown") or preview["markdown"]}), 202
 
 

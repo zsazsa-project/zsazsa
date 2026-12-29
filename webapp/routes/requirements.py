@@ -1147,10 +1147,12 @@ def notification(kind, req) -> tuple:
     return f"{text}\n\n[Open {kind.upper()} preview]({preview_url})", preview_url, _notify_recipients(req)
 
 
-def notification_preview(kind, req) -> dict:
+def notification_preview(kind, req, prepared=None) -> dict:
+    """Who the notification goes to, and its text. ``prepared`` is what
+    notification() returned, when the caller has it already."""
     from notifier import dispatcher
 
-    md, preview_url, recipients = notification(kind, req)
+    md, preview_url, recipients = prepared or notification(kind, req)
     diagnostics = dispatcher.describe_delivery(recipients)
     return {
         "markdown": md,
@@ -1162,11 +1164,12 @@ def notification_preview(kind, req) -> dict:
     }
 
 
-def send_notification(kind, req, markdown=""):
-    """Send the notification in the background, with ``markdown`` in place of its text when given."""
+def send_notification(kind, req, markdown="", prepared=None):
+    """Send the notification in the background, with ``markdown`` in place of its
+    text when given. ``prepared`` is as for notification_preview()."""
     from notifier import dispatcher
 
-    md, preview_url, recipients = notification(kind, req)
+    md, preview_url, recipients = prepared or notification(kind, req)
     send = dispatcher.send_pir_preview if kind == "pir" else dispatcher.send_gir_preview
     label = _matching.requirement_id(req)
     notify_jobs.start_preview(

@@ -10,7 +10,7 @@
 - Add a filter for events or reports with minimal number of attributes/indicators in data collection.
 - On Data collection, a button to set CTI evaluation relevance to high.
 - An API, accessible with a MISP key. It is off until enabled under Settings > Connections.
-- PIRs and GIRs can be created, listed, changed, triaged, deleted, change in scope items and notifying the distribution via the API. They can also be exported as Markdown.
+- PIRs and GIRs can be created, listed, changed, triaged and deleted via the API, which can also change their scope items, notify their distribution, and export and import them as Markdown.
 - Stakeholders can be created, listed, changed, deleted and exported as Markdown via the API.
 - The API can read a daily briefing, flash intel alert or vulnerability advisory, and indicator feeds.
 - Campaign profiles can be created, changed and deleted via the API, and their sources added and removed.
@@ -90,6 +90,7 @@
 - `threat_landscape_trends.md` reads the triage of a report's sources. If you changed it on the Prompts tab, or keep your own copy as a Docker installation does, take its new version.
 - A threat landscape report in review or approved becomes `workflow:state="ongoing"` at its next move.
 - An approved detection engineering request left unpublished by a status change is published again at its next change.
+- `data/ai_features.json`, with the settings of the AI tab, is no longer part of the code. **If you run zsazsa from a git checkout, copy that file somewhere else before you pull**, and put it back afterwards. Otherwise the pull either refuses to run, when you saved the AI tab, or removes the file, and every AI feature falls back to the default provider and model. A Docker installation keeps its own copy in `data/` and needs nothing.
 
 ## 1.0.11
 

@@ -479,6 +479,21 @@ class Notifying(Requirements):
         self.start.call_args.args[2]()
         self.assertEqual(send.call_args.kwargs["markdown"], "Read this.")
 
+    def test_the_reply_names_those_the_notification_goes_to(self):
+        """The reply and the job each looked the stakeholders up, so a change in
+        between sent it to others than the reply named, at twice the MISP calls."""
+        uuid_ = self.stored_as(distribution=[READER])
+        reader = SimpleNamespace(uuid=READER, name="SOC lead", role="SOC", organization="Grid")
+        renamed = SimpleNamespace(uuid=READER, name="SOC lead, renamed", role="SOC", organization="Grid")
+        looked_up = iter([[reader], [reader], [renamed], [renamed]])
+        with mock.patch.object(misp_store, "list_stakeholders", side_effect=lambda strict=False: next(looked_up)) as found, \
+                mock.patch.object(dispatcher, "send_pir_preview") as send:
+            sent = self.api("POST", f"/pirs/{uuid_}/notification", {})
+            self.start.call_args.args[2]()
+        self.assertEqual(sent.get_json()["recipient_names"], ["SOC lead"])
+        self.assertEqual([s.name for s in send.call_args.kwargs["stakeholders"]], ["SOC lead"])
+        self.assertEqual(found.call_count, 2, "one lookup for the text, one for the recipients")
+
     def test_nobody_to_notify_is_refused(self):
         self.assertError(self.api("POST", f"/girs/{self.stored_as('gir')}/notification", {}), 409, "GIR-001")
         self.start.assert_not_called()
