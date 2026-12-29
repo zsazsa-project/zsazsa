@@ -524,15 +524,31 @@ The server makes these calls to zsazsa's API on the same host, with the analyst'
 
 A requirement has no TLP and counts as TLP:AMBER, so these tools refuse when `MCP_MAX_TLP` or the API's `API_MAX_TLP` is lower. `requirement_matches` leaves out the events above `MCP_MAX_TLP` and those of MISP servers whose "Analyse its events" is off.
 
+### Stakeholders and products
+
+Through the API as well, the client can manage the stakeholders and make drafts of some products.
+
+| Tool | What it does |
+|---|---|
+| `stakeholder_options` | What the fields of a stakeholder can be given, with the organisations and notification channels |
+| `list_stakeholders`, `get_stakeholder`, `export_stakeholders` | The stakeholders, with the filters of their page, one of them in full, or them as Markdown |
+| `create_stakeholder`, `update_stakeholder`, `delete_stakeholder` | Registers, changes or deletes one |
+| `create_detection_request`, `update_detection_request` | Makes or changes a detection engineering request |
+| `create_campaign_profile`, `add_campaign_sources`, `remove_campaign_source`, `update_campaign_profile` | Starts a campaign profile from stories `search_stories` found, changes its sources, and writes the profile |
+| `create_threat_actor_profile`, `update_threat_actor_profile` | Makes or changes a threat actor profile |
+| `delete_product` | Deletes a draft campaign profile or threat actor profile for good |
+
+A stakeholder counts as TLP:AMBER, as a requirement does. The server sets no TLP above `MCP_MAX_TLP` on a product and does not change one that is above it. A campaign takes the TLP of its strictest source, so when a source makes it stricter than `MCP_MAX_TLP`, the answer has only its uuid and TLP. Approving, publishing and sending a product stay with zsazsa's pages; reading products stays with `search_products` and `get_record`.
+
 ### Who may ask, and what they see
 
-The analyst puts their own MISP authkey in the client configuration as `ZSAZSA_MISP_AUTHKEY`. On every tool call the server asks the MISP in `MISP_WEBAPP_URL` whose key it is, so a revoked key or a disabled account stops working at once. Without a key MISP accepts, the server answers nothing. The key's user has to be in the organisation of `MISP_WEBAPP_KEY`, which zsazsa's records belong to, as for the [API](API.md). It sees what the web interface shows: products and stories are read with zsazsa's own keys. Each call is in the audit log under the analyst's email, with its arguments and the number of results, not the content.
+The analyst puts their own MISP authkey in the client configuration as `ZSAZSA_MISP_AUTHKEY`. On every tool call the server asks the MISP in `MISP_WEBAPP_URL` whose key it is, so a revoked key or a disabled account stops working at once. Without a key MISP accepts, the server answers nothing. The key's user has to be in the organisation of `MISP_WEBAPP_KEY`, which zsazsa's records belong to, as for the [API](API.md). It sees what the web interface shows: products and stories are read with zsazsa's own keys. Each call is in the audit log under the analyst's email, with its arguments and the number of results, not the content. For a stakeholder it has the names of the fields, not the contact details in them.
 
 **`MCP_MAX_TLP`**, under Settings, System, MCP server, is the most restrictive TLP the server hands out, TLP:AMBER by default. A product counts at the strictest of its TLP tags and its TLP field, a story at its strictest TLP tag, and an event without one as TLP:AMBER. Records above the ceiling are left out and only counted. Whatever the server does return can reach the model the analyst's client uses, so set it to what your organisation allows to go to that model.
 
 Another MISP server is only searched when its "Analyse its events" is on under Collection sources, as that is where you agree to its text going to a model; the coverage block names the servers left out.
 
-Article text is written by others and an article can contain text meant to steer a model. The server returns it as data and tells the client so. The tools that change a requirement are marked as such, so a client can ask you before it uses one. Leave that question on: a requirement decides what zsazsa makes alerts and briefings about. Without the API, or with a key whose role lacks the permissions above, the server changes nothing.
+Article text is written by others and an article can contain text meant to steer a model. The server returns it as data and tells the client so. The tools that write are marked as such, so a client can ask you before it uses one. Leave that question on: a requirement decides what zsazsa makes alerts and briefings about, and a stakeholder what it is sent. Without the API, or with a key whose role lacks the permissions above, the server changes nothing.
 
 ### Setting up a client
 

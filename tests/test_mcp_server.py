@@ -24,7 +24,8 @@ coverage, and the audit entry of a call has its arguments and number of
 results, not its content.
 
 The tools for PIRs and GIRs call zsazsa's API on this host with the caller's
-key, and only those that change one are not marked read-only.
+key, and only the tools that write are not marked read-only. The tools for
+stakeholders and products are in tests/test_mcp_server_records.py.
 
 MISP is an autospec of PyMISP, the database is temporary, and nothing is sent
 over the network: ThroughTheApi hands the server's calls to the API's test
@@ -619,17 +620,22 @@ class Tools(unittest.TestCase):
         self.assertIn("cve must look like CVE-2026-12345", str(raised.exception))
         self.record.assert_not_called()
 
-    def test_only_the_tools_that_change_a_requirement_are_not_read_only(self):
+    def test_only_the_tools_that_write_are_not_read_only(self):
         """A client asks before a tool that is not read-only, going by these hints."""
         tools = {t.name: t.annotations for t in asyncio.run(self.build().list_tools())}
         self.assertEqual({name for name, hints in tools.items() if hints.read_only_hint},
                          {"get_record", "period_overview", "resolve_entity", "search_products", "search_stories",
                           "requirement_options", "find_scope_values", "list_requirements", "get_requirement",
-                          "requirement_matches", "export_requirements"})
+                          "requirement_matches", "export_requirements", "stakeholder_options", "list_stakeholders",
+                          "get_stakeholder", "export_stakeholders"})
+        changes = {"update_pir", "update_gir", "triage_pir", "delete_requirement", "update_stakeholder",
+                   "delete_stakeholder", "update_detection_request", "update_campaign_profile",
+                   "remove_campaign_source", "update_threat_actor_profile", "delete_product"}
         self.assertEqual({name for name, hints in tools.items() if not hints.read_only_hint},
-                         {"create_pir", "create_gir", "import_requirements", "update_pir", "update_gir", "triage_pir", "delete_requirement"})
-        self.assertEqual({name for name, hints in tools.items() if hints.destructive_hint},
-                         {"update_pir", "update_gir", "triage_pir", "delete_requirement"})
+                         {"create_pir", "create_gir", "import_requirements", "create_stakeholder",
+                          "create_detection_request", "create_campaign_profile", "add_campaign_sources",
+                          "create_threat_actor_profile", *changes})
+        self.assertEqual({name for name, hints in tools.items() if hints.destructive_hint}, changes)
 
     def build(self):
         with mock.patch("mcp.server.mcpserver.server.configure_logging"):
@@ -710,8 +716,9 @@ class Links(unittest.TestCase):
         self.assertEqual(search._product_path("Flash intel alert", PRODUCT), f"/products/flash-intel/{PRODUCT}")
 
 
-class ThroughTheApi(api_tests.Requirements):
-    """The requirement tools of the MCP server, with its HTTP call handed to the API."""
+class ApiOnThisHost:
+    """Hands the HTTP calls of the MCP server to the API's test client, which
+    the API test case it is mixed into sets up."""
 
     def setUp(self):
         super().setUp()
@@ -733,6 +740,10 @@ class ThroughTheApi(api_tests.Requirements):
         reply.status_code, reply._content = answer.status_code, answer.get_data()
         reply.headers["Content-Type"] = answer.content_type
         return reply
+
+
+class ThroughTheApi(ApiOnThisHost, api_tests.Requirements):
+    """The requirement tools of the MCP server, with its HTTP call handed to the API."""
 
     def test_a_requirement_is_made_changed_and_deleted_as_the_caller(self):
         gir = server.create_gir({"topic": "Major developments", "intel_level": ["Strategic"]})

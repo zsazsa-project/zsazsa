@@ -15,9 +15,10 @@
 - The API can read a daily briefing, flash intel alert or vulnerability advisory on its own, and list and read threat actor profiles, campaign profiles and indicator feeds. Its documentation shows the records in the order of the menu.
 - Campaign profiles can be created, changed and deleted via the API, and their sources added and removed.
 - Threat actor profiles can be created, changed and deleted via the API.
-- The API has a TLP limit under Settings > Connections > API, TLP:AMBER+STRICT by default. PIRs, GIRs and stakeholders count as TLP:AMBER, also for the MCP server's PIR and GIR tools.
+- The API has a TLP limit under Settings > Connections > API, TLP:AMBER+STRICT by default. PIRs, GIRs and stakeholders count as TLP:AMBER, also for the MCP server's tools for them.
 - A newsletter parser for the Kraven Security weekly post, *Triaging the Week*.
 - An MCP server, `run_mcp.py`, to search zsazsa's products and collected stories (#98). With the API on, it can also create and manage PIRs and GIRs. It requires the MISP authkey of a user in zsazsa's organisation, and is switched on and limited to a TLP under Settings, System, MCP server.
+- The MCP server can manage stakeholders, and make and change drafts of detection engineering requests, campaign profiles and threat actor profiles, through the API.
 - The Docker setup can install a second zsazsa on the same host, under a project name of its own.
 - Campaign profiles: articles and MISP events about the same activity brought together from Data collection, with context, indicators, vulnerabilities and a timeline. Includes an assessment with AI.
 - A source can be added to more than one threat landscape report (#95).
