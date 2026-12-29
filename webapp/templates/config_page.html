@@ -350,7 +350,7 @@
                 {% for anchor, label, what, on, state, icon, logo in (
                      ('connections-misp', 'MISP webapp store', 'Its records and products', webapp_set, 'Set up' if webapp_set else 'Not set up', '', misp_logo),
                      ('connections-rulezet', 'Rulezet', 'Public detection rules', rulezet_on, 'On' if rulezet_on else 'Off', 'fas fa-shield-halved', ''),
-                     ('connections-api', 'API', 'For other tools to work with zsazsa', cfg.API_ENABLED, 'On' if cfg.API_ENABLED else 'Off', 'fas fa-code', ''),
+                     ('connections-api', 'API', 'For other tools to work with zsazsa', cfg.API_ENABLED, ('On, up to TLP:' ~ (cfg.API_MAX_TLP | upper)) if cfg.API_ENABLED else 'Off', 'fas fa-code', ''),
                      ('connections-assets', 'Asset database', 'What the advisories check', cfg.ASSET_INVENTORY_ENABLED, 'On' if cfg.ASSET_INVENTORY_ENABLED else 'Off', 'fas fa-boxes-stacked', '')) %}
                 <div class="col-md-4">{{ settings_tile(anchor, label, what, state, on, icon, logo) }}</div>
                 {% endfor %}
@@ -417,10 +417,21 @@
               {{ header_switch('API_ENABLED', 'Enabled') }}
             </div>
             <div class="card-body">
-              <p class="small mb-0">For other tools, such as Rulezet, to work with zsazsa under <code>/api/v1</code>. A tool
+              <p class="small">For other tools, such as Rulezet, to work with zsazsa under <code>/api/v1</code>. A tool
                 signs in with the MISP API key of its own user, who has to be in the same organisation as the key above.
                 {% if cfg.API_ENABLED %}Its <a href="{{ url_for('api_v1.docs') }}" target="_blank" rel="noopener">documentation</a>
                 lets you try it out.{% else %}Switched on, it has a page of documentation to try it out.{% endif %}</p>
+              <label class="form-label" for="api-max-tlp">Most restrictive TLP the API hands out</label>
+              <select name="API_MAX_TLP" id="api-max-tlp" class="form-select">
+                {% for level in tlp_levels %}
+                <option value="{{ level }}" {{ 'selected' if cfg.API_MAX_TLP == level }}>TLP:{{ level | upper }}{{ ' (default)' if level == 'amber+strict' }}</option>
+                {% endfor %}
+              </select>
+              <div class="form-text">
+                Products and collected events above this level are left out of its answers and only counted. PIRs, GIRs
+                and stakeholders have no TLP and count as TLP:AMBER, so below that the API refuses them, and so do the
+                MCP server's PIR and GIR tools, which go through the API.
+              </div>
             </div>
           </div>
 
@@ -1022,7 +1033,8 @@
               </select>
               <div class="form-text">
                 The MCP server (<code>run_mcp.py</code>) lets an analyst's AI client search zsazsa's products and
-                collected stories and, with the API on under Connections, manage PIRs and GIRs. Switched off, it
+                collected stories and, with the API on under Connections, manage PIRs and GIRs. Those go through the
+                API, so they also need its TLP limit at TLP:AMBER or above. Switched off, it
                 refuses every question, also from a client that is already connected. Records above this level are
                 left out of its answers and only counted. Whatever it does return can reach the model the analyst's
                 client uses, so set this to what your organisation allows to go to that model. An event without a TLP

@@ -2540,12 +2540,8 @@ def _indicator_feed_ns(event):
     )
 
 
-def list_indicator_feeds():
-    misp = _misp()
-    events = _search_all(misp, tags=[config.TAG_INDICATOR_FEED], pythonify=True)
-    if not events or isinstance(events, dict):
-        return []
-    result = [_indicator_feed_ns(e) for e in events]
+def list_indicator_feeds(strict=False):
+    result = [_indicator_feed_ns(e) for e in _tagged_events(config.TAG_INDICATOR_FEED, strict)]
     result.sort(key=lambda f: f.name.lower())
     return result
 
@@ -2788,12 +2784,8 @@ def _tap_ns(event):
     )
 
 
-def list_threat_actor_profiles(status=None):
-    misp = _misp()
-    events = _search_all(misp, tags=[config.TAG_THREAT_ACTOR_PROFILE], pythonify=True)
-    if not events or isinstance(events, dict):
-        return []
-    result = [_tap_ns(e) for e in events]
+def list_threat_actor_profiles(status=None, strict=False):
+    result = [_tap_ns(e) for e in _tagged_events(config.TAG_THREAT_ACTOR_PROFILE, strict)]
     if status:
         result = [t for t in result if t.status == status]
     result.sort(key=lambda t: t.tap_id)
@@ -7327,19 +7319,23 @@ def update_der(uuid, data):
     return uuid, der.der_id
 
 
-def change_der(uuid, changes, refuse_published=False):
+def change_der(uuid, changes, refuse_published=False, hidden=None):
     """Change the fields in ``changes`` and keep what the others have stored.
 
     The request is read here, right before it is written, so that a review
     made since the caller last saw it is not written over. Returns the request
     as MISP has it afterwards, or None when there is no such request. With
-    ``refuse_published``, a published request raises ValueError.
+    ``refuse_published``, a published request raises ValueError. ``hidden``
+    says whether the caller may not see the request, which is then read as
+    there being none.
     """
     with _der_write_lock:
         event = _zsazsa_event(uuid, "zsazsa-detection-eng-request", config.TAG_DETECTION_ENG)
         if event is None:
             return None
         der = _der_ns(event)
+        if hidden and hidden(der):
+            return None
         if refuse_published and der.review_state == DER_REVIEW_APPROVED:
             raise ValueError(f"{der.der_id} is published and can no longer be changed.")
         if not changes:

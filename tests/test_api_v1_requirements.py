@@ -362,6 +362,15 @@ class ScopeItems(Requirements):
         preview.assert_called_once_with(["Ransomware"], timeframe_hours=48)
         self.assertEqual((body["matches"], body["total"]), ([match], 1))
 
+    def test_a_match_above_the_tlp_the_api_hands_out_is_left_out_and_counted(self):
+        uuid_ = self.stored_as(threat_types=["Ransomware"])
+        matches = [{"uuid": UNKNOWN, "info": "Ransomware", "tlp": tlp, "matched_terms": ["Ransomware"], "score": 1}
+                   for tlp in ("amber", "red")]
+        with mock.patch.object(misp_store, "preview_scope_matches", return_value=matches):
+            body = self.api("GET", f"/pirs/{uuid_}/scope-matches").get_json()
+        self.assertEqual(([m["tlp"] for m in body["matches"]], body["total"], body["withheld_above_tlp"]),
+                         (["amber"], 1, 1))
+
 
 class Triage(Requirements):
     def triage(self, uuid_, **body):

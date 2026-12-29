@@ -3,59 +3,74 @@
   "info": {
     "title": "zsazsa API",
     "version": "1",
-    "description": "For other tools to work with zsazsa's records. Sign in with the MISP API key of a user of your own, in the same organisation as the key zsazsa stores its records with: select Authorize and paste the key. Every MISP call made for you uses that key, so MISP decides what you may see and change. To create, change or delete, the key's role needs Add, Modify Org and Tagger, and the key must not be read-only."
+    "description": "For other tools to work with zsazsa's records. Sign in with the MISP API key of a user of your own, in the same organisation as the key zsazsa stores its records with: select Authorize and paste the key. Every MISP call made for you uses that key, so MISP decides what you may see and change. To create, change or delete, the key's role needs Add, Modify Org and Tagger, and the key must not be read-only. Records above the TLP the API hands out, set under Settings, are left out; PIRs, GIRs and stakeholders count as TLP:AMBER."
   },
   "servers": [{"url": "/api/v1"}],
   "security": [{"mispKey": []}],
   "tags": [
-    {"name": "Detection engineering requests", "description": "A request to the detection engineers to write a detection. Approving, publishing and delivering one, its engineering status, its source events and its linked PIR stay with zsazsa's pages."},
-    {"name": "Flash intel alerts", "description": "Listed only, for now."},
-    {"name": "Vulnerability advisories", "description": "Listed only, for now."},
-    {"name": "Daily threat briefings", "description": "Listed only, for now."},
+    {"name": "Stakeholders", "description": "Who zsazsa's products are for, as their list and form in zsazsa have them."},
     {"name": "PIRs", "description": "Priority intelligence requirements, with everything their pages in zsazsa do."},
     {"name": "GIRs", "description": "General intelligence requirements, with everything their pages in zsazsa do."},
-    {"name": "Stakeholders", "description": "Who zsazsa's products are for, as their list and form in zsazsa have them."}
+    {"name": "Daily threat briefings", "description": "Listed and read one by one."},
+    {"name": "Flash intel alerts", "description": "Listed and read one by one."},
+    {"name": "Vulnerability advisories", "description": "Listed and read one by one."},
+    {"name": "Threat actor profiles", "description": "Listed and read one by one."},
+    {"name": "Campaign profiles", "description": "Listed and read one by one."},
+    {"name": "Indicator feeds", "description": "Listed and read one by one, without the token of the public URL."},
+    {"name": "Detection engineering requests", "description": "A request to the detection engineers to write a detection. Approving, publishing and delivering one, its engineering status, its source events and its linked PIR stay with zsazsa's pages."}
   ],
   "paths": {
-    "/detection-engineering/requests": {
+    "/stakeholders": {
       "get": {
-        "tags": ["Detection engineering requests"],
-        "summary": "List requests, newest first",
-        "operationId": "listDetectionEngineeringRequests",
+        "tags": ["Stakeholders"],
+        "summary": "List stakeholders",
+        "operationId": "listStakeholders",
         "parameters": [
-          {"name": "review_state", "in": "query", "schema": {"type": "string", "enum": ["draft", "pending-review", "approved", "rejected"]}},
-          {"name": "status", "in": "query", "schema": {"type": "string", "enum": ["Pending", "In Dev", "In Test", "Active", "Retired"]}},
-          {"name": "priority", "in": "query", "schema": {"type": "string", "enum": ["Low", "Medium", "High", "Critical"]}},
-          {"name": "tlp", "in": "query", "schema": {"type": "string", "enum": ["clear", "green", "amber", "amber+strict", "red"]}},
-          {"name": "audience", "in": "query", "description": "A stakeholder role the request is for.", "schema": {"type": "string", "enum": ["SOC", "Incident Response", "Cyber Threat Intelligence", "Threat Hunting", "Detection Engineering", "Vulnerability Management", "Third Party Risk Management", "IT Security", "CISO / Leadership", "Other"]}},
+          {"name": "type", "in": "query", "schema": {"type": "string", "enum": ["Internal", "External"]}},
+          {"name": "role", "in": "query", "description": "One of the roles, or a role a stakeholder has from an older version of zsazsa.", "schema": {"type": "string"}},
+          {"name": "organization", "in": "query", "description": "The UUID of an organisation.", "schema": {"type": "string"}},
+          {"name": "product", "in": "query", "description": "A product type they are subscribed to.", "schema": {"type": "string"}},
+          {"name": "sort", "in": "query", "description": "By name unless given.", "schema": {"type": "string", "enum": ["name", "role"]}},
+          {"name": "dir", "in": "query", "schema": {"type": "string", "enum": ["asc", "desc"]}},
           {"name": "page", "in": "query", "schema": {"type": "integer", "minimum": 1, "default": 1}},
           {"name": "limit", "in": "query", "description": "100 at most.", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 100}}
         ],
         "responses": {
-          "200": {"description": "A page of requests", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RequestList"}}}},
+          "200": {"description": "A page of stakeholders", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StakeholderList"}}}},
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
-          "422": {"$ref": "#/components/responses/Unprocessable"},
-          "503": {"$ref": "#/components/responses/Unavailable"}
+          "503": {"$ref": "#/components/responses/Unavailable"},
+          "422": {"$ref": "#/components/responses/Unprocessable"}
         }
       },
       "post": {
-        "tags": ["Detection engineering requests"],
-        "summary": "Create a request",
+        "tags": ["Stakeholders"],
+        "summary": "Create a stakeholder",
         "description": "A field not listed is refused.",
-        "operationId": "createDetectionEngineeringRequest",
+        "operationId": "createStakeholder",
         "requestBody": {
           "required": true,
-          "content": {"application/json": {
-            "schema": {"$ref": "#/components/schemas/NewRequest"},
-            "example": {"title": "Detect PAN-OS GlobalProtect exploitation", "technique": ["T1190"], "cve_ids": ["CVE-2024-3400"], "hypothesis": "A GlobalProtect session is followed by a shell spawned by the gateway.", "priority": "High", "audience": ["Detection Engineering"], "review_state": "draft"}
-          }}
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/NewStakeholder"},
+              "example": {
+                "name": "SOC lead",
+                "stakeholder_type": "Internal",
+                "role": "SOC",
+                "contacts": [{"type": "Email", "value": "soc@example.org"}],
+                "tlp_clearance": "amber",
+                "subscriptions": {"Flash intel alert": "after-approval", "Daily threat briefing": "after-approval"},
+                "influence": 7,
+                "interest": 8
+              }
+            }
+          }
         },
         "responses": {
           "201": {
-            "description": "Created. When MISP could not read it back, the body has only uuid and der_id.",
-            "headers": {"Location": {"description": "The new request", "schema": {"type": "string"}}},
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Request"}}}
+            "description": "Created. When MISP could not read it back, the body has only uuid and name.",
+            "headers": {"Location": {"description": "The new stakeholder", "schema": {"type": "string"}}},
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Stakeholder"}}}
           },
           "400": {"$ref": "#/components/responses/BadRequest"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
@@ -66,16 +81,58 @@
         }
       }
     },
-    "/detection-engineering/requests/{uuid}": {
+    "/stakeholders/markdown": {
+      "get": {
+        "tags": ["Stakeholders"],
+        "summary": "Export stakeholders as Markdown",
+        "description": "The export of the stakeholder page, with the PIRs and GIRs each owns. The filters and sort are those of the list; there are no pages.",
+        "operationId": "exportStakeholders",
+        "parameters": [
+          {"name": "type", "in": "query", "schema": {"type": "string", "enum": ["Internal", "External"]}},
+          {"name": "role", "in": "query", "description": "One of the roles, or a role a stakeholder has from an older version of zsazsa.", "schema": {"type": "string"}},
+          {"name": "organization", "in": "query", "description": "The UUID of an organisation.", "schema": {"type": "string"}},
+          {"name": "product", "in": "query", "description": "A product type they are subscribed to.", "schema": {"type": "string"}},
+          {"name": "sort", "in": "query", "description": "By name unless given.", "schema": {"type": "string", "enum": ["name", "role"]}},
+          {"name": "dir", "in": "query", "schema": {"type": "string", "enum": ["asc", "desc"]}}
+        ],
+        "responses": {
+          "200": {"description": "The stakeholders", "content": {"text/markdown": {"schema": {"type": "string"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "503": {"$ref": "#/components/responses/Unavailable"},
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/stakeholders/options": {
+      "get": {
+        "tags": ["Stakeholders"],
+        "summary": "What the fields of a stakeholder can be given",
+        "operationId": "getStakeholderOptions",
+        "responses": {
+          "200": {"description": "The choices", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StakeholderOptions"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/stakeholders/{uuid}": {
       "parameters": [
-        {"name": "uuid", "in": "path", "required": true, "description": "Anything but a UUID is a 404, MISP's numeric event id included.", "schema": {"type": "string", "format": "uuid"}}
+        {
+          "name": "uuid",
+          "in": "path",
+          "required": true,
+          "description": "Anything but a UUID is a 404, MISP's numeric event id included.",
+          "schema": {"type": "string", "format": "uuid"}
+        }
       ],
       "get": {
-        "tags": ["Detection engineering requests"],
-        "summary": "Read a request",
-        "operationId": "getDetectionEngineeringRequest",
+        "tags": ["Stakeholders"],
+        "summary": "Read a stakeholder",
+        "operationId": "getStakeholder",
         "responses": {
-          "200": {"description": "The request", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Request"}}}},
+          "200": {"description": "The stakeholder", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Stakeholder"}}}},
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "404": {"$ref": "#/components/responses/NotFound"},
@@ -83,89 +140,57 @@
         }
       },
       "patch": {
-        "tags": ["Detection engineering requests"],
-        "summary": "Change a request",
-        "description": "Changes the fields given and keeps the others; an empty object changes nothing. A field not listed is refused, and a published request cannot be changed.",
-        "operationId": "updateDetectionEngineeringRequest",
-        "requestBody": {
-          "required": true,
-          "content": {"application/json": {
-            "schema": {"$ref": "#/components/schemas/RequestChanges"},
-            "example": {"priority": "Critical", "review_state": "pending-review"}
-          }}
-        },
+        "tags": ["Stakeholders"],
+        "summary": "Change a stakeholder",
+        "description": "Changes the fields given and keeps the others; an empty object changes nothing. A list or the subscriptions replace what is stored.",
+        "operationId": "updateStakeholder",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StakeholderFields"}, "example": {"tlp_clearance": "amber+strict"}}}},
         "responses": {
-          "200": {"description": "The request as it is now", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Request"}}}},
+          "200": {"description": "The stakeholder as it is now", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Stakeholder"}}}},
           "400": {"$ref": "#/components/responses/BadRequest"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "404": {"$ref": "#/components/responses/NotFound"},
-          "409": {"$ref": "#/components/responses/Conflict"},
           "422": {"$ref": "#/components/responses/Unprocessable"},
+          "502": {"$ref": "#/components/responses/NotTaken"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "delete": {
+        "tags": ["Stakeholders"],
+        "summary": "Delete a stakeholder",
+        "description": "Refused while it owns a PIR, GIR or RFI. MISP cannot bring it back.",
+        "operationId": "deleteStakeholder",
+        "responses": {
+          "204": {"description": "Deleted"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
           "502": {"$ref": "#/components/responses/NotTaken"},
           "503": {"$ref": "#/components/responses/Unavailable"}
         }
       }
     },
-    "/flash-intel-alerts": {
-      "get": {
-        "tags": ["Flash intel alerts"],
-        "summary": "List alerts, newest first",
-        "operationId": "listFlashIntelAlerts",
-        "parameters": [
-          {"name": "review_state", "in": "query", "schema": {"type": "string", "enum": ["draft", "pending-review", "approved", "rejected"]}},
-          {"name": "tlp", "in": "query", "schema": {"type": "string", "enum": ["clear", "green", "amber", "amber+strict", "red"]}},
-          {"name": "audience", "in": "query", "description": "A stakeholder role the alert is for.", "schema": {"type": "string", "enum": ["SOC", "Incident Response", "Cyber Threat Intelligence", "Threat Hunting", "Detection Engineering", "Vulnerability Management", "Third Party Risk Management", "IT Security", "CISO / Leadership", "Other"]}},
-          {"name": "page", "in": "query", "schema": {"type": "integer", "minimum": 1, "default": 1}},
-          {"name": "limit", "in": "query", "description": "100 at most.", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 100}}
-        ],
-        "responses": {
-          "200": {"description": "A page of alerts", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AlertList"}}}},
-          "401": {"$ref": "#/components/responses/Unauthorized"},
-          "403": {"$ref": "#/components/responses/Forbidden"},
-          "422": {"$ref": "#/components/responses/Unprocessable"},
-          "503": {"$ref": "#/components/responses/Unavailable"}
+    "/stakeholders/{uuid}/markdown": {
+      "parameters": [
+        {
+          "name": "uuid",
+          "in": "path",
+          "required": true,
+          "description": "Anything but a UUID is a 404, MISP's numeric event id included.",
+          "schema": {"type": "string", "format": "uuid"}
         }
-      }
-    },
-    "/vulnerability-advisories": {
+      ],
       "get": {
-        "tags": ["Vulnerability advisories"],
-        "summary": "List advisories, newest first",
-        "operationId": "listVulnerabilityAdvisories",
-        "parameters": [
-          {"name": "review_state", "in": "query", "schema": {"type": "string", "enum": ["draft", "pending-review", "approved", "rejected"]}},
-          {"name": "exploitation", "in": "query", "description": "How exploited the vulnerability is, as the list in zsazsa shows it.", "schema": {"type": "string", "enum": ["Active", "KEV listed", "Weaponised", "PoC public", "None known", "Unknown"]}},
-          {"name": "tlp", "in": "query", "schema": {"type": "string", "enum": ["clear", "green", "amber", "amber+strict", "red"]}},
-          {"name": "audience", "in": "query", "description": "A stakeholder role the advisory is for.", "schema": {"type": "string", "enum": ["SOC", "Incident Response", "Cyber Threat Intelligence", "Threat Hunting", "Detection Engineering", "Vulnerability Management", "Third Party Risk Management", "IT Security", "CISO / Leadership", "Other"]}},
-          {"name": "page", "in": "query", "schema": {"type": "integer", "minimum": 1, "default": 1}},
-          {"name": "limit", "in": "query", "description": "100 at most.", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 100}}
-        ],
+        "tags": ["Stakeholders"],
+        "summary": "Export one stakeholder as Markdown",
+        "operationId": "exportStakeholder",
         "responses": {
-          "200": {"description": "A page of advisories", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AdvisoryList"}}}},
+          "200": {"description": "The stakeholder", "content": {"text/markdown": {"schema": {"type": "string"}}}},
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
-          "422": {"$ref": "#/components/responses/Unprocessable"},
-          "503": {"$ref": "#/components/responses/Unavailable"}
-        }
-      }
-    },
-    "/daily-briefings": {
-      "get": {
-        "tags": ["Daily threat briefings"],
-        "summary": "List briefings, newest first",
-        "operationId": "listDailyBriefings",
-        "parameters": [
-          {"name": "review_state", "in": "query", "schema": {"type": "string", "enum": ["draft", "published", "rejected"]}},
-          {"name": "tlp", "in": "query", "schema": {"type": "string", "enum": ["clear", "green", "amber", "amber+strict", "red"]}},
-          {"name": "page", "in": "query", "schema": {"type": "integer", "minimum": 1, "default": 1}},
-          {"name": "limit", "in": "query", "description": "100 at most.", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 100}}
-        ],
-        "responses": {
-          "200": {"description": "A page of briefings", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/BriefingList"}}}},
-          "401": {"$ref": "#/components/responses/Unauthorized"},
-          "403": {"$ref": "#/components/responses/Forbidden"},
-          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "404": {"$ref": "#/components/responses/NotFound"},
           "503": {"$ref": "#/components/responses/Unavailable"}
         }
       }
@@ -901,57 +926,274 @@
         }
       }
     },
-    "/stakeholders": {
+    "/daily-briefings": {
       "get": {
-        "tags": ["Stakeholders"],
-        "summary": "List stakeholders",
-        "operationId": "listStakeholders",
+        "tags": ["Daily threat briefings"],
+        "summary": "List briefings, newest first",
+        "operationId": "listDailyBriefings",
         "parameters": [
-          {"name": "type", "in": "query", "schema": {"type": "string", "enum": ["Internal", "External"]}},
-          {"name": "role", "in": "query", "description": "One of the roles, or a role a stakeholder has from an older version of zsazsa.", "schema": {"type": "string"}},
-          {"name": "organization", "in": "query", "description": "The UUID of an organisation.", "schema": {"type": "string"}},
-          {"name": "product", "in": "query", "description": "A product type they are subscribed to.", "schema": {"type": "string"}},
-          {"name": "sort", "in": "query", "description": "By name unless given.", "schema": {"type": "string", "enum": ["name", "role"]}},
-          {"name": "dir", "in": "query", "schema": {"type": "string", "enum": ["asc", "desc"]}},
+          {"name": "review_state", "in": "query", "schema": {"type": "string", "enum": ["draft", "published", "rejected"]}},
+          {"name": "tlp", "in": "query", "schema": {"type": "string", "enum": ["clear", "green", "amber", "amber+strict", "red"]}},
           {"name": "page", "in": "query", "schema": {"type": "integer", "minimum": 1, "default": 1}},
           {"name": "limit", "in": "query", "description": "100 at most.", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 100}}
         ],
         "responses": {
-          "200": {"description": "A page of stakeholders", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StakeholderList"}}}},
+          "200": {"description": "A page of briefings", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/BriefingList"}}}},
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
-          "503": {"$ref": "#/components/responses/Unavailable"},
-          "422": {"$ref": "#/components/responses/Unprocessable"}
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/daily-briefings/{uuid}": {
+      "parameters": [
+        {"name": "uuid", "in": "path", "required": true, "description": "Anything but a UUID is a 404, MISP's numeric event id included.", "schema": {"type": "string", "format": "uuid"}}
+      ],
+      "get": {
+        "tags": ["Daily threat briefings"],
+        "summary": "Read a briefing",
+        "operationId": "getDailyBriefing",
+        "responses": {
+          "200": {"description": "The briefing, with its stories", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Briefing"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/flash-intel-alerts": {
+      "get": {
+        "tags": ["Flash intel alerts"],
+        "summary": "List alerts, newest first",
+        "operationId": "listFlashIntelAlerts",
+        "parameters": [
+          {"name": "review_state", "in": "query", "schema": {"type": "string", "enum": ["draft", "pending-review", "approved", "rejected"]}},
+          {"name": "tlp", "in": "query", "schema": {"type": "string", "enum": ["clear", "green", "amber", "amber+strict", "red"]}},
+          {"name": "audience", "in": "query", "description": "A stakeholder role the alert is for.", "schema": {"type": "string", "enum": ["SOC", "Incident Response", "Cyber Threat Intelligence", "Threat Hunting", "Detection Engineering", "Vulnerability Management", "Third Party Risk Management", "IT Security", "CISO / Leadership", "Other"]}},
+          {"name": "page", "in": "query", "schema": {"type": "integer", "minimum": 1, "default": 1}},
+          {"name": "limit", "in": "query", "description": "100 at most.", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 100}}
+        ],
+        "responses": {
+          "200": {"description": "A page of alerts", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AlertList"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/flash-intel-alerts/{uuid}": {
+      "parameters": [
+        {"name": "uuid", "in": "path", "required": true, "description": "Anything but a UUID is a 404, MISP's numeric event id included.", "schema": {"type": "string", "format": "uuid"}}
+      ],
+      "get": {
+        "tags": ["Flash intel alerts"],
+        "summary": "Read an alert",
+        "operationId": "getFlashIntelAlert",
+        "responses": {
+          "200": {"description": "The alert", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Alert"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/vulnerability-advisories": {
+      "get": {
+        "tags": ["Vulnerability advisories"],
+        "summary": "List advisories, newest first",
+        "operationId": "listVulnerabilityAdvisories",
+        "parameters": [
+          {"name": "review_state", "in": "query", "schema": {"type": "string", "enum": ["draft", "pending-review", "approved", "rejected"]}},
+          {"name": "exploitation", "in": "query", "description": "How exploited the vulnerability is, as the list in zsazsa shows it.", "schema": {"type": "string", "enum": ["Active", "KEV listed", "Weaponised", "PoC public", "None known", "Unknown"]}},
+          {"name": "tlp", "in": "query", "schema": {"type": "string", "enum": ["clear", "green", "amber", "amber+strict", "red"]}},
+          {"name": "audience", "in": "query", "description": "A stakeholder role the advisory is for.", "schema": {"type": "string", "enum": ["SOC", "Incident Response", "Cyber Threat Intelligence", "Threat Hunting", "Detection Engineering", "Vulnerability Management", "Third Party Risk Management", "IT Security", "CISO / Leadership", "Other"]}},
+          {"name": "page", "in": "query", "schema": {"type": "integer", "minimum": 1, "default": 1}},
+          {"name": "limit", "in": "query", "description": "100 at most.", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 100}}
+        ],
+        "responses": {
+          "200": {"description": "A page of advisories", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AdvisoryList"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/vulnerability-advisories/{uuid}": {
+      "parameters": [
+        {"name": "uuid", "in": "path", "required": true, "description": "Anything but a UUID is a 404, MISP's numeric event id included.", "schema": {"type": "string", "format": "uuid"}}
+      ],
+      "get": {
+        "tags": ["Vulnerability advisories"],
+        "summary": "Read an advisory",
+        "operationId": "getVulnerabilityAdvisory",
+        "responses": {
+          "200": {"description": "The advisory", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Advisory"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/threat-actor-profiles": {
+      "get": {
+        "tags": ["Threat actor profiles"],
+        "summary": "List profiles, by their id",
+        "operationId": "listThreatActorProfiles",
+        "parameters": [
+          {"name": "status", "in": "query", "schema": {"type": "string", "enum": ["Draft", "Published"]}},
+          {"name": "tlp", "in": "query", "schema": {"type": "string", "enum": ["clear", "green", "amber", "amber+strict", "red"]}},
+          {"name": "audience", "in": "query", "description": "A stakeholder role the profile is for.", "schema": {"type": "string", "enum": ["SOC", "Incident Response", "Cyber Threat Intelligence", "Threat Hunting", "Detection Engineering", "Vulnerability Management", "Third Party Risk Management", "IT Security", "CISO / Leadership", "Other"]}},
+          {"name": "page", "in": "query", "schema": {"type": "integer", "minimum": 1, "default": 1}},
+          {"name": "limit", "in": "query", "description": "100 at most.", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 100}}
+        ],
+        "responses": {
+          "200": {"description": "A page of profiles", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ThreatActorProfileList"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/threat-actor-profiles/{uuid}": {
+      "parameters": [
+        {"name": "uuid", "in": "path", "required": true, "description": "Anything but a UUID is a 404, MISP's numeric event id included.", "schema": {"type": "string", "format": "uuid"}}
+      ],
+      "get": {
+        "tags": ["Threat actor profiles"],
+        "summary": "Read a profile",
+        "operationId": "getThreatActorProfile",
+        "responses": {
+          "200": {"description": "The profile, with its notes", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ThreatActorProfile"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/campaign-profiles": {
+      "get": {
+        "tags": ["Campaign profiles"],
+        "summary": "List profiles, newest first",
+        "operationId": "listCampaignProfiles",
+        "parameters": [
+          {"name": "review_state", "in": "query", "schema": {"type": "string", "enum": ["draft", "pending-review", "approved", "rejected"]}},
+          {"name": "status", "in": "query", "description": "What the campaign itself is doing.", "schema": {"type": "string", "enum": ["active", "dormant", "concluded"]}},
+          {"name": "tlp", "in": "query", "schema": {"type": "string", "enum": ["clear", "green", "amber", "amber+strict", "red"]}},
+          {"name": "audience", "in": "query", "description": "A stakeholder role the profile is for.", "schema": {"type": "string", "enum": ["SOC", "Incident Response", "Cyber Threat Intelligence", "Threat Hunting", "Detection Engineering", "Vulnerability Management", "Third Party Risk Management", "IT Security", "CISO / Leadership", "Other"]}},
+          {"name": "page", "in": "query", "schema": {"type": "integer", "minimum": 1, "default": 1}},
+          {"name": "limit", "in": "query", "description": "100 at most.", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 100}}
+        ],
+        "responses": {
+          "200": {"description": "A page of profiles", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CampaignList"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/campaign-profiles/{uuid}": {
+      "parameters": [
+        {"name": "uuid", "in": "path", "required": true, "description": "Anything but a UUID is a 404, MISP's numeric event id included.", "schema": {"type": "string", "format": "uuid"}}
+      ],
+      "get": {
+        "tags": ["Campaign profiles"],
+        "summary": "Read a profile",
+        "operationId": "getCampaignProfile",
+        "responses": {
+          "200": {"description": "The profile, with its sources and indicators", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Campaign"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/indicator-feeds": {
+      "get": {
+        "tags": ["Indicator feeds"],
+        "summary": "List feeds, by name",
+        "operationId": "listIndicatorFeeds",
+        "parameters": [
+          {"name": "caching", "in": "query", "schema": {"type": "string", "enum": ["Not cached", "Hourly", "Daily", "Weekly"]}},
+          {"name": "tlp", "in": "query", "schema": {"type": "string", "enum": ["clear", "green", "amber", "amber+strict", "red"]}},
+          {"name": "audience", "in": "query", "description": "A stakeholder role the feed is for.", "schema": {"type": "string", "enum": ["SOC", "Incident Response", "Cyber Threat Intelligence", "Threat Hunting", "Detection Engineering", "Vulnerability Management", "Third Party Risk Management", "IT Security", "CISO / Leadership", "Other"]}},
+          {"name": "page", "in": "query", "schema": {"type": "integer", "minimum": 1, "default": 1}},
+          {"name": "limit", "in": "query", "description": "100 at most.", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 100}}
+        ],
+        "responses": {
+          "200": {"description": "A page of feeds", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IndicatorFeedList"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/indicator-feeds/{uuid}": {
+      "parameters": [
+        {"name": "uuid", "in": "path", "required": true, "description": "Anything but a UUID is a 404, MISP's numeric event id included.", "schema": {"type": "string", "format": "uuid"}}
+      ],
+      "get": {
+        "tags": ["Indicator feeds"],
+        "summary": "Read a feed",
+        "operationId": "getIndicatorFeed",
+        "responses": {
+          "200": {"description": "The feed, with its query", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/IndicatorFeed"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/detection-engineering/requests": {
+      "get": {
+        "tags": ["Detection engineering requests"],
+        "summary": "List requests, newest first",
+        "operationId": "listDetectionEngineeringRequests",
+        "parameters": [
+          {"name": "review_state", "in": "query", "schema": {"type": "string", "enum": ["draft", "pending-review", "approved", "rejected"]}},
+          {"name": "status", "in": "query", "schema": {"type": "string", "enum": ["Pending", "In Dev", "In Test", "Active", "Retired"]}},
+          {"name": "priority", "in": "query", "schema": {"type": "string", "enum": ["Low", "Medium", "High", "Critical"]}},
+          {"name": "tlp", "in": "query", "schema": {"type": "string", "enum": ["clear", "green", "amber", "amber+strict", "red"]}},
+          {"name": "audience", "in": "query", "description": "A stakeholder role the request is for.", "schema": {"type": "string", "enum": ["SOC", "Incident Response", "Cyber Threat Intelligence", "Threat Hunting", "Detection Engineering", "Vulnerability Management", "Third Party Risk Management", "IT Security", "CISO / Leadership", "Other"]}},
+          {"name": "page", "in": "query", "schema": {"type": "integer", "minimum": 1, "default": 1}},
+          {"name": "limit", "in": "query", "description": "100 at most.", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 100}}
+        ],
+        "responses": {
+          "200": {"description": "A page of requests", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RequestList"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "422": {"$ref": "#/components/responses/Unprocessable"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
         }
       },
       "post": {
-        "tags": ["Stakeholders"],
-        "summary": "Create a stakeholder",
+        "tags": ["Detection engineering requests"],
+        "summary": "Create a request",
         "description": "A field not listed is refused.",
-        "operationId": "createStakeholder",
+        "operationId": "createDetectionEngineeringRequest",
         "requestBody": {
           "required": true,
-          "content": {
-            "application/json": {
-              "schema": {"$ref": "#/components/schemas/NewStakeholder"},
-              "example": {
-                "name": "SOC lead",
-                "stakeholder_type": "Internal",
-                "role": "SOC",
-                "contacts": [{"type": "Email", "value": "soc@example.org"}],
-                "tlp_clearance": "amber",
-                "subscriptions": {"Flash intel alert": "after-approval", "Daily threat briefing": "after-approval"},
-                "influence": 7,
-                "interest": 8
-              }
-            }
-          }
+          "content": {"application/json": {
+            "schema": {"$ref": "#/components/schemas/NewRequest"},
+            "example": {"title": "Detect PAN-OS GlobalProtect exploitation", "technique": ["T1190"], "cve_ids": ["CVE-2024-3400"], "hypothesis": "A GlobalProtect session is followed by a shell spawned by the gateway.", "priority": "High", "audience": ["Detection Engineering"], "review_state": "draft"}
+          }}
         },
         "responses": {
           "201": {
-            "description": "Created. When MISP could not read it back, the body has only uuid and name.",
-            "headers": {"Location": {"description": "The new stakeholder", "schema": {"type": "string"}}},
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Stakeholder"}}}
+            "description": "Created. When MISP could not read it back, the body has only uuid and der_id.",
+            "headers": {"Location": {"description": "The new request", "schema": {"type": "string"}}},
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Request"}}}
           },
           "400": {"$ref": "#/components/responses/BadRequest"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
@@ -962,58 +1204,16 @@
         }
       }
     },
-    "/stakeholders/markdown": {
-      "get": {
-        "tags": ["Stakeholders"],
-        "summary": "Export stakeholders as Markdown",
-        "description": "The export of the stakeholder page, with the PIRs and GIRs each owns. The filters and sort are those of the list; there are no pages.",
-        "operationId": "exportStakeholders",
-        "parameters": [
-          {"name": "type", "in": "query", "schema": {"type": "string", "enum": ["Internal", "External"]}},
-          {"name": "role", "in": "query", "description": "One of the roles, or a role a stakeholder has from an older version of zsazsa.", "schema": {"type": "string"}},
-          {"name": "organization", "in": "query", "description": "The UUID of an organisation.", "schema": {"type": "string"}},
-          {"name": "product", "in": "query", "description": "A product type they are subscribed to.", "schema": {"type": "string"}},
-          {"name": "sort", "in": "query", "description": "By name unless given.", "schema": {"type": "string", "enum": ["name", "role"]}},
-          {"name": "dir", "in": "query", "schema": {"type": "string", "enum": ["asc", "desc"]}}
-        ],
-        "responses": {
-          "200": {"description": "The stakeholders", "content": {"text/markdown": {"schema": {"type": "string"}}}},
-          "401": {"$ref": "#/components/responses/Unauthorized"},
-          "403": {"$ref": "#/components/responses/Forbidden"},
-          "503": {"$ref": "#/components/responses/Unavailable"},
-          "422": {"$ref": "#/components/responses/Unprocessable"}
-        }
-      }
-    },
-    "/stakeholders/options": {
-      "get": {
-        "tags": ["Stakeholders"],
-        "summary": "What the fields of a stakeholder can be given",
-        "operationId": "getStakeholderOptions",
-        "responses": {
-          "200": {"description": "The choices", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StakeholderOptions"}}}},
-          "401": {"$ref": "#/components/responses/Unauthorized"},
-          "403": {"$ref": "#/components/responses/Forbidden"},
-          "503": {"$ref": "#/components/responses/Unavailable"}
-        }
-      }
-    },
-    "/stakeholders/{uuid}": {
+    "/detection-engineering/requests/{uuid}": {
       "parameters": [
-        {
-          "name": "uuid",
-          "in": "path",
-          "required": true,
-          "description": "Anything but a UUID is a 404, MISP's numeric event id included.",
-          "schema": {"type": "string", "format": "uuid"}
-        }
+        {"name": "uuid", "in": "path", "required": true, "description": "Anything but a UUID is a 404, MISP's numeric event id included.", "schema": {"type": "string", "format": "uuid"}}
       ],
       "get": {
-        "tags": ["Stakeholders"],
-        "summary": "Read a stakeholder",
-        "operationId": "getStakeholder",
+        "tags": ["Detection engineering requests"],
+        "summary": "Read a request",
+        "operationId": "getDetectionEngineeringRequest",
         "responses": {
-          "200": {"description": "The stakeholder", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Stakeholder"}}}},
+          "200": {"description": "The request", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Request"}}}},
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "404": {"$ref": "#/components/responses/NotFound"},
@@ -1021,57 +1221,26 @@
         }
       },
       "patch": {
-        "tags": ["Stakeholders"],
-        "summary": "Change a stakeholder",
-        "description": "Changes the fields given and keeps the others; an empty object changes nothing. A list or the subscriptions replace what is stored.",
-        "operationId": "updateStakeholder",
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StakeholderFields"}, "example": {"tlp_clearance": "amber+strict"}}}},
+        "tags": ["Detection engineering requests"],
+        "summary": "Change a request",
+        "description": "Changes the fields given and keeps the others; an empty object changes nothing. A field not listed is refused, and a published request cannot be changed.",
+        "operationId": "updateDetectionEngineeringRequest",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {
+            "schema": {"$ref": "#/components/schemas/RequestChanges"},
+            "example": {"priority": "Critical", "review_state": "pending-review"}
+          }}
+        },
         "responses": {
-          "200": {"description": "The stakeholder as it is now", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Stakeholder"}}}},
+          "200": {"description": "The request as it is now", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Request"}}}},
           "400": {"$ref": "#/components/responses/BadRequest"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/Conflict"},
           "422": {"$ref": "#/components/responses/Unprocessable"},
           "502": {"$ref": "#/components/responses/NotTaken"},
-          "503": {"$ref": "#/components/responses/Unavailable"}
-        }
-      },
-      "delete": {
-        "tags": ["Stakeholders"],
-        "summary": "Delete a stakeholder",
-        "description": "Refused while it owns a PIR, GIR or RFI. MISP cannot bring it back.",
-        "operationId": "deleteStakeholder",
-        "responses": {
-          "204": {"description": "Deleted"},
-          "401": {"$ref": "#/components/responses/Unauthorized"},
-          "403": {"$ref": "#/components/responses/Forbidden"},
-          "404": {"$ref": "#/components/responses/NotFound"},
-          "409": {"$ref": "#/components/responses/Conflict"},
-          "502": {"$ref": "#/components/responses/NotTaken"},
-          "503": {"$ref": "#/components/responses/Unavailable"}
-        }
-      }
-    },
-    "/stakeholders/{uuid}/markdown": {
-      "parameters": [
-        {
-          "name": "uuid",
-          "in": "path",
-          "required": true,
-          "description": "Anything but a UUID is a 404, MISP's numeric event id included.",
-          "schema": {"type": "string", "format": "uuid"}
-        }
-      ],
-      "get": {
-        "tags": ["Stakeholders"],
-        "summary": "Export one stakeholder as Markdown",
-        "operationId": "exportStakeholder",
-        "responses": {
-          "200": {"description": "The stakeholder", "content": {"text/markdown": {"schema": {"type": "string"}}}},
-          "401": {"$ref": "#/components/responses/Unauthorized"},
-          "403": {"$ref": "#/components/responses/Forbidden"},
-          "404": {"$ref": "#/components/responses/NotFound"},
           "503": {"$ref": "#/components/responses/Unavailable"}
         }
       }
@@ -1153,7 +1322,8 @@
           "requests": {"type": "array", "items": {"$ref": "#/components/schemas/Request"}},
           "page": {"type": "integer"},
           "limit": {"type": "integer"},
-          "total": {"type": "integer", "description": "How many match, on every page."}
+          "total": {"type": "integer", "description": "How many match, on every page."},
+          "withheld_above_tlp": {"type": "integer", "description": "How many more match, above the TLP the API hands out."}
         }
       },
       "AlertSummary": {
@@ -1180,7 +1350,8 @@
           "alerts": {"type": "array", "items": {"$ref": "#/components/schemas/AlertSummary"}},
           "page": {"type": "integer"},
           "limit": {"type": "integer"},
-          "total": {"type": "integer", "description": "How many match, on every page."}
+          "total": {"type": "integer", "description": "How many match, on every page."},
+          "withheld_above_tlp": {"type": "integer", "description": "How many more match, above the TLP the API hands out."}
         }
       },
       "AdvisorySummary": {
@@ -1210,7 +1381,8 @@
           "advisories": {"type": "array", "items": {"$ref": "#/components/schemas/AdvisorySummary"}},
           "page": {"type": "integer"},
           "limit": {"type": "integer"},
-          "total": {"type": "integer", "description": "How many match, on every page."}
+          "total": {"type": "integer", "description": "How many match, on every page."},
+          "withheld_above_tlp": {"type": "integer", "description": "How many more match, above the TLP the API hands out."}
         }
       },
       "BriefingSummary": {
@@ -1237,8 +1409,287 @@
           "briefings": {"type": "array", "items": {"$ref": "#/components/schemas/BriefingSummary"}},
           "page": {"type": "integer"},
           "limit": {"type": "integer"},
-          "total": {"type": "integer", "description": "How many match, on every page."}
+          "total": {"type": "integer", "description": "How many match, on every page."},
+          "withheld_above_tlp": {"type": "integer", "description": "How many more match, above the TLP the API hands out."}
         }
+      },
+      "Alert": {
+        "description": "An alert with what its page shows.",
+        "allOf": [
+          {"$ref": "#/components/schemas/AlertSummary"},
+          {
+            "type": "object",
+            "properties": {
+              "action_required": {"type": "string"},
+              "what_happened": {"type": "array", "items": {"type": "string"}},
+              "write_up": {"type": "string"},
+              "likely_impact": {"type": "string"},
+              "affected_assets": {"type": "string"},
+              "actor_types": {"type": "array", "items": {"type": "string"}},
+              "actor_context": {"type": "string"},
+              "actions_immediate": {"type": "array", "items": {"type": "string"}},
+              "actions_near_term": {"type": "array", "items": {"type": "string"}},
+              "mitre_techniques": {"type": "array", "items": {"type": "string"}},
+              "hunting_hypotheses": {"type": "array", "items": {"type": "string"}},
+              "detection_rules": {"type": "array", "items": {"type": "string"}},
+              "intelligence_gaps": {"type": "string"},
+              "source_description": {"type": "string"},
+              "source_reliability": {"type": "string"},
+              "information_credibility": {"type": "string"},
+              "external_references": {"type": "array", "items": {"type": "string"}},
+              "geographic_scope": {"type": "array", "items": {"type": "string"}},
+              "sectors": {"type": "array", "items": {"type": "string"}},
+              "threat_actors": {"type": "array", "items": {"type": "string"}},
+              "threat_types": {"type": "array", "items": {"type": "string"}},
+              "technology": {"type": "array", "items": {"type": "string"}},
+              "vendor": {"type": "array", "items": {"type": "string"}},
+              "incident": {"type": "array", "items": {"type": "string"}},
+              "campaign": {"type": "array", "items": {"type": "string"}},
+              "mitre_attack_techniques": {"type": "array", "items": {"type": "string"}},
+              "feedback_deadline": {"type": "string", "format": "date", "nullable": true},
+              "author": {"type": "string"},
+              "rejection_reason": {"type": "string"},
+              "source_event_uuids": {"type": "array", "items": {"type": "string"}},
+              "linked_pir_uuid": {"type": "string"},
+              "linked_requirement_uuids": {"type": "array", "items": {"type": "string"}, "description": "The PIRs and GIRs it answers."}
+            }
+          }
+        ]
+      },
+      "Advisory": {
+        "description": "An advisory with what its page shows.",
+        "allOf": [
+          {"$ref": "#/components/schemas/AdvisorySummary"},
+          {
+            "type": "object",
+            "properties": {
+              "cwe": {"type": "string"},
+              "affected_product": {"type": "string"},
+              "affected_versions": {"type": "string"},
+              "fixed_version": {"type": "string"},
+              "exposure": {"type": "string"},
+              "observed_exploitation": {"type": "string"},
+              "exploit_availability": {"type": "string"},
+              "exploitation_complexity": {"type": "string"},
+              "threat_actor_interest": {"type": "string"},
+              "cisa_kev": {"type": "string"},
+              "worst_case": {"type": "string"},
+              "most_likely": {"type": "string"},
+              "immediate_actions": {"type": "array", "items": {"type": "string"}},
+              "patch_sla_internet": {"type": "string"},
+              "patch_sla_internal": {"type": "string"},
+              "target_patch_version": {"type": "string"},
+              "exploitation_indicators": {"type": "array", "items": {"type": "string"}},
+              "detection_rules": {"type": "array", "items": {"type": "string"}},
+              "references": {"type": "array", "items": {"type": "string"}},
+              "source_description": {"type": "string"},
+              "source_reliability": {"type": "string"},
+              "information_credibility": {"type": "string"},
+              "feedback_deadline": {"type": "string", "format": "date", "nullable": true},
+              "author": {"type": "string"},
+              "rejection_reason": {"type": "string"},
+              "source_event_uuids": {"type": "array", "items": {"type": "string"}},
+              "linked_pir_uuid": {"type": "string"}
+            }
+          }
+        ]
+      },
+      "Briefing": {
+        "description": "A briefing with what its page shows.",
+        "allOf": [
+          {"$ref": "#/components/schemas/BriefingSummary"},
+          {
+            "type": "object",
+            "properties": {
+              "stories": {"type": "array", "items": {"type": "object"}, "description": "Each with its title, content, source_url and source_event_uuid, among others."},
+              "also_seen": {"type": "array", "items": {"type": "object"}, "description": "The events left out over the cap of stories."},
+              "escalations": {"type": "string"},
+              "notes": {"type": "string"},
+              "detection_rules": {"type": "string"},
+              "summary_stale": {"type": "boolean", "description": "A story changed after the summary was written."},
+              "geographic_scope": {"type": "array", "items": {"type": "string"}},
+              "sectors": {"type": "array", "items": {"type": "string"}},
+              "threat_actors": {"type": "array", "items": {"type": "string"}},
+              "threat_types": {"type": "array", "items": {"type": "string"}},
+              "technology": {"type": "array", "items": {"type": "string"}},
+              "vendor": {"type": "array", "items": {"type": "string"}},
+              "incident": {"type": "array", "items": {"type": "string"}},
+              "campaign": {"type": "array", "items": {"type": "string"}},
+              "mitre_attack_techniques": {"type": "array", "items": {"type": "string"}},
+              "author": {"type": "string"},
+              "rejection_reason": {"type": "string"}
+            }
+          }
+        ]
+      },
+      "ThreatActorProfileSummary": {
+        "type": "object",
+        "properties": {
+          "uuid": {"type": "string", "format": "uuid"},
+          "tap_id": {"type": "string"},
+          "title": {"type": "string"},
+          "status": {"type": "string", "enum": ["Draft", "Published"]},
+          "tlp": {"type": "string"},
+          "summary": {"type": "string"},
+          "threat_actors": {"type": "array", "items": {"type": "string"}},
+          "audience": {"type": "array", "items": {"type": "string"}},
+          "creator": {"type": "string"},
+          "published": {"type": "boolean"},
+          "published_at": {"type": "string", "format": "date-time", "nullable": true},
+          "created_at": {"type": "string", "format": "date-time", "nullable": true},
+          "misp_url": {"type": "string"}
+        }
+      },
+      "ThreatActorProfileList": {
+        "type": "object",
+        "properties": {
+          "profiles": {"type": "array", "items": {"$ref": "#/components/schemas/ThreatActorProfileSummary"}},
+          "page": {"type": "integer"},
+          "limit": {"type": "integer"},
+          "total": {"type": "integer", "description": "How many match, on every page."},
+          "withheld_above_tlp": {"type": "integer", "description": "How many more match, above the TLP the API hands out."}
+        }
+      },
+      "ThreatActorProfile": {
+        "description": "A profile with what its page shows.",
+        "allOf": [
+          {"$ref": "#/components/schemas/ThreatActorProfileSummary"},
+          {
+            "type": "object",
+            "properties": {
+              "synonyms": {"type": "string"},
+              "actor_types": {"type": "array", "items": {"type": "string"}},
+              "suspected_origin": {"type": "string"},
+              "origin_confidence": {"type": "string"},
+              "motivation": {"type": "string"},
+              "sponsorship": {"type": "string"},
+              "capabilities": {"type": "string"},
+              "mode_of_operation": {"type": "string"},
+              "infrastructure": {"type": "string"},
+              "attribution_rationale": {"type": "string"},
+              "assessment_confidence": {"type": "string"},
+              "source_reliability": {"type": "string"},
+              "source_credibility": {"type": "string"},
+              "rec_prevention": {"type": "string"},
+              "rec_detection": {"type": "string"},
+              "rec_response": {"type": "string"},
+              "time_frame": {"type": "string"},
+              "geographic_scope": {"type": "array", "items": {"type": "string"}},
+              "sectors": {"type": "array", "items": {"type": "string"}},
+              "threat_types": {"type": "array", "items": {"type": "string"}},
+              "technology": {"type": "array", "items": {"type": "string"}},
+              "vendor": {"type": "array", "items": {"type": "string"}},
+              "mitre_attack_techniques": {"type": "array", "items": {"type": "string"}},
+              "indicator_feeds": {"type": "array", "items": {"type": "string"}, "description": "The UUIDs of the indicator feeds it links to."},
+              "external_references": {"type": "array", "items": {"type": "string"}},
+              "notes": {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "string"}, "uuid": {"type": "string"}, "title": {"type": "string"}, "content": {"type": "string"}, "date": {"type": "string"}}}},
+              "review_date": {"type": "string", "format": "date", "nullable": true},
+              "feedback_deadline": {"type": "string", "format": "date", "nullable": true},
+              "author": {"type": "string"},
+              "linked_pir_uuid": {"type": "string"}
+            }
+          }
+        ]
+      },
+      "CampaignSummary": {
+        "type": "object",
+        "properties": {
+          "uuid": {"type": "string", "format": "uuid"},
+          "cp_id": {"type": "string"},
+          "status": {"type": "string", "enum": ["active", "dormant", "concluded"]},
+          "attributed_to": {"type": "string", "description": "Who it is attributed to, with the confidence."},
+          "executive_summary": {"type": "string"},
+          "audience": {"type": "array", "items": {"type": "string"}},
+          "title": {"type": "string"},
+          "review_state": {"type": "string"},
+          "tlp": {"type": "string"},
+          "creator": {"type": "string"},
+          "approved_by": {"type": "string"},
+          "published": {"type": "boolean"},
+          "published_at": {"type": "string", "format": "date-time", "nullable": true},
+          "created_at": {"type": "string", "format": "date-time", "nullable": true},
+          "misp_url": {"type": "string"}
+        }
+      },
+      "CampaignList": {
+        "type": "object",
+        "properties": {
+          "campaigns": {"type": "array", "items": {"$ref": "#/components/schemas/CampaignSummary"}},
+          "page": {"type": "integer"},
+          "limit": {"type": "integer"},
+          "total": {"type": "integer", "description": "How many match, on every page."},
+          "withheld_above_tlp": {"type": "integer", "description": "How many more match, above the TLP the API hands out."}
+        }
+      },
+      "Campaign": {
+        "description": "A profile as its page shows it, without what the analyst left out.",
+        "allOf": [
+          {"$ref": "#/components/schemas/CampaignSummary"},
+          {
+            "type": "object",
+            "properties": {
+              "scope_scale": {"type": "string"},
+              "primary_threat": {"type": "string"},
+              "current_status": {"type": "string"},
+              "recommendations": {"type": "string"},
+              "targeting": {"type": "string"},
+              "attribution": {"type": "array", "items": {"type": "string"}},
+              "attribution_confidence": {"type": "string"},
+              "moments": {"type": "array", "items": {"type": "object"}, "description": "The timeline, each with a start, an end and a text."},
+              "analysis": {"type": "string", "description": "How far the analysis is, as MISP has it."},
+              "update_number": {"type": "integer"},
+              "author": {"type": "string"},
+              "rejection_reason": {"type": "string"},
+              "linked_pir_uuid": {"type": "string"},
+              "linked_products": {"type": "array", "items": {"type": "string"}, "description": "The UUIDs of the products linked to it."},
+              "sources": {"type": "array", "items": {"type": "object"}, "description": "The events it was made from, each with its number, event_uuid, title and tlp, among others."},
+              "context": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "object", "properties": {"value": {"type": "string"}, "sources": {"type": "array", "items": {"type": "integer"}}}}}, "description": "The malware, techniques, sectors and other elements, by kind, with the numbers of the sources that name each."},
+              "indicators": {"type": "array", "items": {"type": "object", "properties": {"type": {"type": "string"}, "value": {"type": "string"}, "to_ids": {"type": "boolean"}, "sources": {"type": "array", "items": {"type": "integer"}}}}},
+              "vulnerabilities": {"type": "array", "items": {"type": "object"}, "description": "The CVEs the sources name, the highest score first."}
+            }
+          }
+        ]
+      },
+      "IndicatorFeedSummary": {
+        "type": "object",
+        "properties": {
+          "uuid": {"type": "string", "format": "uuid"},
+          "feed_id": {"type": "string"},
+          "name": {"type": "string"},
+          "description": {"type": "string"},
+          "tlp": {"type": "string"},
+          "audience": {"type": "array", "items": {"type": "string"}},
+          "caching": {"type": "string", "enum": ["Not cached", "Hourly", "Daily", "Weekly"]},
+          "creator": {"type": "string"},
+          "created_at": {"type": "string", "format": "date-time", "nullable": true},
+          "misp_url": {"type": "string"}
+        }
+      },
+      "IndicatorFeedList": {
+        "type": "object",
+        "properties": {
+          "feeds": {"type": "array", "items": {"$ref": "#/components/schemas/IndicatorFeedSummary"}},
+          "page": {"type": "integer"},
+          "limit": {"type": "integer"},
+          "total": {"type": "integer", "description": "How many match, on every page."},
+          "withheld_above_tlp": {"type": "integer", "description": "How many more match, above the TLP the API hands out."}
+        }
+      },
+      "IndicatorFeed": {
+        "description": "A feed with its query. The token of its public URL is not given.",
+        "allOf": [
+          {"$ref": "#/components/schemas/IndicatorFeedSummary"},
+          {
+            "type": "object",
+            "properties": {
+              "query": {"type": "object", "description": "The MISP search it runs, as its page saves it."},
+              "author": {"type": "string"},
+              "feedback_by": {"type": "string", "format": "date", "nullable": true},
+              "linked_pir_uuid": {"type": "string"},
+              "public_url_enabled": {"type": "boolean"}
+            }
+          }
+        ]
       },
       "Error": {
         "type": "object",
@@ -1481,7 +1932,8 @@
           "matches": {"type": "array", "items": {"type": "object", "properties": {"uuid": {"type": "string"}, "id": {"type": "integer"}, "source_id": {"type": "string"}, "info": {"type": "string"}, "date": {"type": "string"}, "tlp": {"type": "string", "description": "The strictest TLP tag of the event, amber when it has none."}, "matched_terms": {"type": "array", "items": {"type": "string"}}, "score": {"type": "integer"}}}},
           "page": {"type": "integer"},
           "limit": {"type": "integer"},
-          "total": {"type": "integer", "description": "How many match, on every page."}
+          "total": {"type": "integer", "description": "How many match, on every page."},
+          "withheld_above_tlp": {"type": "integer", "description": "How many more match, above the TLP the API hands out."}
         }
       },
       "NotificationText": {"type": "object", "properties": {"markdown": {"type": "string", "description": "In place of the text of the preview."}}},
@@ -1644,8 +2096,8 @@
     "responses": {
       "BadRequest": {"description": "The body is not a JSON object", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
       "Unauthorized": {"description": "No key, or one MISP refuses", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
-      "Forbidden": {"description": "The key's user is in another organisation, its role lacks a permission, or the key is read-only", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
-      "NotFound": {"description": "No such record, or one the key cannot see", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "Forbidden": {"description": "The key's user is in another organisation, its role lacks a permission, the key is read-only, or the record counts as TLP:AMBER and the API hands out less", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+      "NotFound": {"description": "No such record, or one the key cannot see or that is above the TLP the API hands out", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
       "Conflict": {"description": "The record cannot be changed as asked, such as a published request, a rejected PIR or a stakeholder that owns a requirement", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
       "Unprocessable": {"description": "A field that cannot be set, or a value that is not valid, in the body or the query", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
       "NotTaken": {"description": "MISP did not take the write, or not all of it, with its reason", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},

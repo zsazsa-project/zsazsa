@@ -177,7 +177,7 @@ def _export_limit(args):
     return None
 
 
-def _caching(feed):
+def caching_of(feed):
     return feed_cache.interval(feed).capitalize() or "Not cached"
 
 
@@ -314,7 +314,7 @@ def index():
     all_feeds = misp_store.list_indicator_feeds()
     tests = {}
     if caching_filter:
-        tests["caching"] = lambda f: _caching(f) == caching_filter
+        tests["caching"] = lambda f: caching_of(f) == caching_filter
     if tlp_filter:
         tests["tlp"] = lambda f: tlp_of(f) == tlp_filter
     if audience_filter:
@@ -324,7 +324,7 @@ def index():
         feeds=_with_schedule(matching(all_feeds, tests)),
         caching_choices=CACHING,
         caching_filter=caching_filter,
-        caching_counts=ordered_counts((_caching(f) for f in matching(all_feeds, tests, skip="caching")), CACHING),
+        caching_counts=ordered_counts((caching_of(f) for f in matching(all_feeds, tests, skip="caching")), CACHING),
         tlp_filter=tlp_filter,
         audience_filter=audience_filter,
         tlp_choices=TLP_NAMES,
