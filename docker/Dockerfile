@@ -24,11 +24,11 @@ RUN useradd --create-home --uid 1000 --user-group zsazsa
 
 COPY --chown=zsazsa:zsazsa . .
 
-# config/, data/ and zsazsaprompts/ are volumes. A volume hides what the image
+# Config, data, prompts and templates are volumes. A volume hides what the image
 # has at that path, so the shipped files are also kept under /opt/zsazsa, where
 # the entrypoint copies any that are missing from on every start.
 RUN mkdir -p /opt/zsazsa \
-    && cp -a config data zsazsaprompts /opt/zsazsa/ \
+    && cp -a config data zsazsaprompts zsazsatemplates /opt/zsazsa/ \
     && chmod 0755 docker/entrypoint.sh
 
 USER zsazsa

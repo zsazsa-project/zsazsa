@@ -49,11 +49,17 @@ Everything that is yours lives in `docker/volumes/`, outside the image and outsi
 | `config/` | `__init__.py`, the configuration with the API keys |
 | `data/` | the databases, uploads and `analyser.log` |
 | `prompts/` | the AI prompts, as edited on the Settings page |
+| `templates/flash_intel/` | [starter templates for new flash intel alerts](../README.md#adding-a-starter-template) |
 | `scraper-config/` | misp-scraper's configuration, when it runs here |
 
 Rebuilding or removing the containers leaves these folders alone. To back up zsazsa, copy `docker/volumes/`. The files belong to user id 1000, the user inside the container; if your own id is different, you need sudo to read or edit them.
 
-A new release can add prompts or data files. They are copied into the folders when the containers start; a file that is already there is never replaced, so your edits stay.
+A new release can add prompts, templates or data files. They are copied into the folders when the containers start; a file that is already there is never replaced, so your edits stay.
+
+When upgrading an older installation without rerunning setup, create `volumes/templates` in the
+`docker` folder before the first `docker compose up` and make it writable by uid 1000. Otherwise
+Docker may create it as root. The app still starts if it cannot copy the example; fix the folder
+permissions and restart the web app to install it.
 
 ## Everyday use
 

@@ -390,6 +390,67 @@ class HostileTextInTheBrowser(unittest.TestCase):
     def test_fia_wizard_shows_the_event_title_as_text(self):
         self.check_wizard("/products/flash-intel/new", ".uuid-meta")
 
+    def test_flash_templates_only_fill_untouched_fields_as_text(self):
+        from webapp.routes import flash_intel
+
+        hostile = "</script>" + MARKUP + " [[title]]"
+        templates = [
+            {"name": MARKUP, "fields": {"summary": hostile, "action_required": "Replace",
+                                        "actions_immediate": "Reset", "tlp": "red"}},
+            {"name": "Second", "fields": {"summary": "Replace", "actions_near_term": "Review", "tlp": "clear"}},
+        ]
+        with mock.patch.object(flash_intel, "flash_intel_templates", return_value=templates):
+            self.open("/products/flash-intel/new")
+        page = self.page
+        page.fill('[name="action_required"]', "Keep this")
+        page.fill('[name="actions_immediate"]', "Deleted")
+        page.fill('[name="actions_immediate"]', "")
+        page.select_option("#starter-template", "1")
+        page.click("#apply-template")
+        self.assertIn("Enter a title", page.inner_text("#template-status"))
+        self.assertEqual(page.input_value('[name="summary"]'), "")
+        page.fill('[name="title"]', "$& [[title]]")
+        page.click("#apply-template")
+        page.select_option("#starter-template", "2")
+        page.click("#apply-template")
+        self.assertEqual(page.input_value('[name="summary"]'), hostile.replace("[[title]]", "$& [[title]]"))
+        self.assertEqual(page.input_value('[name="action_required"]'), "Keep this")
+        self.assertEqual(page.input_value('[name="actions_immediate"]'), "")
+        self.assertEqual(page.input_value('[name="actions_near_term"]'), "Review")
+        self.assertEqual(page.input_value('[name="tlp"]:checked'), "red")
+        self.assert_nothing_ran()
+
+    def test_adding_a_source_raises_the_alert_tlp_and_removing_it_does_not_lower_it(self):
+        self.open("/products/flash-intel/new")
+        self.reply("/products/flash-intel/source-event-meta?*", {"ok": True, "tlp": "red"})
+        page = self.page
+        page.click("#uuid-add")
+        page.fill(".source-uuid-input", EVENT_UUID)
+        page.locator(".source-uuid-input").blur()
+        page.locator('#source-tlp').get_by_text("TLP:RED").wait_for(timeout=5000)
+        self.assertTrue(page.is_disabled('[name="tlp"][value="amber"]'))
+        page.click(".uuid-remove")
+        self.assertFalse(page.is_disabled('[name="tlp"][value="amber"]'))
+        self.assertEqual(page.input_value('[name="tlp"]:checked'), "red")
+
+    def test_flash_example_survives_a_failed_save_without_refilling_a_cleared_field(self):
+        self.open("/products/flash-intel/new")
+        page = self.page
+        page.fill("#fia-title", "Synthetic alert")
+        page.check('[name="audience"][value="SOC"]')
+        page.select_option("#starter-template", label="Credential leak")
+        page.click("#apply-template")
+        self.assertIn("Identify potentially affected accounts.", page.input_value("#actions_immediate"))
+        page.fill("#actions_immediate", "")
+        page.fill('[name="summary"]', "Analyst assessment")
+        with mock.patch.object(self.store, "create_fia", side_effect=ValueError("Test failure")):
+            page.click("#btn-fia-save")
+            page.get_by_text("Could not create FIA: Test failure").first.wait_for(timeout=5000)
+        page.select_option("#starter-template", label="Credential leak")
+        page.click("#apply-template")
+        self.assertEqual(page.input_value("#actions_immediate"), "")
+        self.assertEqual(page.input_value('[name="summary"]'), "Analyst assessment")
+
     def test_vea_wizard_shows_the_event_title_as_text(self):
         self.check_wizard("/products/vea/new", ".vea-uuid-meta")
 

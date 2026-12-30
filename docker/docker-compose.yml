@@ -13,6 +13,7 @@ x-zsazsa: &zsazsa
     - ./volumes/config:/app/config:z
     - ./volumes/data:/app/data:z
     - ./volumes/prompts:/app/zsazsaprompts:z
+    - ./volumes/templates:/app/zsazsatemplates:z
 
 services:
   webapp:

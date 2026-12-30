@@ -290,7 +290,12 @@ def source_event_cves(source_uuids, source_events):
     return cve_ids
 
 
-def lookup_source_event_meta(request_args):
+def source_tlp(event):
+    """Use the same classification as Data collection for the wizard's string tags."""
+    return collection_cache.event_tlp([tag.strip() for tag in event.get("tags", [])])
+
+
+def lookup_source_event_meta(request_args, *, include_tlp=False):
     """Shared handler body for the /source-event-meta AJAX endpoint."""
     event_ref = (request_args.get("event") or request_args.get("uuid") or "").strip()
     uuid = extract_uuid(event_ref)
@@ -303,6 +308,7 @@ def lookup_source_event_meta(request_args):
         return jsonify({"ok": False, "error": "Event not found", "uuid": uuid}), 404
     ev = events[0]
     return jsonify({
+        **({"tlp": source_tlp(ev)} if include_tlp else {}),
         "ok": True,
         "uuid": uuid,
         "source_id": ev.get("source_id", ""),

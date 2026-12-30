@@ -4,6 +4,7 @@
 
 ### Added
 
+- New flash intel alerts can start from an editable Markdown template, with Credential leak as an example (#24).
 - An article on Data collection can be extracted into a MISP event.
 - In the review of an extracted event, observed and reported indicators start with to_ids on, and to_ids can be enabled per type of capability.
 - With "Include zsazsa header and source" on for a MISP server, an extracted event pushed there has a line crediting zsazsa above its article and Diamond Model reports, and the tag `curation:source="zsazsa"`.
@@ -31,6 +32,7 @@
 
 ### Changed
 
+- New flash intel alerts keep at least the strictest TLP of their source events, with or without a template.
 - Flash intel alerts state their confidence more carefully.
 - Improved relevance check in analyser_relevance.md prompt 
 - The relevance check asks OpenAI for valid JSON.
