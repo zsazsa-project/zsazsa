@@ -14,6 +14,12 @@ class SourceFeed(unittest.TestCase):
         tags = ['tlp:clear', 'scraper:data-collection-source:ETDA CTI Robot', 'workflow:state="complete"']
         self.assertEqual(tagger.source_feed_from_tags(tags), "ETDA CTI Robot")
 
+    def test_web_search_wins_over_the_feed_of_its_site(self):
+        # The scraper adds the tags it is sent before its own, so an article
+        # the web search found has the site's feed tag first.
+        tags = ["scraper:data-collection-source:Security.NL", "scraper:data-collection-source:Web search"]
+        self.assertEqual(tagger.source_feed_from_tags(tags), "Web search")
+
     def test_unknown_when_absent(self):
         self.assertEqual(tagger.source_feed_from_tags(['tlp:clear']), "unknown")
         self.assertEqual(tagger.source_feed_from_tags([]), "unknown")

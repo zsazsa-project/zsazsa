@@ -1,13 +1,17 @@
 """Manual collection source registry routes."""
 
 import logging
+import threading
 
+import anthropic
 from flask import Blueprint, flash, jsonify, redirect, render_template, request, url_for
 
 import config as _config
-from webapp import audit, collection_cache, misp_session, misp_store, newsletter_parsers
+from analyser import run_lock
+from core.db import get_latest_pipeline_run
+from webapp import audit, collection_cache, job_store, misp_session, misp_store, newsletter_parsers, web_search
 from webapp.rate_limit import rate_limited
-from webapp.utils import scraper_enabled
+from webapp.utils import json_body, scraper_enabled
 
 logger = logging.getLogger(__name__)
 bp = Blueprint("collection_sources", __name__, url_prefix="/config/sources")
@@ -52,11 +56,19 @@ def index():
         "SCRAPER_REDIS_CHANNEL": getattr(_config, "SCRAPER_REDIS_CHANNEL", "urls"),
         "IMAP_SOURCES": getattr(_config, "IMAP_SOURCES", []) or [],
     }
+    search = web_search.settings()
+    search_cannot_run = web_search.cannot_run(search)
+    # The key never goes back to the browser, only whether there is one.
+    search_key_set = bool(search.pop("WEB_SEARCH_API_KEY"))
     return render_template("collection_sources/list.html",
                            sources=sources, misp_servers=misp_servers, cfg=cfg,
                            scraper_enabled=scraper_enabled(),
                            newsletter_sources=newsletter_parsers.available_sources(),
-                           admiralty_options=ADMIRALTY_OPTIONS)
+                           admiralty_options=ADMIRALTY_OPTIONS,
+                           web_search=search, web_search_key_set=search_key_set, web_search_cannot_run=search_cannot_run,
+                           web_search_models=web_search.MODELS,
+                           web_search_estimate=web_search.estimate_per_day(search),
+                           web_search_last=get_latest_pipeline_run(web_search.ACTION))
 
 
 @bp.route("/scraper-seen-sources")
@@ -72,6 +84,87 @@ def scraper_seen_sources():
         logger.warning("scraper_seen_sources failed: %s", exc)
         return jsonify({"sources": [], "days": days, "error": "Could not search the scraper MISP."}), 502
     return jsonify({"sources": sources, "days": days, "error": None})
+
+
+@bp.route("/web-search/queries")
+@rate_limited("config_web_search_queries", limit=10, window_s=60)
+def web_search_queries():
+    """What a web search run would search for, without searching."""
+    try:
+        queries = web_search.queries(web_search.settings())
+    except Exception as exc:
+        logger.warning("web search queries failed: %s", exc)
+        return jsonify({"queries": [], "error": "Could not read the requirements from MISP."}), 502
+    return jsonify({"queries": queries, "error": None})
+
+
+@bp.route("/web-search/unfetched")
+@rate_limited("config_web_search_unfetched", limit=10, window_s=60)
+def web_search_unfetched():
+    """The sites whose articles the web search sent and the scraper could not fetch."""
+    days = misp_store.SCRAPER_SEEN_SOURCES_DAYS
+    if not scraper_enabled():
+        return jsonify({"sites": [], "days": days, "error": "No scraper is configured."})
+    try:
+        sites = web_search.unfetched_sites(web_search.settings()["WEB_SEARCH_BLOCKED_DOMAINS"])
+    except Exception as exc:
+        logger.warning("web search unfetched sites failed: %s", exc)
+        return jsonify({"sites": [], "days": days, "error": "Could not search the scraper MISP."}), 502
+    return jsonify({"sites": sites, "days": days, "error": None})
+
+
+@bp.route("/web-search/test", methods=["POST"])
+@rate_limited("config_web_search_test", limit=10, window_s=60)
+def web_search_test():
+    """Check the API key and the model, with the key in the form or the one
+    stored. Asking for the model costs nothing."""
+    data, err = json_body()
+    if err:
+        return err
+    key = str(data.get("api_key") or "").strip() or web_search.settings()["WEB_SEARCH_API_KEY"]
+    model = str(data.get("model") or "")
+    if not key:
+        return jsonify({"ok": False, "error": "Enter an API key."})
+    if model not in web_search.MODELS:
+        return jsonify({"ok": False, "error": "Choose one of the models offered."})
+    try:
+        found = web_search.client(key).with_options(timeout=20, max_retries=0).models.retrieve(model)
+    except anthropic.AuthenticationError:
+        return jsonify({"ok": False, "error": "Anthropic refused the API key."})
+    except anthropic.NotFoundError:
+        return jsonify({"ok": False, "error": f"Anthropic does not offer {model} to this key."})
+    except anthropic.APIError as exc:
+        logger.warning("web search connection test failed: %s", exc)
+        return jsonify({"ok": False, "error": "Could not reach Anthropic."})
+    return jsonify({"ok": True, "model": found.display_name})
+
+
+@bp.route("/web-search/run", methods=["POST"])
+@rate_limited("config_web_search_run", limit=5, window_s=60)
+def web_search_run():
+    """Run now: a web search run as a background job."""
+    reason = web_search.cannot_run(web_search.settings())
+    if reason:
+        return jsonify({"ok": False, "error": reason}), 400
+    holder = run_lock.holder(web_search.ACTION)
+    if holder:
+        return jsonify({"ok": False, "error": f"A web search is already running: {run_lock.describe(holder)}"}), 409
+    user = misp_session.current_user_email()
+    job_id = job_store.create_job(web_search.ACTION, label="Web search")["id"]
+
+    def run():
+        job_store.update_job(job_id, status="running", message="Building the queries...")
+        try:
+            result = web_search.run(user, triggered_by="collection sources", job_id=job_id)
+        except Exception as exc:
+            logger.exception("web search run failed")
+            job_store.update_job(job_id, status="failed", error=str(exc), message=f"Failed: {exc}")
+            return
+        job_store.update_job(job_id, status="completed", result=result, message=result["message"])
+
+    threading.Thread(target=run, daemon=True, name=job_store.thread_name(job_id)).start()
+    audit.record("run", "web-search")
+    return jsonify({"ok": True, "job_id": job_id})
 
 
 @bp.route("/new", methods=["GET", "POST"])

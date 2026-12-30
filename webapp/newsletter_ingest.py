@@ -16,8 +16,9 @@ logger = logging.getLogger(__name__)
 
 
 def _message(source: str, article: dict) -> dict:
-    """Build one misp-scraper publish payload from a parsed article."""
-    feed_tags = []
+    """Build one misp-scraper publish payload from a parsed article, with any
+    tags of its own, as the web search gives it."""
+    feed_tags = list(article.get("feed_tags") or [])
     section = (article.get("section") or "").strip()
     if section:
         feed_tags.append(f'zsazsa:newsletter-section="{misp_store.source_slug(section)}"')

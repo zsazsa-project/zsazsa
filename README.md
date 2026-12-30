@@ -925,7 +925,7 @@ Where the background job state is kept, in Redis.
 
 ### Data collection sources
 
-The Collection sources page (`/config/sources/`) has every source the analyser and data collection read: the scraper, the queue manual sources push into, other MISP servers, manual sources and IMAP mailboxes. Each MISP connection has **Test connection**, **Pull estimate** (how many events currently match) and **Show query**.
+The Collection sources page (`/config/sources/`) has every source the analyser and data collection read: the scraper, the queue manual sources push into, other MISP servers, manual sources, IMAP mailboxes and the web search. Each MISP connection has **Test connection**, **Pull estimate** (how many events currently match) and **Show query**.
 
 #### MISP scraper connection
 
@@ -1017,6 +1017,35 @@ and one source per newsletter:
 "Test connection" opens the mailbox without reading or changing mail. A message is marked processed only once it has been archived, so a failure retries on the next run.
 
 Subject and sender cannot prove a message is genuine. In automatic mode zsazsa only forwards links whose hosts resolve to public addresses, as it does for links pasted by hand; a newsletter with no such links waits for review. That check runs before the scraper fetches a link, so it cannot stop a redirect or DNS change from reaching an internal address. Restrict the scraper host's outbound access, and use `Manual review` for mailboxes external senders can reach.
+
+#### Web search for missed stories
+
+The web search asks Claude to search the web for recent articles the scraper's feeds did not deliver. It sends one query per focus point category, with the focus points and the scope items of the active PIRs and GIRs of that category, and asks for articles published in the last `WEB_SEARCH_HOURS` hours. Claude answers with links, and zsazsa keeps only those that were among the search results. A link the scraper's MISP already has, or one an earlier run found, is left out. The others go to the scraper over the Redis of the card above, as a newsletter's links do, under the data collection source `Web search`.
+
+When the site of an article is one a feed already covers, the event also gets that feed's `scraper:data-collection-source` tag, spelled as on its existing events, and its `admiralty-scale:source-reliability` tag when its last ten events all agree on one. A feed whose events come from more than one site is not used for this. An article from a site without a feed of its own gets the reliability set on the card.
+
+`run_web_search.py` starts the runs, from cron every hour or from Docker's `web-search` container, and runs only when one is due at `WEB_SEARCH_RUNS_PER_DAY`:
+
+```
+30 * * * * cd /var/www/MISP/misp-custom/zsazsa && venv/bin/python run_web_search.py
+```
+
+The web search needs the scraper, its Redis and an Anthropic API key. Anthropic bills the key for each search and for the tokens, separately from any Claude subscription. The card shows what a day costs at most at the saved limits, and each run in the run log on the Pipeline page says what it cost. **Preview the queries** shows what a run would send. **Sites the scraper could not fetch**, under the domains to leave out, lists the sites that refused the scraper an article the search sent in the last 30 days, and **Leave out** adds one to that list. The focus points and scope items always go to Anthropic; the questions of PIRs and RFIs and the topics of GIRs only when switched on.
+
+| Field | Description |
+|---|---|
+| Enabled | Whether `run_web_search.py` runs (`WEB_SEARCH_ENABLED`, off) |
+| Model | Claude model (`WEB_SEARCH_MODEL`, `claude-haiku-5-5`) |
+| API key | Anthropic API key (`WEB_SEARCH_API_KEY`) |
+| PIR questions | Also search for the question of each active PIR (`WEB_SEARCH_PIRS`, off) |
+| GIR topics | Also search for the topic of each active GIR (`WEB_SEARCH_GIRS`, off) |
+| RFI questions | Also search for the question of each open RFI (`WEB_SEARCH_RFIS`, off) |
+| Runs a day | How often it runs (`WEB_SEARCH_RUNS_PER_DAY`, 2) |
+| Last (hours) | How recent an article must be (`WEB_SEARCH_HOURS`, 48) |
+| Searches a run | Most searches in one run (`WEB_SEARCH_MAX_SEARCHES_PER_RUN`, 30). The queries a run did not reach go first in the next |
+| Searches a query | Most searches for one query (`WEB_SEARCH_MAX_SEARCHES_PER_QUERY`, 3) |
+| Domains to leave out | Sites never searched, one per line (`WEB_SEARCH_BLOCKED_DOMAINS`) |
+| Reliability of a site without a feed | Admiralty scale rating of an article from a site no feed covers (`WEB_SEARCH_RELIABILITY`, C), or none |
 
 ## MISP model and tagging approach
 

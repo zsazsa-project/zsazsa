@@ -16,6 +16,7 @@
 <nav class="nav settings-tabs" data-section-nav aria-label="Sections of this page">
   <a class="nav-link" href="#sources-scraper"><img src="{{ url_for('static', filename='misp-logo.png') }}" alt="" style="height:14px;width:auto;">MISP scraper</a>
   <a class="nav-link" href="#sources-scraper-redis"><i class="fas fa-envelope-open-text"></i>Manual sources for the scraper</a>
+  <a class="nav-link" href="#sources-web-search"><i class="fas fa-magnifying-glass"></i>Web search</a>
   <a class="nav-link" href="#sources-misp-servers"><i class="fas fa-server"></i>MISP servers</a>
   <a class="nav-link" href="#sources-manual"><i class="fas fa-hand"></i>Manual sources</a>
   <a class="nav-link" href="#sources-imap"><i class="fas fa-inbox"></i>IMAP mailboxes</a>
@@ -199,6 +200,203 @@
     </div>
   </div>
 </form>
+
+{# ── Web search for missed stories ────────────────────────────────────── #}
+<form method="post" action="{{ url_for('config_page.save_web_search_config') }}" data-dirty-scope>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div class="card content-card mb-4 settings-section" id="sources-web-search">
+    <div class="card-header d-flex align-items-center justify-content-between">
+      <span><i class="fas fa-magnifying-glass me-2"></i>Web search for missed stories</span>
+      <div class="d-flex align-items-center gap-2">
+        {% if web_search.WEB_SEARCH_ENABLED and not web_search_cannot_run %}
+        <span class="badge source-enabled" style="font-size:.7rem;"><i class="fas fa-circle-check me-1"></i>Enabled</span>
+        {% elif web_search.WEB_SEARCH_ENABLED %}
+        <span class="badge source-disabled" style="font-size:.7rem;" title="{{ web_search_cannot_run }}"><i class="fas fa-circle-pause me-1"></i>Not configured</span>
+        {% else %}
+        <span class="badge source-disabled" style="font-size:.7rem;"><i class="fas fa-circle-pause me-1"></i>Disabled</span>
+        {% endif %}
+        <button type="submit" class="btn btn-sm btn-primary" data-dirty-save>
+          <i class="fas fa-floppy-disk me-1"></i>Save
+        </button>
+      </div>
+    </div>
+    <div class="card-body">
+      <div class="form-text mb-3">
+        Claude searches the web for articles the scraper's feeds missed, from the focus points and the scope of
+        the active PIRs and GIRs. What the scraper's MISP does not have yet goes to the scraper, which fetches it
+        like any other article under the feed <code>Web search</code>, and the analyser judges it like the rest.
+        <code>run_web_search.py</code> starts the runs from cron. Anthropic bills the API key per search and per
+        token, apart from any Claude subscription.
+        {% if not scraper_enabled %}
+        <span class="text-warning">It cannot run while the scraper above is off: the scraper is what fetches the
+        articles.</span>
+        {% endif %}
+      </div>
+      <div class="row g-3">
+        <div class="col-md-3">
+          <label class="form-label">Provider</label>
+          <input type="text" class="form-control" value="Claude (Anthropic)" disabled>
+        </div>
+        <div class="col-md-3">
+          <label class="form-label" for="web-search-model">Model</label>
+          <select name="WEB_SEARCH_MODEL" class="form-select font-monospace" id="web-search-model">
+            {% for model in web_search_models %}
+            <option value="{{ model }}" {{ 'selected' if model == web_search.WEB_SEARCH_MODEL }}>{{ model }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label" for="web-search-key">API key</label>
+          <div class="input-group">
+            <input type="password" name="WEB_SEARCH_API_KEY" id="web-search-key" class="form-control font-monospace api-key-input"
+                   placeholder="{{ 'Configured, leave blank to keep' if web_search_key_set }}" autocomplete="new-password">
+            <button class="btn btn-outline-secondary api-key-toggle" type="button" title="Show/hide"><i class="fas fa-eye"></i></button>
+          </div>
+          {% if web_search_key_set %}{{ remove_secret('WEB_SEARCH_API_KEY', 'Remove the stored key') }}{% endif %}
+        </div>
+        <div class="col-md-2">
+          <label class="form-label d-block">&nbsp;</label>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="web-search-test-btn"
+                  data-url="{{ url_for('collection_sources.web_search_test') }}">
+            <i class="fas fa-plug me-1"></i>Test connection
+          </button>
+        </div>
+        <div class="col-12"><span class="small" id="web-search-test-result"></span></div>
+
+        <div class="col-lg-6">
+          <fieldset class="border rounded p-3 h-100">
+            <legend class="float-none w-auto px-1 fs-6 mb-1">What it searches for</legend>
+            <div class="form-check">
+              <input class="form-check-input" type="checkbox" id="web-search-focus" checked disabled>
+              <label class="form-check-label" for="web-search-focus">Focus points and the scope items of active PIRs and GIRs, one query per category</label>
+            </div>
+            {% for key, label in [('WEB_SEARCH_PIRS', 'The question of each active PIR'),
+                                  ('WEB_SEARCH_GIRS', 'The topic of each active GIR'),
+                                  ('WEB_SEARCH_RFIS', 'The question of each open RFI')] %}
+            <div class="form-check">
+              <input class="form-check-input" type="checkbox" name="{{ key }}" value="true" id="web-search-{{ key }}"
+                     {{ 'checked' if web_search[key] }}>
+              <label class="form-check-label" for="web-search-{{ key }}">{{ label }}</label>
+            </div>
+            {% endfor %}
+            <div class="form-text text-warning mt-2">
+              <i class="fas fa-triangle-exclamation me-1"></i>A question or topic goes to Anthropic as it is written.
+              Leave these off when your requirements may not leave the organisation. Who owns or asked them is never sent.
+            </div>
+          </fieldset>
+        </div>
+        <div class="col-lg-6">
+          <fieldset class="border rounded p-3 h-100">
+            <legend class="float-none w-auto px-1 fs-6 mb-1">Limits</legend>
+            <div class="row g-2">
+              <div class="col-6 col-md-3">
+                <label class="form-label small" for="web-search-runs">Runs a day</label>
+                <input type="number" name="WEB_SEARCH_RUNS_PER_DAY" id="web-search-runs" class="form-control form-control-sm"
+                       value="{{ web_search.WEB_SEARCH_RUNS_PER_DAY }}" min="1" max="24">
+              </div>
+              <div class="col-6 col-md-3">
+                <label class="form-label small" for="web-search-hours" title="How recent an article must be. Claude is asked for articles published in this many hours before the run, and an article dated earlier is left out; one without a date is kept. Keep it longer than the time between two runs, or what is published in between is never looked for.">Last (hours)<i class="fas fa-circle-info ms-1 text-muted"></i></label>
+                <input type="number" name="WEB_SEARCH_HOURS" id="web-search-hours" class="form-control form-control-sm"
+                       value="{{ web_search.WEB_SEARCH_HOURS }}" min="1" max="168">
+              </div>
+              <div class="col-6 col-md-3">
+                <label class="form-label small" for="web-search-per-run" title="The most web searches one run makes over all its queries. Each search costs $0.01 plus the tokens of what Claude reads, so this caps what a run costs. When it is reached, the queries left wait for the next run, which starts with them.">Searches a run<i class="fas fa-circle-info ms-1 text-muted"></i></label>
+                <input type="number" name="WEB_SEARCH_MAX_SEARCHES_PER_RUN" id="web-search-per-run" class="form-control form-control-sm"
+                       value="{{ web_search.WEB_SEARCH_MAX_SEARCHES_PER_RUN }}" min="1" max="500">
+              </div>
+              <div class="col-6 col-md-3">
+                <label class="form-label small" for="web-search-per-query" title="The most web searches Claude may make for one query, between 1 and 10. More searches find more for a broad query, such as a long list of focus points, and cost $0.01 each.">Searches a query<i class="fas fa-circle-info ms-1 text-muted"></i></label>
+                <input type="number" name="WEB_SEARCH_MAX_SEARCHES_PER_QUERY" id="web-search-per-query" class="form-control form-control-sm"
+                       value="{{ web_search.WEB_SEARCH_MAX_SEARCHES_PER_QUERY }}" min="1" max="10">
+              </div>
+              <div class="col-md-7">
+                <label class="form-label small" for="web-search-blocked">Domains to leave out, one per line</label>
+                <textarea name="WEB_SEARCH_BLOCKED_DOMAINS" id="web-search-blocked" rows="3" class="form-control form-control-sm font-monospace"
+                          placeholder="example.com">{{ web_search.WEB_SEARCH_BLOCKED_DOMAINS | join('\n') }}</textarea>
+                {% if scraper_enabled %}
+                <button type="button" class="btn btn-xs btn-link text-muted p-0 mt-1" id="web-search-unfetched-btn" style="font-size:.78rem;"
+                        data-url="{{ url_for('collection_sources.web_search_unfetched') }}">
+                  <i class="fas fa-ban me-1"></i>Sites the scraper could not fetch
+                </button>
+                <div class="small mt-1" id="web-search-unfetched" hidden></div>
+                {% endif %}
+              </div>
+              <div class="col-md-5">
+                <label class="form-label small" for="web-search-reliability">Reliability of a site without a feed</label>
+                <select name="WEB_SEARCH_RELIABILITY" id="web-search-reliability" class="form-select form-select-sm">
+                  <option value="" {{ 'selected' if not web_search.WEB_SEARCH_RELIABILITY }}>No rating</option>
+                  {% for value, label in admiralty_options %}
+                  <option value="{{ value }}" {{ 'selected' if value == web_search.WEB_SEARCH_RELIABILITY }}>{{ label }}</option>
+                  {% endfor %}
+                </select>
+                <div class="form-text">A site with a feed of its own gets that feed's rating.</div>
+              </div>
+            </div>
+            <div class="form-text mt-2">
+              At the saved limits and with {{ web_search.WEB_SEARCH_MODEL }}, a day costs at most about
+              ${{ '%.2f' | format(web_search_estimate) }}, or ${{ '%.0f' | format(web_search_estimate * 30) }} a month.
+            </div>
+          </fieldset>
+        </div>
+
+        <div class="col-12">
+          <div class="d-flex flex-wrap align-items-center gap-2 border rounded px-3 py-2 bg-light small">
+            <span class="text-muted">Last run</span>
+            {% if web_search_last %}
+            <span>{{ web_search_last.started_at | replace('T', ' ') }} UTC: {{ (web_search_last.result or {}).message or web_search_last.status }}</span>
+            {% else %}
+            <span>none yet</span>
+            {% endif %}
+            <span class="ms-auto d-flex flex-wrap gap-2">
+              <button type="button" class="btn btn-xs btn-link text-muted p-0" id="web-search-queries-btn"
+                      data-url="{{ url_for('collection_sources.web_search_queries') }}">
+                <i class="fas fa-list me-1"></i>Preview the queries
+              </button>
+              <a class="btn btn-xs btn-link text-muted p-0" href="{{ url_for('pipeline.index', _anchor='runs') }}">
+                <i class="fas fa-clock-rotate-left me-1"></i>Run log
+              </a>
+              <button type="button" class="btn btn-sm btn-outline-primary" id="web-search-run-btn"
+                      data-url="{{ url_for('collection_sources.web_search_run') }}"
+                      {{ 'disabled' if web_search_cannot_run }}>
+                <i class="fas fa-play me-1"></i>Run now
+              </button>
+            </span>
+          </div>
+          <span class="small" id="web-search-run-result"></span>
+        </div>
+
+        <div class="col-12 mt-2">
+          <div class="form-check form-switch mb-0">
+            <input class="form-check-input" type="checkbox" name="WEB_SEARCH_ENABLED" value="true"
+                   id="web-search-enabled-switch" {{ 'checked' if web_search.WEB_SEARCH_ENABLED }}>
+            <label class="form-check-label small" for="web-search-enabled-switch">Enabled</label>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</form>
+
+<div class="modal fade" id="web-search-queries-modal" tabindex="-1" aria-labelledby="web-search-queries-label" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="web-search-queries-label"><i class="fas fa-list me-2"></i>What a web search run sends to Anthropic</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <p class="small text-muted" id="web-search-queries-note"></p>
+        <table class="table table-sm mb-0" id="web-search-queries-table" hidden>
+          <thead><tr><th>From</th><th>Query</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
 
 {# ── Other MISP servers ───────────────────────────────────────────────── #}
 <div class="card content-card mb-4 settings-section" id="sources-misp-servers">
@@ -1256,6 +1454,179 @@
       });
     });
   }
+})();
+
+// ── Web search ───────────────────────────────────────────────────────────────
+(function () {
+  const card = document.getElementById('sources-web-search');
+  if (!card) return;
+  const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '';
+
+  function say(el, text, ok) {
+    el.textContent = text;
+    el.className = 'small ' + (ok ? 'text-success' : 'text-danger');
+  }
+
+  function post(url, body) {
+    return fetch(url, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken},
+      body: JSON.stringify(body || {}),
+    }).then(r => r.json());
+  }
+
+  // A key typed in the field is tried before it is saved; an empty field tries the stored one.
+  const testBtn = document.getElementById('web-search-test-btn');
+  const testResult = document.getElementById('web-search-test-result');
+  testBtn.addEventListener('click', () => {
+    testBtn.disabled = true;
+    testResult.textContent = 'Testing…';
+    testResult.className = 'small text-muted';
+    post(testBtn.dataset.url, {
+      api_key: document.getElementById('web-search-key').value,
+      model: document.getElementById('web-search-model').value,
+    })
+      .then(data => say(testResult, data.ok ? `Connected, ${data.model} is available.` : data.error, data.ok))
+      .catch(() => say(testResult, 'Could not test the connection.', false))
+      .finally(() => { testBtn.disabled = false; });
+  });
+
+  const queriesBtn = document.getElementById('web-search-queries-btn');
+  const modal = document.getElementById('web-search-queries-modal');
+  const note = document.getElementById('web-search-queries-note');
+  const table = document.getElementById('web-search-queries-table');
+  const tbody = table.querySelector('tbody');
+  queriesBtn.addEventListener('click', () => {
+    note.textContent = 'Loading…';
+    note.className = 'small text-muted';
+    table.hidden = true;
+    tbody.replaceChildren();
+    bootstrap.Modal.getOrCreateInstance(modal).show();
+    fetch(queriesBtn.dataset.url)
+      .then(r => r.json())
+      .then(data => {
+        if (data.error) {
+          note.textContent = data.error;
+          note.className = 'small text-danger';
+          return;
+        }
+        const queries = data.queries || [];
+        note.textContent = queries.length
+          ? `${queries.length} ${queries.length === 1 ? 'query' : 'queries'} at the saved settings, each followed by the time from which an article must be published.`
+          : 'Nothing to search for: there are no focus points and no active requirements.';
+        queries.forEach(q => {
+          const tr = document.createElement('tr');
+          const origin = document.createElement('td');
+          origin.className = 'text-nowrap text-muted';
+          origin.textContent = q.origin === 'focus' ? 'Focus points' : q.origin;
+          const text = document.createElement('td');
+          text.textContent = q.text;
+          tr.append(origin, text);
+          tbody.append(tr);
+        });
+        table.hidden = !queries.length;
+      })
+      .catch(() => {
+        note.textContent = 'Could not load the queries.';
+        note.className = 'small text-danger';
+      });
+  });
+
+  // Sites that refused the scraper the articles the search found: a search
+  // there is paid for and gives nothing. Leave out adds one to the list above,
+  // which the card's Save keeps.
+  const unfetchedBtn = document.getElementById('web-search-unfetched-btn');
+  if (unfetchedBtn) {
+    const unfetched = document.getElementById('web-search-unfetched');
+    const blocked = document.getElementById('web-search-blocked');
+    unfetchedBtn.addEventListener('click', () => {
+      unfetched.hidden = false;
+      unfetched.className = 'small mt-1 text-muted';
+      unfetched.textContent = 'Loading…';
+      fetch(unfetchedBtn.dataset.url)
+        .then(r => r.json())
+        .then(data => {
+          unfetched.replaceChildren();
+          if (data.error) {
+            unfetched.className = 'small mt-1 text-danger';
+            unfetched.textContent = data.error;
+            return;
+          }
+          const sites = data.sites || [];
+          const note = document.createElement('div');
+          note.textContent = sites.length
+            ? `The scraper could not fetch the articles of these sites in the last ${data.days} days:`
+            : `The scraper fetched every article the search sent in the last ${data.days} days.`;
+          unfetched.append(note);
+          sites.forEach(s => {
+            const row = document.createElement('div');
+            row.className = 'd-flex align-items-center gap-2';
+            const name = document.createElement('span');
+            name.className = 'font-monospace';
+            name.textContent = s.site;
+            const detail = document.createElement('span');
+            detail.textContent = `HTTP ${s.status}, ${s.n} ${s.n === 1 ? 'article' : 'articles'}`;
+            const add = document.createElement('button');
+            add.type = 'button';
+            add.className = 'btn btn-xs btn-link p-0';
+            add.textContent = 'Leave out';
+            add.addEventListener('click', () => {
+              const lines = blocked.value.split('\n').map(l => l.trim()).filter(Boolean);
+              if (!lines.includes(s.site)) lines.push(s.site);
+              blocked.value = lines.join('\n');
+              blocked.dispatchEvent(new Event('input', {bubbles: true}));
+              row.remove();
+            });
+            row.append(name, detail, add);
+            unfetched.append(row);
+          });
+        })
+        .catch(() => {
+          unfetched.className = 'small mt-1 text-danger';
+          unfetched.textContent = 'Could not load the sites.';
+        });
+    });
+  }
+
+  const runBtn = document.getElementById('web-search-run-btn');
+  const runResult = document.getElementById('web-search-run-result');
+
+  // The run is a background job: its progress, then its outcome, show here.
+  function follow(jobId) {
+    fetch(SCRIPT_ROOT + '/pipeline/run/' + encodeURIComponent(jobId))
+      .then(r => r.json())
+      .then(data => {
+        const job = data.ok && data.job;
+        if (!job) {
+          say(runResult, 'The run is no longer listed under Background jobs.', false);
+        } else if (job.status === 'completed') {
+          say(runResult, (job.result && job.result.message) || job.message, true);
+        } else if (job.status === 'failed') {
+          say(runResult, job.error || job.message, false);
+        } else {
+          runResult.textContent = job.message || 'Running…';
+          runResult.className = 'small text-muted';
+          setTimeout(() => follow(jobId), 3000);
+          return;
+        }
+        runBtn.disabled = false;
+      })
+      .catch(() => {
+        say(runResult, 'Could not follow the run. It still shows under Background jobs.', false);
+        runBtn.disabled = false;
+      });
+  }
+
+  runBtn.addEventListener('click', () => {
+    runBtn.disabled = true;
+    post(runBtn.dataset.url)
+      .then(data => {
+        if (!data.ok) { say(runResult, data.error, false); runBtn.disabled = false; return; }
+        if (window.zsazsaJobsChanged) zsazsaJobsChanged();
+        follow(data.job_id);
+      })
+      .catch(() => { say(runResult, 'Could not start the run.', false); runBtn.disabled = false; });
+  });
 })();
 
 // ── IMAP mailboxes ───────────────────────────────────────────────────────────

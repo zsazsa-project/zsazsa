@@ -25,7 +25,7 @@ from analyser import event_state, relevance, settings, tagger
 from core import ai_connector, indicators, vuln_lookup
 from core.db import log_pipeline_run_start, log_pipeline_run_end
 from webapp import (analyser_pipeline, audit, collection_cache, job_store, matching as _matching,
-                    misp_session, misp_store, newsletter_ingest, newsletter_parsers, scraper_queue)
+                    misp_session, misp_store, newsletter_ingest, newsletter_parsers, scraper_queue, web_search)
 from webapp.models import TLP_LEVELS
 from webapp.rate_limit import rate_limited
 from webapp.utils import json_body as _json_object, matching, ordered_counts, record_title, scraper_enabled
@@ -48,12 +48,14 @@ _ANALYSIS_STATES = {0: "Initial", 1: "Ongoing", 2: "Completed"}
 
 
 def _sources() -> list[dict]:
-    """The collection sources as the cache reads them, with the mailboxes that
-    feed the scraper, which the page lists under it."""
+    """The collection sources as the cache reads them, with the mailboxes and
+    the web search that feed the scraper, which the page lists under it."""
     sources = collection_cache._build_sources()
     for s in sources:
         if s["kind"] == "scraper":
             s["imap_sources"] = misp_store.imap_source_labels()
+            search = web_search.settings()
+            s["web_search"] = search["WEB_SEARCH_ENABLED"] and not web_search.cannot_run(search)
     return sources
 
 

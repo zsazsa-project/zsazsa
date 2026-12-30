@@ -89,8 +89,9 @@ class SectionBar(unittest.TestCase):
         page = _page()
         bar = page.select_one("nav.settings-tabs[data-section-nav]")
         links = [(a.get_text(strip=True), a["href"]) for a in bar.select("a")]
-        self.assertEqual([name for name, _ in links], ["MISP scraper", "Manual sources for the scraper", "MISP servers",
-                                                       "Manual sources", "IMAP mailboxes", "Threat reports"])
+        self.assertEqual([name for name, _ in links], ["MISP scraper", "Manual sources for the scraper", "Web search",
+                                                       "MISP servers", "Manual sources", "IMAP mailboxes",
+                                                       "Threat reports"])
         sections = [f"#{s['id']}" for s in page.select(".settings-section[id]")]
         self.assertEqual([href for _, href in links], sections)
 

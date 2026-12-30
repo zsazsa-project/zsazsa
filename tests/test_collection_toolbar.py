@@ -36,11 +36,12 @@ import requests
 from bs4 import BeautifulSoup
 
 import config
-from webapp import collection_cache, create_app, job_store, misp_store
+from webapp import collection_cache, create_app, job_store, misp_store, web_search
 from webapp.routes import data_collection
 
 SOURCES = [{"id": "scraper", "kind": "scraper", "label": "MISP scraper", "url": "https://scraper.example",
-            "imap_sources": ["Gmail - test/ETDA CTI Robot", "Gmail - test/IT-ISAC Open Source News"]},
+            "imap_sources": ["Gmail - test/ETDA CTI Robot", "Gmail - test/IT-ISAC Open Source News"],
+            "web_search": True},
            {"id": "manual-demo", "kind": "manual", "label": "A source with a label far too long to fit", "url": ""}]
 
 
@@ -141,11 +142,11 @@ class TheToolbar(unittest.TestCase):
         source = self.page.select_one('[data-source-id="manual-demo"]')
         self.assertTrue(source["title"].startswith("A source with a label far too long to fit"))
 
-    def test_the_mailboxes_of_the_scraper_take_one_line(self):
+    def test_the_mailboxes_and_the_web_search_of_the_scraper_take_one_line(self):
         lines = self.page.select('[data-source-id="scraper"] .source-chip-sub')
         self.assertEqual(len(lines), 1)
-        self.assertEqual(lines[0].get_text(strip=True), "2 mailboxes")
-        self.assertIn("Gmail - test/IT-ISAC Open Source News", lines[0]["title"])
+        self.assertEqual(" ".join(lines[0].get_text().split()), "2 mailboxes · web search")
+        self.assertTrue(lines[0]["title"].endswith("Gmail - test/IT-ISAC Open Source News, the web search"))
 
     def test_show_rejected_follows_the_filter_buttons(self):
         rejected = self.page.select_one("#hide-rejected-btn")
@@ -298,3 +299,20 @@ class TheToolbar(unittest.TestCase):
         for button in ("date-dd-btn", "tags-toggle-btn", "org-toggle-btn", "more-toggle-btn", "cti-toggle-btn"):
             self.assertIsNotNone(self.page.select_one(f"#{button} .filter-check"), button)
         self.assertIn(".collection-panel .has-filter .filter-check { display: inline-block; }", self.styles())
+
+
+class WebSearchOnTheScraper(unittest.TestCase):
+    """The scraper's button names the web search only while it is on and can run."""
+
+    def _scraper(self, enabled, key):
+        with mock.patch.object(collection_cache, "_build_sources",
+                               return_value=[{"id": "scraper", "kind": "scraper", "label": "MISP scraper"}]), \
+             mock.patch.object(misp_store, "imap_source_labels", return_value=[]), \
+             mock.patch.object(web_search, "scraper_enabled", return_value=True), \
+             mock.patch.multiple(config, create=True, WEB_SEARCH_ENABLED=enabled, WEB_SEARCH_API_KEY=key):
+            return data_collection._sources()[0]
+
+    def test_it_is_named_only_when_on_with_a_key(self):
+        self.assertTrue(self._scraper(True, "sk-test")["web_search"])
+        self.assertFalse(self._scraper(True, "")["web_search"])
+        self.assertFalse(self._scraper(False, "sk-test")["web_search"])
