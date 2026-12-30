@@ -29,6 +29,7 @@ SECRETS = {
     "LOCAL_LLM_API_KEY": "secret-local-llm-key",
     "SCRAPER_REDIS_PASSWORD": "secret-scraper-redis",
     "MISP_SESSION_REDIS_PASSWORD": "secret-session-redis",
+    "WEB_SEARCH_API_KEY": "secret-web-search-key",
 }
 SERVER = {"id": "partner", "label": "Partner", "url": "https://misp.partner.example",
           "api_key": "secret-partner-key", "verify_tls": True, "enabled": True}

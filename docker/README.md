@@ -1,6 +1,6 @@
 # zsazsa in Docker
 
-zsazsa runs in a container next to your MISP. The web app, the analyser and the IMAP collector each get their own container, and misp-scraper can run alongside. MISP itself is not part of this setup: zsazsa uses the MISP you already have, installed normally or with [misp-docker](https://github.com/MISP/misp-docker).
+zsazsa runs in a container next to your MISP. The web app, the analyser, the IMAP collector and the web search each get their own container, and misp-scraper can run alongside. MISP itself is not part of this setup: zsazsa uses the MISP you already have, installed normally or with [misp-docker](https://github.com/MISP/misp-docker).
 
 ## Before you start
 
@@ -30,7 +30,7 @@ For a second zsazsa on the same host, run the setup from a second checkout. It a
 
 ## What the setup changes
 
-The containers are described in `docker-compose.yml`. For a Redis on this host's `127.0.0.1` the setup adds `docker-compose.host.yml`, which puts the containers on the host's network; for misp-docker it adds `docker-compose.misp-docker.yml`, which joins misp-docker's network. Your answers go in `docker/.env`: which of these files to use, which optional services to run (the analyser and IMAP collector, misp-scraper), the address zsazsa listens on and misp-scraper's Redis. `env.example` explains each line. The configuration answers go in `docker/volumes/config/__init__.py`.
+The containers are described in `docker-compose.yml`. For a Redis on this host's `127.0.0.1` the setup adds `docker-compose.host.yml`, which puts the containers on the host's network; for misp-docker it adds `docker-compose.misp-docker.yml`, which joins misp-docker's network. Your answers go in `docker/.env`: which of these files to use, which optional services to run (the analyser, the IMAP collector and the web search, misp-scraper), the address zsazsa listens on and misp-scraper's Redis. `env.example` explains each line. The configuration answers go in `docker/volumes/config/__init__.py`.
 
 You can also write `.env` yourself from `env.example` and start zsazsa with `docker compose up -d`, from the `docker` folder.
 

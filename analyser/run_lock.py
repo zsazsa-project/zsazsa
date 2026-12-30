@@ -27,7 +27,8 @@ class Lost(RuntimeError):
     """The run's lock went to another run while it was going."""
 
 
-def acquire(action: str, label: str, started_by: str, job_id: str = "") -> tuple[str | None, dict | None]:
+def acquire(action: str, label: str, started_by: str, job_id: str = "",
+            name: str = _NAME) -> tuple[str | None, dict | None]:
     """Take the lock for a run. Returns (token, None), or (None, holder) when
     another run has it. The token is what refresh() and release() take."""
     token = uuid4().hex
@@ -43,38 +44,38 @@ def acquire(action: str, label: str, started_by: str, job_id: str = "") -> tuple
             " label = excluded.label, started_by = excluded.started_by, job_id = excluded.job_id,"
             " started_at = excluded.started_at, refreshed_at = excluded.refreshed_at"
             " WHERE analyser_lock.refreshed_at < ?",
-            (_NAME, token, action, label, started_by, job_id, now, now, now - QUIET_AFTER_SECONDS),
+            (name, token, action, label, started_by, job_id, now, now, now - QUIET_AFTER_SECONDS),
         )
-        row = conn.execute("SELECT * FROM analyser_lock WHERE name = ?", (_NAME,)).fetchone()
+        row = conn.execute("SELECT * FROM analyser_lock WHERE name = ?", (name,)).fetchone()
     if row["token"] == token:
         return token, None
     return None, dict(row)
 
 
-def refresh(token: str) -> bool:
+def refresh(token: str, name: str = _NAME) -> bool:
     """Say the run holding the lock is still going. False when it no longer
     holds it. A run without a token, as in a test, holds nothing to lose."""
     if not token:
         return True
     with row_connection() as conn:
         changed = conn.execute("UPDATE analyser_lock SET refreshed_at = ? WHERE name = ? AND token = ?",
-                               (int(time.time()), _NAME, token)).rowcount
+                               (int(time.time()), name, token)).rowcount
     return changed == 1
 
 
-def release(token: str) -> None:
+def release(token: str, name: str = _NAME) -> None:
     """Give the lock up. A token that no longer holds it changes nothing."""
     if not token:
         return
     with row_connection() as conn:
-        conn.execute("DELETE FROM analyser_lock WHERE name = ? AND token = ?", (_NAME, token))
+        conn.execute("DELETE FROM analyser_lock WHERE name = ? AND token = ?", (name, token))
 
 
-def holder() -> dict | None:
-    """The run that has the lock, or None when the analyser is free."""
+def holder(name: str = _NAME) -> dict | None:
+    """The run that has the lock, or None when it is free."""
     with row_connection() as conn:
         row = conn.execute("SELECT * FROM analyser_lock WHERE name = ? AND refreshed_at >= ?",
-                           (_NAME, int(time.time()) - QUIET_AFTER_SECONDS)).fetchone()
+                           (name, int(time.time()) - QUIET_AFTER_SECONDS)).fetchone()
     return dict(row) if row else None
 
 

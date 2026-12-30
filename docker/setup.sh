@@ -584,7 +584,7 @@ confirm_plan() {
     elif [[ "$PROXY" == yes ]]; then
         proxy="added to misp-core's nginx"
     fi
-    [[ "$SCHEDULE" == yes ]] && services+=", analyser, imap-collector"
+    [[ "$SCHEDULE" == yes ]] && services+=", analyser, imap-collector, web-search"
     [[ "$SCRAPER" == yes ]] && services+=", misp-scraper"
     printf '  %-18s %s\n' "Project" "$PROJECT"
     printf '  %-18s %s\n' "Configuration" "$cfg"
@@ -727,6 +727,7 @@ REDIS_PORT=$SCR_REDIS_PORT
 REDIS_PASSWORD=$SCR_REDIS_PASSWORD
 ANALYSER_INTERVAL=3600
 IMAP_COLLECTOR_INTERVAL=900
+WEB_SEARCH_INTERVAL=3600
 SCRAPER_CRON_INTERVAL=3600
 EOF
     )

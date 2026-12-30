@@ -110,11 +110,12 @@ python run_webapp.py
 
 zsazsa listens on `http://0.0.0.0:5000`, or `https://` with `SSL_ENABLED` on. `ZSAZSA_BIND` in the environment changes the address and `ZSAZSA_PORT` replaces `PORT`. `PORT` and `HOSTNAME` are on the System tab of the Settings page; restart zsazsa after changing the port. `HOSTNAME` only builds links and does not change the listener.
 
-Run the analyser and the IMAP collector from the web user's crontab:
+Run the analyser, the IMAP collector and the web search from the web user's crontab:
 
 ```bash
 15 * * * * cd /var/www/MISP/misp-custom/zsazsa && venv/bin/python run_analyser.py
 */15 * * * * cd /var/www/MISP/misp-custom/zsazsa && venv/bin/python run_imap_collector.py
+30 * * * * cd /var/www/MISP/misp-custom/zsazsa && venv/bin/python run_web_search.py
 ```
 
 ## Serving zsazsa under MISP's address

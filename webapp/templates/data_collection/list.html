@@ -220,9 +220,16 @@
             <span class="source-toggle-label">{{ s.label }}</span>
             {% if s.kind == 'misp' %}<span class="source-chip-sub">last {{ s.since_days }}d</span>
             {% elif s.kind == 'manual' %}<span class="source-chip-sub">manual</span>
-            {% elif s.kind == 'scraper' and s.imap_sources %}
-              <span class="source-chip-sub" title="Collected through the scraper from: {{ s.imap_sources | join(', ') }}">
+            {% elif s.kind == 'scraper' and (s.imap_sources or s.web_search) %}
+              {# One line, cut short like the label, so the button keeps the size of the others. #}
+              <span class="source-chip-sub" title="Collected through the scraper from: {{ (s.imap_sources + (['the web search'] if s.web_search else [])) | join(', ') }}">
+                {%- if s.imap_sources -%}
                 <i class="fas fa-envelope fa-xs me-1" style="opacity:.6;"></i>{{ s.imap_sources | length }} mailbox{{ 'es' if s.imap_sources | length != 1 }}
+                {%- endif -%}
+                {%- if s.imap_sources and s.web_search %}{{ ' · ' }}{% endif -%}
+                {%- if s.web_search -%}
+                <i class="fas fa-magnifying-glass fa-xs me-1" style="opacity:.6;"></i>web search
+                {%- endif -%}
               </span>
             {% endif %}
           </span>

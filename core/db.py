@@ -146,6 +146,18 @@ def init_db() -> None:
                 refreshed_at INTEGER NOT NULL
             )
         """)
+        # Every article the web search for missed stories found, by its URL as
+        # the scraper stores it, so a later run does not send it or pay for
+        # it again (webapp.web_search).
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS web_search_urls (
+                url        TEXT PRIMARY KEY,
+                first_seen TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now')),
+                run_id     INTEGER,
+                origin     TEXT NOT NULL DEFAULT '',
+                outcome    TEXT NOT NULL
+            )
+        """)
         # The pipeline page reads this table newest first, page by page.
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_event_log_processed_at"

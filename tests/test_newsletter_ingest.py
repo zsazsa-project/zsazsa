@@ -53,6 +53,14 @@ class PublishArticles(unittest.TestCase):
         self.assertIn('zsazsa:newsletter-section="vulnerabilities"', captured["feed_tags"])
         self.assertIn('zsazsa:newsletter-priority="urgent"', captured["feed_tags"])
 
+    def test_an_article_keeps_tags_of_its_own(self):
+        article = {"url": "http://a", "title": "T", "feed_tags": ['zsazsa:web-search="focus"'], "priority": "urgent"}
+        with mock.patch("webapp.newsletter_ingest.scraper_queue.publish", return_value=1) as pub:
+            newsletter_ingest.publish_articles("Web search", [article])
+        self.assertEqual(pub.call_args.args[0]["feed_tags"],
+                         ['zsazsa:web-search="focus"', 'zsazsa:newsletter-priority="urgent"'])
+        self.assertEqual(article["feed_tags"], ['zsazsa:web-search="focus"'])
+
 
 class Refused(unittest.TestCase):
     """A newsletter can come from anyone who can mail the mailbox, and the

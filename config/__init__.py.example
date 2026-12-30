@@ -110,6 +110,22 @@ MISP_SERVERS = []
 # IMAP mailboxes polled by run_imap_collector.py for newsletter e-mails.
 IMAP_SOURCES = []
 
+# The web search for missed stories, run by run_web_search.py: Claude searches
+# the web from the focus points and requirements and sends what the scraper
+# does not have to it. The Anthropic API key is billed per use.
+WEB_SEARCH_ENABLED = False
+WEB_SEARCH_MODEL = 'claude-haiku-5-5'
+WEB_SEARCH_API_KEY = ''
+WEB_SEARCH_PIRS = False
+WEB_SEARCH_GIRS = False
+WEB_SEARCH_RFIS = False
+WEB_SEARCH_RUNS_PER_DAY = 2
+WEB_SEARCH_HOURS = 48
+WEB_SEARCH_MAX_SEARCHES_PER_RUN = 30
+WEB_SEARCH_MAX_SEARCHES_PER_QUERY = 3
+WEB_SEARCH_BLOCKED_DOMAINS = []
+WEB_SEARCH_RELIABILITY = 'C'
+
 # Collection sources offered when editing a PIR or GIR.
 # Derived automatically from the MISP scraper and configured MISP servers.
 # Do not set manually; edit the sources above instead.

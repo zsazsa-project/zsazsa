@@ -399,6 +399,38 @@ class HostileTextInTheBrowser(unittest.TestCase):
         self.assert_shown_as_text(labels, MARKUP)
         self.assertIn(ORG_FILTER, labels.inner_text())
 
+    def test_a_query_of_the_web_search_is_shown_as_text(self):
+        # A PIR question comes from MISP. The modal stays shut under the
+        # Bootstrap stand-in, so its rows are read without being shown.
+        self.reply("/config/sources/web-search/queries",
+                   {"queries": [{"origin": "PIR-001", "text": MARKUP}], "error": None})
+        self.open("/config/sources/")
+        self.page.locator("#web-search-queries-btn").click()
+        cell = self.page.locator("#web-search-queries-table tbody td").nth(1)
+        cell.wait_for(state="attached")
+        self.assert_nothing_ran()
+        self.assertEqual(cell.text_content(), MARKUP)
+        self.assertEqual(self.page.locator("#web-search-queries-table img").count(), 0)
+
+    def test_a_site_the_scraper_could_not_fetch_is_text_and_leave_out_adds_it(self):
+        self.reply("/config/sources/web-search/unfetched",
+                   {"sites": [{"site": MARKUP, "n": 1, "status": "403"}], "days": 30, "error": None})
+        self.open("/config/sources/")
+        self.page.locator("#web-search-unfetched-btn").click()
+        listed = self.page.locator("#web-search-unfetched")
+        self.assert_shown_as_text(listed, MARKUP)
+        listed.get_by_role("button", name="Leave out").click()
+        self.assertIn(MARKUP, self.page.locator("#web-search-blocked").input_value().split("\n"))
+
+    def test_the_outcome_of_a_web_search_run_is_shown_as_text(self):
+        self.reply("/config/sources/web-search/run", {"ok": True, "job_id": "job-ws"})
+        self.finished_job("job-ws", {"message": MARKUP})
+        self.open("/config/sources/")
+        # Run now is held back without a key; the run itself is answered above.
+        self.page.locator("#web-search-run-btn").evaluate("b => { b.disabled = false; }")
+        self.page.locator("#web-search-run-btn").click()
+        self.assert_shown_as_text(self.page.locator("#web-search-run-result").locator(".."), MARKUP)
+
     def test_source_name_stays_inside_the_delete_confirmation(self):
         self.open("/config/sources/")
         form = self.page.locator(f'form[data-submit-confirm="Delete source {SOURCE_NAME}?"]')

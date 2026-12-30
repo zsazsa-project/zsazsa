@@ -55,6 +55,17 @@ class Lock(LockTest):
         self.assertEqual((holder["label"], holder["started_by"], holder["job_id"]),
                          ("Vulnerability advisory", "a@example.org", "job-1"))
 
+    def test_a_lock_of_another_name_is_held_apart(self):
+        token, _holder = run_lock.acquire("analyser", "Scheduled analyser run", "schedule")
+        other, holder = run_lock.acquire("web-search", "Web search", "schedule", name="web-search")
+        self.assertTrue(other)
+        self.assertIsNone(holder)
+        self.assertEqual(run_lock.holder("web-search")["label"], "Web search")
+        run_lock.release(other, name="web-search")
+        self.assertIsNone(run_lock.holder("web-search"))
+        self.assertEqual(run_lock.holder()["label"], "Scheduled analyser run")
+        run_lock.release(token)
+
     def test_it_is_free_again_once_released(self):
         token, _holder = run_lock.acquire("vea", "Vulnerability advisory", "a@example.org")
         run_lock.release(token)

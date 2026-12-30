@@ -6,14 +6,21 @@ _WORKFLOW_PREFIX = "workflow:state="
 # The workflow states of an event the analyser still has something to decide on.
 OPEN_STATES = frozenset({'workflow:state="incomplete"', 'workflow:state="ongoing"'})
 _FEED_TAG_PREFIX = "scraper:data-collection-source:"
+# The feed the web search for missed stories sends its articles as.
+WEB_SEARCH_FEED = "Web search"
 
 
 def source_feed_from_tags(tag_names) -> str:
-    """Return the collection-source feed from a list of tag name strings."""
-    for name in tag_names or []:
-        if name and name.startswith(_FEED_TAG_PREFIX):
-            return name[len(_FEED_TAG_PREFIX):]
-    return "unknown"
+    """Return the collection-source feed from a list of tag name strings.
+
+    An article the web search found also has the tag of the site's own feed,
+    added before the scraper's own: the logs credit the web search, which is
+    how it came in.
+    """
+    feeds = [name[len(_FEED_TAG_PREFIX):] for name in tag_names or [] if name and name.startswith(_FEED_TAG_PREFIX)]
+    if WEB_SEARCH_FEED in feeds:
+        return WEB_SEARCH_FEED
+    return feeds[0] if feeds else "unknown"
 
 
 def get_source_feed(event) -> str:

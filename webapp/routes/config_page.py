@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 import requests
 
@@ -17,7 +18,7 @@ from analyser import relevance, settings as analyser_settings
 from core import ai_connector, asset_inventory, flowintel_client
 from core.atomic_write import write_atomically
 from core.db import row_connection
-from webapp import audit, misp_session, misp_store, newsletter_parsers, report_stories
+from webapp import audit, misp_session, misp_store, newsletter_parsers, report_stories, web_search
 from webapp.collection_cache import _split_tags, filter_events_by_org, partner_tag_filter
 from webapp.models import FOCUS_POINT_SETTINGS, TLP_LEVELS
 from webapp.rate_limit import rate_limited
@@ -259,6 +260,7 @@ def _read() -> dict:
         "API_MAX_TLP": getattr(_config, "API_MAX_TLP", "amber+strict"),
         "MISP_SERVERS": getattr(_config, "MISP_SERVERS", []),
         "IMAP_SOURCES": getattr(_config, "IMAP_SOURCES", []),
+        **web_search.settings(),
         "PRODUCT_TYPES": _config.PRODUCT_TYPES,
         "DAILY_BRIEFING_TITLE_EXCLUSIONS": daily_briefing_title_exclusions,
         "FOCUS_POINTS_GEOGRAPHIES": focus_points_geographies,
@@ -566,6 +568,8 @@ def _write(values):
         flowintel_instances_repr = "[]"
     ai_connector_lines = "\n".join(f"{name} = {values.get(name, default)!r}"
                                    for name, default in ai_connector.DEFAULTS.items())
+    web_search_lines = "\n".join(f"{name} = {values.get(name, default)!r}"
+                                 for name, default in web_search.DEFAULTS.items())
     content = f"""SECRET_KEY = {_config.SECRET_KEY!r}
 
 # MISP - scraper / analyser pipeline. Optional: set MISP_SCRAPER_ENABLED to
@@ -656,6 +660,11 @@ MISP_SERVERS = {servers_repr}
 
 # IMAP mailboxes polled by run_imap_collector.py for newsletter e-mails.
 IMAP_SOURCES = {imap_sources_repr}
+
+# The web search for missed stories, run by run_web_search.py: Claude searches
+# the web from the focus points and requirements and sends what the scraper
+# does not have to it. The Anthropic API key is billed per use.
+{web_search_lines}
 
 # Collection sources offered when editing a PIR or GIR.
 # Derived automatically from the MISP scraper and configured MISP servers.
@@ -919,6 +928,8 @@ def index():
             "MISP_SCRAPER_SINCE_DAYS": getattr(_config, "MISP_SCRAPER_SINCE_DAYS", 30),
             "MISP_SERVERS": getattr(_config, "MISP_SERVERS", []) or [],
             "IMAP_SOURCES": getattr(_config, "IMAP_SOURCES", []) or [],
+            # Saved under Collection sources, like the two above.
+            **web_search.settings(),
             # Every link into MISP appends a path starting with a slash.
             "MISP_WEBAPP_URL": _form_str("MISP_WEBAPP_URL").rstrip("/"),
             "MISP_WEBAPP_KEY": _form_secret("MISP_WEBAPP_KEY", "MISP_WEBAPP_URL"),
@@ -1226,6 +1237,50 @@ def save_scraper_redis_config():
         logger.exception("save_scraper_redis_config failed")
         flash("Could not save configuration.", "warning")
     return redirect(url_for("collection_sources.index"))
+
+
+@bp.route("/config/sources/save-web-search", methods=["POST"])
+def save_web_search_config():
+    """Save the settings of the web search for missed stories."""
+    current = _read()
+    if request.form.get("remove_WEB_SEARCH_API_KEY") == "true":
+        key = ""
+    else:
+        key = request.form.get("WEB_SEARCH_API_KEY", "").strip() or current["WEB_SEARCH_API_KEY"]
+    model = request.form.get("WEB_SEARCH_MODEL", "")
+    reliability = request.form.get("WEB_SEARCH_RELIABILITY", "")
+    blocked = _form_lines("WEB_SEARCH_BLOCKED_DOMAINS")
+    if blocked is not None:
+        # Anthropic takes a bare domain: a pasted address keeps only its host.
+        current["WEB_SEARCH_BLOCKED_DOMAINS"] = [urlparse(d if "//" in d else f"//{d}").hostname or d.lower()
+                                                 for d in blocked]
+    current.update({
+        "WEB_SEARCH_ENABLED": request.form.get("WEB_SEARCH_ENABLED") == "true",
+        "WEB_SEARCH_MODEL": model if model in web_search.MODELS else current["WEB_SEARCH_MODEL"],
+        "WEB_SEARCH_API_KEY": key,
+        "WEB_SEARCH_PIRS": request.form.get("WEB_SEARCH_PIRS") == "true",
+        "WEB_SEARCH_GIRS": request.form.get("WEB_SEARCH_GIRS") == "true",
+        "WEB_SEARCH_RFIS": request.form.get("WEB_SEARCH_RFIS") == "true",
+        "WEB_SEARCH_RUNS_PER_DAY": min(24, max(1, _form_int("WEB_SEARCH_RUNS_PER_DAY", 2))),
+        "WEB_SEARCH_HOURS": min(168, max(1, _form_int("WEB_SEARCH_HOURS", 48))),
+        "WEB_SEARCH_MAX_SEARCHES_PER_RUN": min(500, max(1, _form_int("WEB_SEARCH_MAX_SEARCHES_PER_RUN", 30))),
+        "WEB_SEARCH_MAX_SEARCHES_PER_QUERY": min(10, max(1, _form_int("WEB_SEARCH_MAX_SEARCHES_PER_QUERY", 3))),
+        "WEB_SEARCH_RELIABILITY": reliability if reliability in misp_store._ADMIRALTY_SOURCE_TAGS else "",
+    })
+    try:
+        _write(current)
+        importlib.reload(_config)
+        audit.record("update", "config", entity_label="web-search")
+    except Exception:
+        logger.exception("save_web_search_config failed")
+        flash("Could not save configuration.", "warning")
+        return redirect(url_for("collection_sources.index", _anchor="sources-web-search"))
+    reason = web_search.cannot_run(current) if current["WEB_SEARCH_ENABLED"] else ""
+    if reason:
+        flash(f"Web search settings saved, but it cannot run: {reason}", "warning")
+    else:
+        flash("Web search settings saved.", "success")
+    return redirect(url_for("collection_sources.index", _anchor="sources-web-search"))
 
 
 @bp.route("/config/sources/save-server", methods=["POST"])

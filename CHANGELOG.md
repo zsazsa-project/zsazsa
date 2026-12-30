@@ -27,6 +27,7 @@
 - **Create product** on an event's page has every action of the one on Data collection.
 - A campaign profile can be kept as a MISP collection on each MISP server its sources come from. You choose what goes in, and the MISP collections tab creates it and shows whether it is in sync.
 - The scraper card on the Pipeline page has "Events per site" next to "Events per feed", counted from the site tag the scraper adds. Each site opens Data collection on its events, and both lists can be exported as CSV.
+- A web search collection source: Claude searches the web for recent articles about your focus points and requirements that the scraper's feeds missed, and sends them to the scraper. It is under Collection sources and needs an Anthropic API key.
 
 ### Changed
 
@@ -97,6 +98,7 @@
 - A threat landscape report in review or approved becomes `workflow:state="ongoing"` at its next move.
 - An approved detection engineering request left unpublished by a status change is published again at its next change.
 - An analyst without the publish right can no longer raise a stakeholder's TLP clearance. Clearances already set stay as they are.
+- The web search needs the new dependency `anthropic`: run `venv/bin/pip install -r requirements.txt`. It is off until you switch it on, and its settings take their defaults when they are not in your configuration. Add the cron line for `run_web_search.py` from INSTALL.md, or start Docker's new `web-search` service, which runs with the `scheduled` profile. The database gets the table `web_search_urls` on start, and the new prompt `web_search.md` is copied into a Docker installation's `docker/volumes/prompts` when it starts.
 - If the MCP server gets a host name in `ZSAZSA_BIND`, such as the server's own name, set it to the IP address the web application listens on. `localhost` still works.
 - `data/ai_features.json`, with the settings of the AI tab, is no longer part of the code. **If you run zsazsa from a git checkout, copy that file somewhere else before you pull**, and put it back afterwards. Otherwise the pull either refuses to run, when you saved the AI tab, or removes the file, and every AI feature falls back to the default provider and model. A Docker installation keeps its own copy in `data/` and needs nothing.
 
