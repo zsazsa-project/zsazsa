@@ -34,7 +34,7 @@
 
 - New flash intel alerts keep at least the strictest TLP of their source events, with or without a template.
 - Flash intel alerts state their confidence more carefully.
-- Improved relevance check in analyser_relevance.md prompt 
+- In the relevance check, focus points no longer narrow one another. An attack on one of your sectors counts wherever it happened, but outside your countries and regions it makes a briefing story rather than an alert. A country that is one of many in a list, or a technology that only resembles one of yours, is no match any more, and the passage quoted for a vendor, a technology or a threat actor has to name it.
 - The relevance check asks OpenAI for valid JSON.
 - Data collection opens with its filters ready and loads the events after that. A refresh updates the list without reloading the page.
 - The relevance of a threat landscape report's sources goes from very high to very low, as on Data collection and for campaigns.
@@ -64,6 +64,12 @@
 - The source event lookup in the alert and advisory wizards works when zsazsa is served under a path prefix.
 - Resend on a daily briefing is disabled for users without publish rights, as on the other products.
 - On Data collection, "From threat report" on an event opens the report again.
+- A threat report whose PDF has a creation date that is no real day can be imported.
+- "Continue with AI" on a threat report no longer reads the stories already made into events.
+- An indicator lookup asked with a kind that is not text is refused as a bad request instead of failing with a server error.
+- The observed facts of a flash intel alert and the immediate actions of a vulnerability advisory saved before 1.0.11 show as a list again, on the page, in the review queue, in the PDF and in the mail, rather than as one paragraph.
+- Approving ticked alerts, advisories or briefings together no longer reports a published one as not approved when its delivery does not start. It says so and that Resend delivers it, as approving one does.
+- Publishing an alert, an advisory or a detection engineering request from its edit form no longer says the save failed and shows the form again when its delivery does not start. It is published by then, and the page says so and that Resend delivers it.
 - A link to one event or tag on Data collection is no longer overruled by a loaded filter preset.
 - A background job with a long title no longer widens the page.
 - The Markdown export of PIRs and GIRs has every field, and no longer writes decision makers as a Python list.
@@ -87,7 +93,7 @@
 - An extracted event has the new `zsazsa-article-extraction` object, and the collection cache has a new table for the extracted articles.
 - "Allow pushing extracted events" is a new setting for each MISP server, off by default.
 - "Include zsazsa header and source" is a new setting for each MISP server, off by default.
-- `flash_intel_generate.md` and `analyser_relevance.md` changed. Copy them into the Docker volumes if you run zsazsa in Docker.
+- `flash_intel_generate.md` and `analyser_relevance.md` changed. If you changed them on the Prompts tab, or keep your own copies as a Docker installation does in `docker/volumes/prompts`, take their new versions.
 - Starter templates for flash intel alerts are read from `zsazsatemplates/flash_intel/`. A Docker installation keeps them in the new volume `docker/volumes/templates`: run `docker/setup.sh` again, or create that folder writable by uid 1000 before the containers start. Otherwise Docker creates it owned by root, and the example template is not copied into it.
 - The MCP server needs the new dependency `mcp`: run `venv/bin/pip install -r requirements.txt`. The new setting `MCP_MAX_TLP` defaults to `amber` when it is not in your configuration. The MCP server is off until you switch it on (`MCP_ENABLED`).
 - The new setting `API_MAX_TLP` defaults to `amber+strict` when it is not in your configuration. Saving the settings writes it.

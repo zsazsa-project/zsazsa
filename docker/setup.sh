@@ -184,10 +184,11 @@ config_is_filled() {
     [[ -n "$(config_value MISP_WEBAPP_URL "$1")" ]] && ! grep -q 'your-misp-instance' "$1"
 }
 
-# Reads a file this user cannot, through the zsazsa image.
+# Reads a file this user cannot, through this zsazsa's image.
 copy_out() {
-    docker image inspect zsazsa:latest > /dev/null 2>&1 || return 1
-    docker run --rm --user root --entrypoint cat -v "$1:/v:ro" zsazsa:latest "/v/$2" > "$3" 2> /dev/null
+    local image="$PROJECT:latest"
+    docker image inspect "$image" > /dev/null 2>&1 || return 1
+    docker run --rm --user root --entrypoint cat -v "$1:/v:ro" "$image" "/v/$2" > "$3" 2> /dev/null
 }
 
 docker_available() { docker compose version > /dev/null 2>&1; }
@@ -286,7 +287,7 @@ ask_project() {
     while true; do
         other=$(docker ps -a --filter "label=com.docker.compose.project=$PROJECT" \
             --format '{{.Label "com.docker.compose.project.working_dir"}}' 2> /dev/null | awk 'NR == 1' || true)
-        [[ -d "$other" && ! "$other" -ef "$DIR" ]] || return 0
+        [[ -d "$other" && ! "$other" -ef "$DIR" ]] || break
         warn "The project name $PROJECT is already used in $other."
         while true; do
             PROJECT=$(ask_required "Project name for this zsazsa") || exit 1
@@ -294,6 +295,8 @@ ask_project() {
             warn "Use lower case letters, digits, - and _."
         done
     done
+    # Both can use one Redis, and each lists only its own background jobs.
+    [[ "$PROJECT" == zsazsa ]] || SETTINGS+=("JOB_REDIS_KEY=$PROJECT:jobs")
 }
 
 # ── Questions: the configuration ──────────────────────────────────────────────

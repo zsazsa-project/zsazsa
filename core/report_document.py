@@ -25,6 +25,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+from datetime import date
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
 
@@ -331,8 +332,14 @@ def _title(doc, lines) -> str:
 
 
 def _created(doc) -> str:
+    """The day the PDF was made, or "" when its metadata gives no real day."""
     match = re.match(r"D:(\d{4})(\d{2})(\d{2})", (doc.metadata or {}).get("creationDate", ""))
-    return "-".join(match.groups()) if match else ""
+    if not match:
+        return ""
+    try:
+        return date(*map(int, match.groups())).isoformat()
+    except ValueError:
+        return ""
 
 
 def _tlp(lines) -> str:

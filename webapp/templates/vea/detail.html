@@ -199,7 +199,7 @@
       <div class="card-body">
         <div class="fw-semibold small mb-1">Immediate</div>
         {% if vea.immediate_actions %}
-        <div class="md-body">{{ vea.immediate_actions | join('\n') | md }}</div>
+        <div class="md-body">{{ vea.immediate_actions | markdown_list | md }}</div>
         {% else %}
         <p class="text-muted mb-0"><em>None recorded.</em></p>
         {% endif %}

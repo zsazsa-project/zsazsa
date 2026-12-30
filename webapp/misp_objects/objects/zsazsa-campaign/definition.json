@@ -3,7 +3,7 @@
     "meta-category": "intelligence",
     "description": "A campaign profile of zsazsa: a set of articles and MISP events about the same activity, with the analyst's assessment",
     "uuid": "487a9351-fdb1-4187-86d7-df02e322d40e",
-    "version": 1,
+    "version": 2,
     "attributes": {
         "campaign-id": {
             "misp-attribute": "text",

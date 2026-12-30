@@ -548,6 +548,28 @@ class TickedDrafts(unittest.TestCase):
                 self.assertEqual([c.args[0] for c in calls.publish.call_args_list], ["a" * 36, "b" * 36])
                 self.assertEqual(calls.deliver.call_count, 2)
 
+    def test_a_delivery_that_does_not_start_leaves_them_published_and_says_to_resend(self):
+        for module, path, kind, delivery in self.LISTS:
+            records = self.records(kind)
+            ticked = [uuid for uuid, record in records.items() if self.STATES[uuid] in ("draft", "pending-review")]
+            with self.subTest(kind), \
+                 mock.patch.object(misp_store, f"get_{kind}", side_effect=records.get), \
+                 mock.patch.object(misp_store, f"publish_{kind}", return_value=True), \
+                 mock.patch.object(module, delivery, side_effect=RuntimeError("Redis is down")), \
+                 self.assertLogs(module.__name__, "ERROR"):
+                self.client.post(path + "/selected", headers=self.headers,
+                                 data={"csrf_token": "test-token", "action": "approve", "ids": ticked})
+                with self.client.session_transaction() as session:
+                    flashed = session.pop("_flashes", [])
+                warnings = [text for category, text in flashed if category == "warning"]
+                self.assertEqual(len(warnings), len(ticked), flashed)
+                for text in warnings:
+                    self.assertNotIn("Could not approve", text)
+                    self.assertIn("Resend delivers it", text)
+                self.assertTrue(any(category == "success" and "approved and published" in text
+                                    for category, text in flashed), flashed)
+                self.assertFalse(any("being sent" in text for _category, text in flashed), flashed)
+
     def test_approving_needs_publish_rights(self):
         for module, path, kind, delivery in self.LISTS:
             with self.subTest(kind):

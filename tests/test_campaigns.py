@@ -519,7 +519,8 @@ class ReadingASource(CampaignCase):
     def test_a_source_that_cannot_be_read_keeps_what_was_stored(self):
         campaign = self.campaign(source(A, context=[technique()]), source(B, published_date="2026-11-01",
                                                                          published_origin="analyst"))
-        read = {"title": "Story b", "published_date": "2026-11-05", "published_origin": "text", "read_at": "now", "cves": []}
+        read = {"title": "Story b", "published_date": "2026-11-05", "published_origin": "text", "read_at": "now", "cves": [],
+                "source_reliability": ""}
 
         def fetch(s):
             return (None, False, "gone") if s.event_uuid == A else (MISPEvent(), False, "")
@@ -544,7 +545,7 @@ class ReadingASource(CampaignCase):
 
         def read_event(event, is_misp, extraction):
             return {"read_at": "now", "cves": [], "indicator_count": 1, "published_date": "2026-11-05",
-                    "published_origin": "text"}, [row(f"{event.info}.example")]
+                    "published_origin": "text", "source_reliability": ""}, [row(f"{event.info}.example")]
 
         with mock.patch.object(campaign_sources, "_fetch", side_effect=fetch), \
              mock.patch.object(campaign_sources, "read_event", side_effect=read_event):
@@ -628,6 +629,27 @@ class ReadingASource(CampaignCase):
             found, _unknown = campaign_sources.from_cache([(A, isac), (B, isac)])
         self.assertEqual([(s["source_reliability"], s["cves"]) for s in found],
                          [("C", ["CVE-2026-1234"]), ("A", ["CVE-2026-1234"])], "the event's own rating comes first")
+
+    def test_reading_a_source_keeps_the_rating_of_its_collection_source(self):
+        """Reading took the rating from the event's tags alone, so a source
+        rated by its collection source lost it once it was read."""
+        isac = collection_cache.manual_source_id("isac")
+        plain, rated = MISPEvent(), MISPEvent()
+        for event in (plain, rated):
+            event.info, event.date = "Story", "2026-11-21"
+        rated.add_tag('admiralty-scale:source-reliability="a"')
+        uuid = self.campaign(source(A, source_id=isac, source_reliability="C"),
+                             source(B, source_id=isac, source_reliability="C")).uuid
+        sources = [SimpleNamespace(name="isac", source_reliability="C")]
+        with mock.patch.object(misp_store, "list_collection_sources", return_value=sources), \
+             mock.patch.object(campaign_sources, "_fetch",
+                               side_effect=lambda s: (rated if s.event_uuid == B else plain, False, "")), \
+             mock.patch.object(campaign_sources, "_extraction", return_value=None), \
+             mock.patch.object(campaign_sources, "article_blocks", return_value=[]), \
+             mock.patch("webapp.article_events._warninglist_hits", return_value={}):
+            campaign_sources.read_sources(uuid)
+        self.assertEqual([(s.source_reliability, s.read_error) for s in campaigns.get_campaign(uuid).sources],
+                         [("C", ""), ("A", "")], "the event's own rating comes first")
 
     def test_events_that_share_something_are_suggested_until_dismissed(self):
         """A shared indicator counts more than a CVE, unless it was left out."""

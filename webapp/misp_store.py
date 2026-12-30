@@ -1857,15 +1857,16 @@ def rename_subscription_product(old_name: str, new_name: str, apply: bool = Fals
 
 # ── PIR CRUD ──────────────────────────────────────────────────────────────────
 
-def list_selectable_pirs(*linked_uuids):
+def list_selectable_pirs(*linked_uuids, strict=False):
     """The PIRs a product may be linked to, newest intake state respected.
 
     A PIR that is still in intake has not been agreed yet, so a product must not
     claim to answer it. The one exception is a PIR the product is already linked
     to: it stays in the list whatever its status has become, or reopening an
-    older product and saving it would quietly drop the link.
+    older product and saving it would quietly drop the link. ``strict`` is as
+    for list_pirs().
     """
-    return [p for p in list_pirs() if p.status == "Active" or p.uuid in linked_uuids]
+    return [p for p in list_pirs(strict=strict) if p.status == "Active" or p.uuid in linked_uuids]
 
 
 def list_pirs(strict=False):
@@ -5879,7 +5880,7 @@ def render_fia_markdown(fia, fia_id=None, include_source_links=False, preview_ur
         "",
         "## What happened",
         "",
-        nest_headings("\n".join(fia.what_happened or [])) or "_None recorded._",
+        nest_headings(markdown_list(fia.what_happened)) or "_None recorded._",
         "",
         f"**Source:** {fia.source_description or 'unspecified'}",
         f"**Source reliability:** {fia.source_reliability or 'F'}",
@@ -6856,7 +6857,7 @@ def render_vea_markdown(vea, vea_id=None, preview_url: str = ""):
         "",
         "### Immediate",
         "",
-        nest_headings("\n".join(vea.immediate_actions or []), levels=3) or "- (none recorded)",
+        nest_headings(markdown_list(vea.immediate_actions), levels=3) or "- (none recorded)",
         "",
         "### Patch timeline",
         "",

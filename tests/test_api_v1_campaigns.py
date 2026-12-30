@@ -127,6 +127,18 @@ class Changing(CampaignApi):
                          ("Phishing of tenants.", ["SOC"], "dormant", ["Fighting Ursa"], PIR, "ARTEX"))
         self.assertEqual(audit.get_logs(limit=1)[0]["action"], "update")
 
+    def test_pirs_misp_could_not_list_are_a_503_not_the_callers_mistake(self):
+        def unreadable(*linked, strict=False):
+            # As list_selectable_pirs() is when MISP cannot be read.
+            if strict:
+                raise RuntimeError("MISP search page 1 failed")
+            return []
+
+        made = self.created()
+        with mock.patch.object(misp_store, "list_selectable_pirs", side_effect=unreadable), \
+             self.assertLogs("webapp.routes.api_v1", "WARNING"):
+            self.assertError(self.api("PATCH", f"/{made['uuid']}", {"linked_pir_uuid": PIR}), 503, "PIRs")
+
     def test_the_notes_it_writes_are_read_back(self):
         made = self.created()
         self.api("PATCH", f"/{made['uuid']}", {"notes": "Ask the ISAC about the lures."})

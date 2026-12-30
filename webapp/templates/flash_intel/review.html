@@ -223,7 +223,7 @@
                   {% if f.what_happened %}
                   <div class="mb-3">
                     <div class="fw-semibold small text-uppercase text-muted mb-1" style="letter-spacing:.05em;">What happened</div>
-                    <div class="report-md-body md-body" data-md="{{ f.what_happened | join('\n') | e }}" style="font-size:.85rem;"></div>
+                    <div class="report-md-body md-body" data-md="{{ f.what_happened | markdown_list | e }}" style="font-size:.85rem;"></div>
                     <p class="mt-2 mb-0" style="font-size:.78rem;">
                       <span class="pretext">Source:</span> {{ (f.source_description or 'unspecified') | md_inline }}
                       {% if f.source_reliability %} &middot; <span class="pretext">Reliability:</span> {{ f.source_reliability }}{% endif %}

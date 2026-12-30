@@ -4,7 +4,8 @@
 name: zsazsa
 
 x-zsazsa: &zsazsa
-  image: zsazsa:latest
+  # Named after the project, so a second zsazsa on this host builds its own.
+  image: ${COMPOSE_PROJECT_NAME:-zsazsa}:latest
   build:
     context: ..
     dockerfile: docker/Dockerfile

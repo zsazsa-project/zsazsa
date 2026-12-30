@@ -351,6 +351,38 @@ class Push(unittest.TestCase):
         self.there.update_event_report.assert_not_called()
         self.there.add_event_report.assert_not_called()
 
+    def pushed_again(self, earlier: dict):
+        """A second push to Community MISP of the draft, raised from TLP:CLEAR
+        to TLP:AMBER and without its Satacom cluster since the push before."""
+        e = draft(tags=(("tlp:amber", False), ('admiralty-scale:source-reliability="b"', False),
+                        (ae.TAG_RECORD, True), (ae.TAG_REVIEW, True)))
+        there = MISPEvent()
+        there.from_dict(uuid=DRAFT, id="901", info="x")
+        for name, local in (("tlp:clear", False), ('misp-galaxy:malpedia="Satacom"', False),
+                            ('admiralty-scale:source-reliability="b"', False), ("their:own", False),
+                            ('workflow:state="complete"', True)):
+            there.add_tag(name).local = local
+        self.there.event_exists.return_value = True
+        self.there.get_event.return_value = there
+        pushes = [{"target": "community-misp", "label": "Community MISP", "at": "then", "by": "a@b",
+                   "uuids": [], **earlier}]
+        with mock.patch.object(ae, "get_draft", return_value=e), \
+             mock.patch.object(ae, "load_state", return_value=state(pushes=pushes)):
+            self.push()
+        return {c.args[1] for c in self.there.untag.call_args_list}
+
+    def test_pushed_again_what_the_push_before_sent_and_this_one_does_not_comes_off(self):
+        """MISP only adds the tags an edit sends, so the event there stayed
+        TLP:CLEAR beside TLP:AMBER, with the cluster the analyst removed."""
+        gone = self.pushed_again({"tlp": "clear", "tags": ["tlp:clear", 'misp-galaxy:malpedia="Satacom"',
+                                                          'admiralty-scale:source-reliability="b"']})
+        self.assertEqual(gone, {"tlp:clear", 'misp-galaxy:malpedia="Satacom"'})
+        sent = ae.save_state.call_args.args[2]["pushes"][-1]["tags"]
+        self.assertEqual(sent, ['admiralty-scale:source-reliability="b"', "tlp:amber"])
+
+    def test_pushed_again_after_a_push_that_kept_no_tags_its_tlp_comes_off(self):
+        self.assertEqual(self.pushed_again({"tlp": "clear"}), {"tlp:clear"})
+
     def test_the_push_dialog_names_the_source_tag(self):
         self.there.search_tags.return_value = []
         with mock.patch.object(ae, "push_targets", return_value=[{**self.TARGETS[1], "credit": True}]):

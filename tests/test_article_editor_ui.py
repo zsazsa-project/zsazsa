@@ -70,7 +70,8 @@ class ThePickersInTheBrowser(unittest.TestCase):
 
         tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(tmp.cleanup)
-        cls.edit_tag = mock.Mock(return_value={})
+        # As the real one, it answers with the draft as the editor shows it.
+        cls.edit_tag = mock.Mock(side_effect=lambda uuid, data, user: article_events.editor_view(_draft(draft)))
         patchers = [mock.patch.object(config, "DB_FILE", str(Path(tmp.name) / "test.db"), create=True),
                     mock.patch.object(config, "LOG_FILE", str(Path(tmp.name) / "test.log"), create=True),
                     mock.patch.object(config, "MISP_SESSION_REDIRECT_TO_LOGIN", False),

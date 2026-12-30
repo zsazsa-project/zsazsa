@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import pymupdf
@@ -146,6 +147,13 @@ class Reading(unittest.TestCase):
         self.assertEqual((reading["title"], reading["created"]), ("Enisa Threat Landscape", "2026-10-30"))
         reading = _read(_pdf(pages, metadata={"title": "2026 State of Security"}))
         self.assertEqual((reading["title"], reading["created"]), ("2026 State of Security", ""))
+
+    def test_a_creation_date_that_is_no_date_is_left_out(self):
+        # It becomes the event's date when the analyst gives none, and PyMISP
+        # refuses an event with a date like these.
+        for raw in ("D:00000000000000", "D:20261345093741", "D:20260230"):
+            doc = SimpleNamespace(metadata={"creationDate": raw})
+            self.assertEqual(rd._created(doc), "", raw)
 
     def test_a_scanned_pdf_is_refused(self):
         with self.assertRaisesRegex(rd.ReportError, "scanned"):
