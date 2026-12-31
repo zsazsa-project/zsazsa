@@ -374,7 +374,7 @@
             {% set hinted_source = (fia.source_event_hints.get(u) if fia and fia.source_event_hints else '') %}
             {% set event_base = ((meta.source_url if meta and meta.source_url else misp_webapp_url) or '') %}
             {% set event_url = event_base.rstrip('/') ~ '/events/view/' ~ u %}
-            <div class="uuid-row d-flex gap-2 mb-2" {% if not is_edit %}data-tlp="{{ source_tlps.get(u, '') }}"{% endif %}>
+            <div class="uuid-row d-flex gap-2 mb-2" data-tlp="{{ source_tlps.get(u, '') }}">
               <div class="flex-grow-1">
                 <div class="d-flex gap-2">
                   <input type="text" name="source_event_url_item" class="form-control form-control-sm font-monospace source-uuid-input"
@@ -495,7 +495,7 @@
             <label class="choice" for="fia-tlp-{{ loop.index }}"><span class="tlp-badge tlp-{{ t | slug }}">TLP:{{ t | upper }}</span></label>
             {% endfor %}
           </div>
-          {% if not is_edit %}<div class="form-text" id="source-tlp" role="status"></div>{% endif %}
+          <div class="form-text" id="source-tlp" role="status"></div>
         </div>
         <div>
           <label class="form-label">Linked PIR</label>

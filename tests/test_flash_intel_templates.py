@@ -1,4 +1,10 @@
-"""Starter files are local defaults. The source TLP applies even without one."""
+"""Starter files are local defaults. The source TLP applies even without one.
+
+An alert keeps at least the TLP of its strictest source event when it is
+created, edited or approved. MISP and the delivery are stubbed.
+
+    python -m unittest tests.test_flash_intel_templates
+"""
 
 import tempfile
 import unittest
@@ -59,7 +65,7 @@ class StarterFiles(unittest.TestCase):
         self.assertEqual(starter_templates.flash_intel_templates(), [])
 
 
-class NewAlert(unittest.TestCase):
+class _Wizard(unittest.TestCase):
     def setUp(self):
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         for patch in (
@@ -83,6 +89,8 @@ class NewAlert(unittest.TestCase):
         with self.client.session_transaction() as session:
             session["_csrf_token"] = "tok"
 
+
+class NewAlert(_Wizard):
     def test_blank_form_offers_the_example_without_applying_it(self):
         page = BeautifulSoup(self.client.get(NEW).data, "html.parser")
         self.assertIn("Credential leak", page.select_one("#starter-template").text)
@@ -155,3 +163,86 @@ class NewAlert(unittest.TestCase):
         self.assertIn("Analyst text", page.select_one('[name="summary"]').text)
         self.assertEqual(page.select_one('[name="feedback_deadline"]')["value"], "2027-01-02")
         self.assertIn(SECOND, page.select(".source-uuid-input")[1]["value"])
+
+
+class ExistingAlert(_Wizard):
+    ALERT = "99999999-8888-7777-6666-555555555555"
+
+    def setUp(self):
+        super().setUp()
+        self.update = self.enterContext(mock.patch.object(misp_store, "update_fia"))
+        self.publish = self.enterContext(mock.patch.object(misp_store, "publish_fia", return_value=True))
+        self.enterContext(mock.patch.object(flash_intel, "_start_flash_intel_delivery"))
+        self.enterContext(mock.patch("webapp.misp_session.current_user_can_publish", return_value=True))
+        self.get = self.enterContext(mock.patch.object(misp_store, "get_fia"))
+
+    def alert(self, tlp, *sources):
+        stored = flash_intel._form_data(MultiDict(), "FIA-7")
+        stored.update(tlp=tlp, title="Alert", audience="SOC", review_state="pending-review",
+                      source_event_uuids=list(sources))
+        self.get.return_value = SimpleNamespace(uuid=self.ALERT, **stored)
+        return self.get.return_value
+
+    def edit(self, alert, tlp, action="save"):
+        return self.client.post(f"/products/flash-intel/{self.ALERT}/edit", data={
+            "csrf_token": "tok", "title": alert.title, "audience": "SOC", "tlp": tlp, "action": action,
+            "source_event_url_item": alert.source_event_uuids})
+
+    def flashed(self):
+        with self.client.session_transaction() as session:
+            return [text for _category, text in session.pop("_flashes", [])]
+
+    def test_an_edit_below_a_source_is_saved_at_the_source_tlp_and_says_so(self):
+        self.fetch.return_value = [event(FIRST, "tlp:red")]
+        for action in ("save", "publish"):
+            with self.subTest(action):
+                self.assertEqual(self.edit(self.alert("red", FIRST), "clear", action).status_code, 302)
+                self.assertEqual(self.update.call_args.args[1]["tlp"], "red")
+                self.assertIn("The alert classification was set to TLP:RED.", self.flashed())
+        self.publish.assert_called_once_with(self.ALERT)
+
+    def test_a_source_misp_does_not_return_does_not_stop_the_edit(self):
+        self.fetch.return_value = [event(FIRST, "tlp:green")]
+        self.assertEqual(self.edit(self.alert("green", FIRST, SECOND), "clear").status_code, 302)
+        self.assertEqual(self.update.call_args.args[1]["tlp"], "green")
+
+    def test_the_edit_form_keeps_to_the_tlp_of_the_sources(self):
+        self.fetch.return_value = [event(FIRST, "tlp:red")]
+        self.alert("red", FIRST)
+        page = BeautifulSoup(self.client.get(f"/products/flash-intel/{self.ALERT}/edit").data, "html.parser")
+        self.assertEqual(page.select_one(".uuid-row")["data-tlp"], "red")
+        self.assertTrue(page.select_one("#source-tlp"))
+
+    def test_an_alert_below_a_source_is_not_approved(self):
+        cases = ((["tlp:red"], "clear", False), ([], "green", False), (["tlp:green"], "amber", True),
+                 (None, "clear", True))
+        for tags, tlp, approved in cases:
+            with self.subTest(tags=tags, tlp=tlp):
+                self.publish.reset_mock()
+                self.fetch.return_value = [] if tags is None else [event(FIRST, *tags)]
+                self.alert(tlp, FIRST)
+                self.client.post(f"/products/flash-intel/{self.ALERT}/approve", data={"csrf_token": "tok"})
+                self.assertEqual(self.publish.called, approved)
+                refused = [text for text in self.flashed() if "Raise its TLP when editing the alert" in text]
+                self.assertEqual(bool(refused), not approved, refused)
+
+    def test_the_detail_page_disables_approve_below_a_source(self):
+        self.fetch.return_value = [event(FIRST, "tlp:red")]
+        self.enterContext(mock.patch.object(misp_store, "list_product_feedback", return_value=[]))
+        self.enterContext(mock.patch.object(misp_store, "recipient_preview", return_value=[]))
+        for tlp, disabled in (("amber", True), ("red", False)):
+            with self.subTest(tlp):
+                self.alert(tlp, FIRST)
+                page = BeautifulSoup(self.client.get(f"/products/flash-intel/{self.ALERT}").data, "html.parser")
+                button = next(b for b in page.select("button") if "Approve & publish" in b.text)
+                self.assertEqual(button.has_attr("disabled"), disabled)
+                self.assertEqual("Raise its TLP when editing the alert" in page.text, disabled)
+
+    def test_a_ticked_alert_below_a_source_is_left_out(self):
+        self.fetch.return_value = [event(FIRST, "tlp:red")]
+        self.alert("amber", FIRST)
+        self.client.post("/products/flash-intel/selected",
+                         data={"csrf_token": "tok", "action": "approve", "ids": [self.ALERT]})
+        self.publish.assert_not_called()
+        self.assertIn("FIA-7 is TLP:AMBER, but a source event is TLP:RED. Raise its TLP when editing the alert.",
+                      self.flashed())

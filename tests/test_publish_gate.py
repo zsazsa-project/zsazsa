@@ -70,7 +70,7 @@ class _FlashIntelFixture(_Gate):
         self.update = self.stub(flash_intel.misp_store, "update_fia")
         self.publish = self.stub(flash_intel.misp_store, "publish_fia")
         self.stub(flash_intel.misp_store, "fetch_source_events", return_value=[])
-        self.stub(flash_intel, "_form_data", return_value={"audience": "SOC"})
+        self.stub(flash_intel, "_form_data", return_value={"tlp": "amber", "audience": "SOC"})
         self.deliver = self.stub(flash_intel, "_start_flash_intel_delivery")
         self.stub(flash_intel.audit, "record")
 
@@ -130,7 +130,7 @@ class FlashIntelPublisher(_FlashIntelFixture):
     def test_publishing_from_the_wizard_takes_an_audience(self):
         """Approve asks for one; publishing from the wizard did not, and the
         alert went out to nobody."""
-        with mock.patch.object(flash_intel, "_form_data", return_value={"audience": ""}):
+        with mock.patch.object(flash_intel, "_form_data", return_value={"tlp": "amber", "audience": ""}):
             self.client.post(f"/products/flash-intel/{UUID}/edit", data={"action": "publish"})
         self.assertEqual(self.update.call_args.args[1]["review_state"], "pending-review")
         self.publish.assert_not_called()

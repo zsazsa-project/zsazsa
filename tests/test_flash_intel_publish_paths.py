@@ -45,7 +45,7 @@ class WizardPublish(unittest.TestCase):
              mock.patch.object(flash_intel.misp_store, "update_fia") as update, \
              mock.patch.object(flash_intel.misp_store, "publish_fia", return_value=in_misp) as publish, \
              mock.patch.object(flash_intel.misp_store, "fetch_source_events", return_value=[]), \
-             mock.patch.object(flash_intel, "_form_data", return_value={"audience": "SOC"}), \
+             mock.patch.object(flash_intel, "_form_data", return_value={"audience": "SOC", "tlp": "amber"}), \
              mock.patch.object(flash_intel, "_start_flash_intel_delivery") as deliver, \
              mock.patch.object(flash_intel.audit, "record"):
             reply = self.client.post(f"/products/flash-intel/{self.uuid}/edit",
@@ -100,7 +100,7 @@ class WizardPublishThatGoesWrongAfterwards(unittest.TestCase):
              mock.patch.object(module.misp_store, f"publish_{kind}", return_value=True) as publish, \
              mock.patch.object(module.misp_store, "der_field_errors", return_value=[]), \
              mock.patch.object(module.misp_store, "fetch_source_events", return_value=[]), \
-             mock.patch.object(module, "_form_data", return_value={"audience": "SOC"}), \
+             mock.patch.object(module, "_form_data", return_value={"audience": "SOC", "tlp": "amber"}), \
              mock.patch.object(module, delivery, side_effect=deliver), \
              mock.patch.object(module.audit, "record", side_effect=record), \
              self.assertLogs(level="ERROR"):
