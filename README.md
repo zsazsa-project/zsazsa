@@ -156,6 +156,33 @@ A **flash intel alert** is a short warning about one event that needs attention 
 
 ![docs/6-flashintel.png](docs/6-flashintel.png)
 
+On a new alert, choose **Start from a template**, then **Apply template**. Try **Credential leak**.
+It fills only empty fields you have not edited, even if you have cleared a field. You can edit the
+result before saving. Applying a template can raise the TLP, never lower it. No AI is involved.
+
+With or without a template, a new alert cannot be less restrictive than its source events. The
+server checks them again when you save or submit. If it cannot retrieve one, check the event URL
+and server and try again.
+
+##### Adding a starter template
+
+Copy [credential-leak.md](zsazsatemplates/flash_intel/credential-leak.md) to another `.md` file in
+`zsazsatemplates/flash_intel/` (in [Docker](docker/README.md#where-your-files-are),
+`docker/volumes/templates/flash_intel/`). Use UTF-8, at most 64 KiB, and a single `# Name` for the
+picker. Include one or more of these sections, each once, with its text on the lines below:
+
+| Heading | Content |
+|---|---|
+| `## Summary`, `## Intelligence gaps` | Markdown |
+| `## Action required` | One line |
+| `## Immediate actions`, `## Near-term actions` | One action per line, without bullets |
+| `## TLP` | clear, green, amber, amber+strict or red |
+
+Use `[[title]]` in the text to insert the current alert title. If the title is empty, the field
+is skipped until you enter one and apply again. This is a plain text substitution, not Jinja.
+The next new alert picks up file changes. Malformed files are skipped and logged. Templates are
+available to everyone who creates alerts on this installation, so keep private details out of them.
+
 #### Threat actor profile
 
 A **threat actor profile** starts from what the MISP galaxies hold about the actor, which you expand with your own findings.

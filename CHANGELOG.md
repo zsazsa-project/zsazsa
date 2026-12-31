@@ -4,6 +4,7 @@
 
 ### Added
 
+- New flash intel alerts can start from an editable Markdown template, with Credential leak as an example (#24).
 - An article on Data collection can be extracted into a MISP event.
 - In the review of an extracted event, observed and reported indicators start with to_ids on, and to_ids can be enabled per type of capability.
 - With "Include zsazsa header and source" on for a MISP server, an extracted event pushed there has a line crediting zsazsa above its article and Diamond Model reports, and the tag `curation:source="zsazsa"`.
@@ -31,6 +32,7 @@
 
 ### Changed
 
+- New flash intel alerts keep at least the strictest TLP of their source events, with or without a template.
 - Flash intel alerts state their confidence more carefully.
 - Improved relevance check in analyser_relevance.md prompt 
 - The relevance check asks OpenAI for valid JSON.
@@ -86,6 +88,7 @@
 - "Allow pushing extracted events" is a new setting for each MISP server, off by default.
 - "Include zsazsa header and source" is a new setting for each MISP server, off by default.
 - `flash_intel_generate.md` and `analyser_relevance.md` changed. Copy them into the Docker volumes if you run zsazsa in Docker.
+- Starter templates for flash intel alerts are read from `zsazsatemplates/flash_intel/`. A Docker installation keeps them in the new volume `docker/volumes/templates`: run `docker/setup.sh` again, or create that folder writable by uid 1000 before the containers start. Otherwise Docker creates it owned by root, and the example template is not copied into it.
 - The MCP server needs the new dependency `mcp`: run `venv/bin/pip install -r requirements.txt`. The new setting `MCP_MAX_TLP` defaults to `amber` when it is not in your configuration. The MCP server is off until you switch it on (`MCP_ENABLED`).
 - The new setting `API_MAX_TLP` defaults to `amber+strict` when it is not in your configuration. Saving the settings writes it.
 - Campaign profiles are MISP events with the new objects `zsazsa-campaign` and `zsazsa-campaign-source` and the tag `zsazsa:ctiproduct="campaign-profile"`. The new setting `TAG_CAMPAIGN` has that value when it is not in your configuration. The collection cache gets four tables on start. Nothing needs doing.

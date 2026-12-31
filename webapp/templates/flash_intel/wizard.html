@@ -110,6 +110,25 @@
     </div>
     {% endif %}
 
+    {% if not is_edit and starter_templates %}
+    <div class="card content-card mb-4">
+      <div class="card-body">
+        <label class="form-label" for="starter-template">Start from a template</label>
+        <input type="hidden" name="template_edited" value="{{ request.form.get('template_edited', '') }}">
+        <div class="d-flex gap-2">
+          <select class="form-select" id="starter-template" aria-describedby="template-status">
+            <option value="">Select a template…</option>
+            {% for template in starter_templates %}
+            <option value="{{ loop.index }}" data-fields='{{ template.fields | tojson }}'>{{ template.name }}</option>
+            {% endfor %}
+          </select>
+          <button type="button" class="btn btn-outline-primary text-nowrap" id="apply-template" disabled>Apply template</button>
+        </div>
+        <div class="form-text" id="template-status" role="status">Only empty fields you have not edited will be filled. TLP can only go up.</div>
+      </div>
+    </div>
+    {% endif %}
+
     <div class="card content-card form-step mb-4" id="step-summary" data-step='input[name="title"], textarea[name="summary"]'>
       <div class="card-header d-flex align-items-center"><span class="step-num">1</span>Summary</div>
       <div class="card-body">
@@ -355,7 +374,7 @@
             {% set hinted_source = (fia.source_event_hints.get(u) if fia and fia.source_event_hints else '') %}
             {% set event_base = ((meta.source_url if meta and meta.source_url else misp_webapp_url) or '') %}
             {% set event_url = event_base.rstrip('/') ~ '/events/view/' ~ u %}
-            <div class="uuid-row d-flex gap-2 mb-2">
+            <div class="uuid-row d-flex gap-2 mb-2" {% if not is_edit %}data-tlp="{{ source_tlps.get(u, '') }}"{% endif %}>
               <div class="flex-grow-1">
                 <div class="d-flex gap-2">
                   <input type="text" name="source_event_url_item" class="form-control form-control-sm font-monospace source-uuid-input"
@@ -417,7 +436,7 @@
         <div>
           <label class="form-label">Feedback deadline</label>
           <input type="date" name="feedback_deadline" class="form-control"
-            value="{{ fia.feedback_deadline.isoformat() if fia and fia.feedback_deadline else '' }}">
+            value="{{ fia.feedback_deadline if fia and fia.feedback_deadline else '' }}">
         </div>
       </div>
     </div>
@@ -476,6 +495,7 @@
             <label class="choice" for="fia-tlp-{{ loop.index }}"><span class="tlp-badge tlp-{{ t | slug }}">TLP:{{ t | upper }}</span></label>
             {% endfor %}
           </div>
+          {% if not is_edit %}<div class="form-text" id="source-tlp" role="status"></div>{% endif %}
         </div>
         <div>
           <label class="form-label">Linked PIR</label>
@@ -568,6 +588,75 @@
 
   // Dynamic source MISP event rows
   var uuidList = document.getElementById('uuid-list');
+  var tlpNote = document.getElementById('source-tlp');
+  var levels = {{ tlp_levels | tojson }};
+  var choices = document.querySelectorAll('#fia-form input[name="tlp"]');
+
+  function raiseTlp(level) {
+    var index = levels.indexOf(level);
+    if (index <= levels.indexOf(document.querySelector('#fia-form input[name="tlp"]:checked').value)) return false;
+    choices[index].checked = true;
+    choices[index].dispatchEvent(new Event('change', {bubbles: true}));
+    return true;
+  }
+
+  function updateSourceTlp() {
+    if (!tlpNote) return;
+    var floor = 0;
+    uuidList.querySelectorAll('.uuid-row').forEach(function(row) {
+      floor = Math.max(floor, levels.indexOf(row.dataset.tlp));
+    });
+    raiseTlp(levels[floor]);
+    choices.forEach(function(choice, index) { choice.disabled = index < floor; });
+    tlpNote.textContent = floor ? 'Source events require at least TLP:' + levels[floor].toUpperCase() + '.' : '';
+  }
+  updateSourceTlp();
+
+  var picker = document.getElementById('starter-template');
+  if (picker) {
+    var form = picker.form;
+    var apply = document.getElementById('apply-template');
+    var status = document.getElementById('template-status');
+    // Keep an intentional deletion even when validation returns the form.
+    var editedNames = form.elements.namedItem('template_edited');
+    var edited = new Set(editedNames.value.split(' ').filter(Boolean));
+    form.addEventListener('input', function(e) {
+      if (!e.target.name || e.target.value || !e.target.matches('textarea, input')) return;
+      edited.add(e.target.name);
+      editedNames.value = Array.from(edited).join(' ');
+    });
+    picker.addEventListener('change', function() { apply.disabled = !picker.value; });
+    apply.addEventListener('click', function() {
+      var option = picker.selectedOptions[0];
+      if (!picker.value) return;
+      var fields = JSON.parse(option.dataset.fields);
+      var title = form.elements.namedItem('title').value.trim();
+      var filled = 0, skipped = 0, needsTitle = false;
+      Object.entries(fields).forEach(function(entry) {
+        var name = entry[0], text = entry[1];
+        if (name === 'tlp') {
+          if (raiseTlp(text)) filled++;
+          else skipped++;
+          return;
+        }
+        var field = form.elements.namedItem(name);
+        if (!field || field.value || edited.has(name)) {
+          skipped++;
+          return;
+        }
+        if (!title && text.includes('[[title]]')) {
+          needsTitle = true;
+          skipped++;
+          return;
+        }
+        field.value = text.split('[[title]]').join(title);
+        field.dispatchEvent(new Event('input', {bubbles: true}));
+        filled++;
+      });
+      status.textContent = option.text + ': fields filled: ' + filled + ', unchanged: ' + skipped + '.' +
+        (needsTitle ? ' Enter a title and apply again to fill the fields that need it.' : '');
+    });
+  }
 
   function renderUuidMeta(row, meta, notFound) {
     if (!row) return;
@@ -616,6 +705,8 @@
     var serverInput = row.querySelector('.source-server-input');
     var serverId = serverInput ? (serverInput.value || '').trim() : '';
     if (!eventRef) {
+      delete row.dataset.tlp;
+      updateSourceTlp();
       var emptyBox = row.querySelector('.uuid-meta');
       if (emptyBox) emptyBox.textContent = '';
       return;
@@ -624,20 +715,25 @@
     if (serverId) {
       url += '&server=' + encodeURIComponent(serverId);
     }
+    function stillCurrent() {
+      return input.value.trim() === eventRef && (!serverInput || serverInput.value.trim() === serverId);
+    }
     fetch(url)
       .then(function(r) {
-        if (!r.ok) throw new Error('not-found');
-        return r.json();
+        return r.ok ? r.json() : null;
       })
+      .catch(function() { return null; })
       .then(function(data) {
+        if (!stillCurrent()) return;
         if (!data || !data.ok) {
+          delete row.dataset.tlp;
+          updateSourceTlp();
           renderUuidMeta(row, null, true);
           return;
         }
         renderUuidMeta(row, data, false);
-      })
-      .catch(function() {
-        renderUuidMeta(row, null, true);
+        row.dataset.tlp = data.tlp;
+        updateSourceTlp();
       });
   }
 
@@ -693,7 +789,10 @@
   });
   uuidList.addEventListener('click', function(e) {
     var btn = e.target.closest('.uuid-remove');
-    if (btn) btn.closest('.uuid-row').remove();
+    if (btn) {
+      btn.closest('.uuid-row').remove();
+      updateSourceTlp();
+    }
   });
 
   // Bootstrap tooltips

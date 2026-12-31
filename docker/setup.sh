@@ -737,7 +737,7 @@ docker_apply() {
     if [[ "$(uname -s)" == Darwin && "$NETWORK" == host ]]; then
         next "On macOS, Docker Desktop containers do not share the Mac's 127.0.0.1: MISP or Redis on this Mac need host.docker.internal instead."
     fi
-    mkdir -p "$VOL/config" "$VOL/data" "$VOL/prompts"
+    mkdir -p "$VOL/config" "$VOL/data" "$VOL/prompts" "$VOL/templates"
     if [[ "$SCRAPER" == yes ]]; then mkdir -p "$VOL/scraper-config"; fi
 
     write_env
@@ -753,7 +753,7 @@ docker_apply() {
     # The container user has id 1000, whoever owns the folders on this host.
     step "Preparing docker/volumes" \
         dc run -T --rm --no-deps --user root --entrypoint sh webapp \
-            -c 'chown -R 1000:1000 /app/config /app/data /app/zsazsaprompts' < /dev/null
+            -c 'chown -R 1000:1000 /app/config /app/data /app/zsazsaprompts /app/zsazsatemplates' < /dev/null
     if [[ "$SCRAPER" == yes ]]; then write_scraper_config; fi
 
     step "Starting the containers" dc up -d < /dev/null

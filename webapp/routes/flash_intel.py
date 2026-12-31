@@ -14,6 +14,7 @@ from flask import Blueprint, flash, jsonify, redirect, render_template, request,
 
 from webapp import audit, branding, misp_session, misp_store, notify_jobs, product_log
 from webapp.models import STAKEHOLDER_ROLES, TLP_LEVELS
+from webapp.starter_templates import flash_intel_templates
 from webapp.utils import TLP_NAMES, matching, md_to_html, ordered_counts, review_answer, sort_products, tlp_counts
 from webapp.routes import data_collection
 from webapp.routes.source_event_utils import (
@@ -26,6 +27,7 @@ from webapp.routes.source_event_utils import (
     source_event_references,
     source_event_urls_only,
     source_tag_values,
+    source_tlp,
     stored_source_pairs,
 )
 
@@ -36,7 +38,7 @@ bp = Blueprint("flash_intel", __name__, url_prefix="/products/flash-intel")
 
 @bp.route("/source-event-meta")
 def source_event_meta():
-    return lookup_source_event_meta(request.args)
+    return lookup_source_event_meta(request.args, include_tlp=True)
 
 
 def _form_data(form, fia_id=""):
@@ -132,7 +134,7 @@ def _seed_from_sources(source_uuids, source_hints=None):
     seed = SimpleNamespace(
         fia_id="",
         title=title,
-        audience="", tlp="amber",
+        audience="", tlp=misp_store.strictest_tlp(["amber", *map(source_tlp, source_events)]),
         summary="", action_required="",
         what_happened=[], source_description=", ".join(labels),
         source_reliability="", information_credibility="",
@@ -194,41 +196,51 @@ def review():
     )
 
 
+def _new_wizard(fia, events):
+    return render_template("flash_intel/wizard.html", is_edit=False, source_events=events,
+                           starter_templates=flash_intel_templates(),
+                           source_tlps={ev["uuid"]: source_tlp(ev) for ev in events},
+                           **_wizard_context(fia, events))
+
+
 @bp.route("/new", methods=["GET", "POST"])
 def wizard_new():
-    if request.method == "POST":
-        if request.form.get("prefill_only") == "1":
-            source_uuids, source_hints, _ = parse_source_tokens(request.form.getlist("source"))
-            seed, source_events = _seed_from_sources(source_uuids, source_hints)
-            return render_template("flash_intel/wizard.html", is_edit=False,
-                                   source_events=source_events, **_wizard_context(seed, source_events))
+    if request.method == "GET" or request.form.get("prefill_only") == "1":
+        params = request.args if request.method == "GET" else request.form
+        uuids, hints, _ = parse_source_tokens(params.getlist("source"))
+        return _new_wizard(*_seed_from_sources(uuids, hints))
 
-        data = _form_data(request.form)
-        source_hints = data.get("source_event_hints") or {}
-        source_events = misp_store.fetch_source_events(
-            data.get("source_event_uuids") or [], source_hints, strict_source=bool(source_hints)
-        )
-        if not data["title"]:
-            flash("Title is required.", "warning")
-            return render_template("flash_intel/wizard.html", is_edit=False,
-                                   source_events=source_events, **_wizard_context(data, source_events))
-        action = request.form.get("action", "save")
-        data["review_state"] = (misp_store.FIA_REVIEW_PENDING
-                                if action == "submit" else misp_store.FIA_REVIEW_DRAFT)
-        try:
-            uuid, fia_id = misp_store.create_fia(data)
-            product_log.log_product_sources(data.get("source_event_uuids") or [], "flash-intel",
-                                            data.get("source_event_hints"))
-            audit.record("create", "fia", entity_id=uuid, entity_label=fia_id)
-            flash(f"{fia_id} {'submitted for review' if action == 'submit' else 'saved as draft'}.",
-                  "success")
-            return redirect(url_for("flash_intel.detail", id=uuid))
-        except Exception as exc:
-            flash(f"Could not create FIA: {exc}", "warning")
-    source_uuids, source_hints, _ = parse_source_tokens(request.args.getlist("source"))
-    seed, source_events = _seed_from_sources(source_uuids, source_hints)
-    return render_template("flash_intel/wizard.html", is_edit=False,
-                           source_events=source_events, **_wizard_context(seed, source_events))
+    data = _form_data(request.form)
+    uuids, hints = data["source_event_uuids"], data["source_event_hints"]
+    events = misp_store.fetch_source_events(uuids, hints, strict_source=bool(hints))
+    # Sources can change after prefill. Never rely on the browser for the floor.
+    requested = data["tlp"]
+    data["tlp"] = misp_store.strictest_tlp([requested, *map(source_tlp, events)])
+    if data["tlp"] != requested:
+        flash(f"The alert classification was set to TLP:{data['tlp'].upper()}.", "warning")
+    if set(uuids) - {event["uuid"] for event in events}:
+        flash("Could not verify the TLP of every source event. Check the sources and try again.", "warning")
+        return _new_wizard(data, events)
+    if not data["title"]:
+        flash("Title is required.", "warning")
+        return _new_wizard(data, events)
+    action = request.form.get("action", "save")
+    data["review_state"] = (misp_store.FIA_REVIEW_PENDING
+                            if action == "submit" else misp_store.FIA_REVIEW_DRAFT)
+    try:
+        uuid, fia_id = misp_store.create_fia(data)
+    except Exception as exc:
+        flash(f"Could not create FIA: {exc}", "warning")
+        return _new_wizard(data, events)
+    # A logging failure after creation must not offer to save the alert again.
+    try:
+        product_log.log_product_sources(uuids, "flash-intel", hints)
+        audit.record("create", "fia", entity_id=uuid, entity_label=fia_id)
+    except Exception:
+        logger.exception("Could not log the creation of %s", fia_id)
+        flash(f"{fia_id} was created, but its log may be incomplete.", "warning")
+    flash(f"{fia_id} {'submitted for review' if action == 'submit' else 'saved as draft'}.", "success")
+    return redirect(url_for("flash_intel.detail", id=uuid))
 
 
 @bp.route("/<string:id>")
