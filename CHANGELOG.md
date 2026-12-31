@@ -73,6 +73,7 @@
 - A link to one event or tag on Data collection is no longer overruled by a loaded filter preset.
 - A background job with a long title no longer widens the page.
 - The Markdown export of PIRs and GIRs has every field, and no longer writes decision makers as a Python list.
+- A page with source events, such as a new flash intel alert from Data collection, no longer waits for MISP servers that do not answer when its events are on another server.
 
 ### Security
 

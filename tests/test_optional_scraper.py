@@ -1,9 +1,10 @@
 """The misp-scraper is an optional source.
 
 An installation that collects only from other MISP servers leaves MISP_URL and
-MISP_KEY empty. Pins two things: a scraper that is absent or unreachable must
+MISP_KEY empty. Pins three things: a scraper that is absent or unreachable must
 not take the other sources down with it (issue #29, where events from a second
-MISP server could not be added to a daily briefing), and the source lists, the
+MISP server could not be added to a daily briefing), a source event lookup
+connects to a server only when it gets to it, and the source lists, the
 generated config and the product source markers must all leave it out. The
 collection cache drops the events of a source no longer configured, the
 scraper or another MISP server.
@@ -21,6 +22,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from flask import Flask, get_flashed_messages, render_template
+from pymisp import PyMISP
 from pymisp.exceptions import PyMISPError
 
 from webapp import collection_cache, create_app, job_store, misp_store
@@ -62,7 +64,7 @@ class SourceClients(unittest.TestCase):
                    MISP_SERVERS=[_server()])
 
     def ids(self):
-        return [sid for sid, _client, _label in misp_store._all_source_clients()]
+        return [sid for sid, client, _label in misp_store._all_source_clients() if client() is not None]
 
     def test_an_unreachable_scraper_does_not_hide_the_other_servers(self):
         """PyMISP contacts the instance while constructing the client, so an
@@ -117,6 +119,68 @@ class SourceClients(unittest.TestCase):
              mock.patch.object(misp_store.config, "MISP_KEY", ""):
             with self.assertRaises(PyMISPError):
                 misp_store._scraper_misp()
+
+
+INTERN = "https://intern.example.org"
+U1, U2 = "11111111-2222-3333-4444-555555555555", "66666666-7777-8888-9999-000000000000"
+
+
+class ConnectOnUse(unittest.TestCase):
+    """A lookup connects to a server only when it gets to it. PyMISP contacts
+    the instance while constructing the client, and an internal server out of
+    reach held every page with source events for its timeout, even one whose
+    events were all on another server."""
+
+    def setUp(self):
+        pin_config(self, MISP_URL="https://scraper.example.org", MISP_KEY="sk",
+                   MISP_WEBAPP_URL="https://webapp.example.org", MISP_WEBAPP_KEY="wk",
+                   MISP_SERVERS=[_server("intern", INTERN), _server()])
+        self.connected = []
+        for name in ("PyMISP", "_scraper_misp", "_misp"):
+            patcher = mock.patch.object(misp_store, name, side_effect=self.connect)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def connect(self, url=None, *_args, **_kwargs):
+        self.connected.append(url or "store")
+        if url == INTERN:
+            raise PyMISPError(f"Unable to connect to MISP ({INTERN})")
+        client = mock.create_autospec(PyMISP, instance=True)
+        client.get_event.side_effect = lambda uuid, **_kw: _event(uuid)
+        client.get_event_reports.return_value = []
+        return client
+
+    def test_a_lookup_hinted_to_one_server_connects_to_that_one_only(self):
+        events = misp_store.fetch_source_events([U1, U2], {U1: "community", U2: "community"},
+                                                strict_source=True)
+        self.assertEqual([e["source_id"] for e in events], ["community", "community"])
+        self.assertEqual(self.connected, ["https://community.example.org"])
+
+    def test_resolving_an_event_stops_at_the_server_it_is_on(self):
+        _event_found, _client, sid = misp_store.resolve_source_event(U1, "community")
+        self.assertEqual(sid, "community")
+        self.assertEqual(self.connected, ["https://community.example.org"])
+
+    def test_a_hinted_server_that_does_not_answer_leaves_the_others_to_try(self):
+        _event_found, _client, sid = misp_store.resolve_source_event(U1, "intern")
+        self.assertEqual(sid, "scraper")
+        self.assertEqual(self.connected, [INTERN, "store"])
+
+    def test_a_strict_lookup_on_a_server_that_does_not_answer_finds_nothing(self):
+        """Not the webapp store instead: a copy there would be shown under the
+        name of the server that is down, with its tags taken for the TLP."""
+        events = misp_store.fetch_source_events([U1], {U1: "intern"}, strict_source=True)
+        self.assertEqual(events, [])
+        self.assertEqual(self.connected, [INTERN])
+
+    def test_an_unreachable_server_is_tried_once_per_lookup(self):
+        with mock.patch.object(misp_store.config, "MISP_URL", ""), \
+             self.assertLogs(misp_store.logger, "WARNING") as logged:
+            events = misp_store.fetch_source_events([U1, U2])
+        self.assertEqual([e["source_id"] for e in events], ["community", "community"])
+        self.assertEqual(self.connected.count(INTERN), 1)
+        self.assertEqual(len(logged.records), 1)
+        self.assertIn("skipping MISP server 'intern'", logged.output[0])
 
 
 class BriefingSeeding(unittest.TestCase):
