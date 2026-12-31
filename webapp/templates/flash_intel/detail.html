@@ -263,9 +263,12 @@
           </button>
           <div class="qa-review-output mb-2"></div>
         </div>
-        {% if not can_publish %}
+        {% if approval_problem %}
+        <p class="small text-muted mb-2"><i class="fas fa-circle-info me-1"></i>{{ approval_problem }}</p>
+        {% endif %}
+        {% if not can_publish or approval_problem %}
         <span class="d-block mb-2" style="cursor:not-allowed;"
-              title="Only users with MISP publish rights can approve and publish.">
+              title="{{ approval_problem if can_publish else 'Only users with MISP publish rights can approve and publish.' }}">
           <button class="btn btn-success w-100" disabled style="pointer-events:none;">
             <i class="fas fa-check me-1"></i> Approve & publish
           </button>

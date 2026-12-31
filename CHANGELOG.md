@@ -32,7 +32,7 @@
 
 ### Changed
 
-- New flash intel alerts keep at least the strictest TLP of their source events, with or without a template.
+- Flash intel alerts keep at least the strictest TLP of their source events, with or without a template. Saving a new or an edited alert raises its TLP when it is lower, and an alert that is still lower cannot be approved.
 - Flash intel alerts state their confidence more carefully.
 - In the relevance check, focus points no longer narrow one another. An attack on one of your sectors counts wherever it happened, but outside your countries and regions it makes a briefing story rather than an alert. A country that is one of many in a list, or a technology that only resembles one of yours, is no match any more, and the passage quoted for a vendor, a technology or a threat actor has to name it.
 - The relevance check asks OpenAI for valid JSON.
@@ -94,6 +94,7 @@
 - "Allow pushing extracted events" is a new setting for each MISP server, off by default.
 - "Include zsazsa header and source" is a new setting for each MISP server, off by default.
 - `flash_intel_generate.md` and `analyser_relevance.md` changed. If you changed them on the Prompts tab, or keep your own copies as a Docker installation does in `docker/volumes/prompts`, take their new versions.
+- A flash intel alert saved with a lower TLP than one of its source events cannot be approved until its TLP is raised. Saving its form raises it.
 - Starter templates for flash intel alerts are read from `zsazsatemplates/flash_intel/`. A Docker installation keeps them in the new volume `docker/volumes/templates`: run `docker/setup.sh` again, or create that folder writable by uid 1000 before the containers start. Otherwise Docker creates it owned by root, and the example template is not copied into it.
 - The MCP server needs the new dependency `mcp`: run `venv/bin/pip install -r requirements.txt`. The new setting `MCP_MAX_TLP` defaults to `amber` when it is not in your configuration. The MCP server is off until you switch it on (`MCP_ENABLED`).
 - The new setting `API_MAX_TLP` defaults to `amber+strict` when it is not in your configuration. Saving the settings writes it.

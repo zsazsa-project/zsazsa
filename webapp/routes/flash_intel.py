@@ -109,6 +109,7 @@ def _wizard_context(fia=None, source_events=None):
         "action_presets_near_term": getattr(_cfg, "RECOMMENDED_ACTIONS_NEAR_TERM", []),
         "pirs": misp_store.list_selectable_pirs(linked_pir_uuid(fia)),
         "source_event_tags": sorted({t for ev in (source_events or []) for t in ev.get("tags", [])}),
+        "source_tlps": {ev["uuid"]: source_tlp(ev) for ev in source_events or []},
         "can_publish": misp_session.current_user_can_publish(),
     }
 
@@ -200,8 +201,26 @@ def review():
 def _new_wizard(fia, events):
     return render_template("flash_intel/wizard.html", is_edit=False, source_events=events,
                            starter_templates=flash_intel_templates(),
-                           source_tlps={ev["uuid"]: source_tlp(ev) for ev in events},
                            **_wizard_context(fia, events))
+
+
+def _raise_to_sources(data, events):
+    """Never below the strictest of the source events MISP returns. The form
+    keeps to it too, but sources can change after it was opened."""
+    requested = data["tlp"]
+    data["tlp"] = misp_store.strictest_tlp([requested, *map(source_tlp, events)])
+    if data["tlp"] != requested:
+        flash(f"The alert classification was set to TLP:{data['tlp'].upper()}.", "warning")
+
+
+def _tlp_problem(fia, events):
+    """Why the alert cannot be approved at its TLP, or "", as for a threat
+    landscape report. A source event MISP does not return is left out."""
+    floor = misp_store.strictest_tlp([fia.tlp, *map(source_tlp, events)])
+    if floor == fia.tlp:
+        return ""
+    return (f"{fia.fia_id} is TLP:{fia.tlp.upper()}, but a source event is TLP:{floor.upper()}. "
+            "Raise its TLP when editing the alert.")
 
 
 @bp.route("/new", methods=["GET", "POST"])
@@ -214,11 +233,7 @@ def wizard_new():
     data = _form_data(request.form)
     uuids, hints = data["source_event_uuids"], data["source_event_hints"]
     events = misp_store.fetch_source_events(uuids, hints, strict_source=bool(hints))
-    # Sources can change after prefill. Never rely on the browser for the floor.
-    requested = data["tlp"]
-    data["tlp"] = misp_store.strictest_tlp([requested, *map(source_tlp, events)])
-    if data["tlp"] != requested:
-        flash(f"The alert classification was set to TLP:{data['tlp'].upper()}.", "warning")
+    _raise_to_sources(data, events)
     if set(uuids) - {event["uuid"] for event in events}:
         flash("Could not verify the TLP of every source event. Check the sources and try again.", "warning")
         return _new_wizard(data, events)
@@ -263,6 +278,7 @@ def detail(id):
         notify_status=notify_status,
         reference_items=flattened_references(list(fia.external_references or []), source_refs),
         can_publish=misp_session.current_user_can_publish(),
+        approval_problem=_tlp_problem(fia, source_events),
     )
 
 
@@ -316,6 +332,7 @@ def wizard_edit(id):
         source_events = misp_store.fetch_source_events(
             data.get("source_event_uuids") or [], source_hints, strict_source=bool(source_hints)
         )
+        _raise_to_sources(data, source_events)
         action = request.form.get("action", "save")
         if action == "publish" and not misp_session.current_user_can_publish():
             flash(misp_session.publish_denied_message("approve and publish"), "warning")
@@ -375,6 +392,9 @@ def approve(id):
                                                       "Edit the alert and select an audience first.")])
     if not misp_session.current_user_can_publish():
         return review_answer(return_url, [("warning", misp_session.publish_denied_message("approve and publish"))])
+    problem = _tlp_problem(fia, product_source_events(fia))
+    if problem:
+        return review_answer(return_url, [("warning", problem)])
     try:
         in_misp = misp_store.publish_fia(id)
     except Exception as exc:
@@ -459,6 +479,10 @@ def selected():
             if action == "approve":
                 if not (fia.audience or "").strip():
                     flash(f"{fia.fia_id} has no target audience and was not published.", "warning")
+                    continue
+                problem = _tlp_problem(fia, product_source_events(fia))
+                if problem:
+                    flash(problem, "warning")
                     continue
                 if not misp_store.publish_fia(id):
                     flash(f"{fia.fia_id}: {misp_store.MISP_NOT_PUBLISHED}", "warning")
