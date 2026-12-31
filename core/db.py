@@ -158,6 +158,18 @@ def init_db() -> None:
                 outcome    TEXT NOT NULL
             )
         """)
+        # Every link a web source sent the scraper, tagged the event of or had
+        # refused, so a later run leaves it alone (webapp.web_sources).
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS web_source_urls (
+                source  TEXT NOT NULL,
+                url     TEXT NOT NULL,
+                sent_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now')),
+                run_id  INTEGER,
+                outcome TEXT NOT NULL,
+                PRIMARY KEY (source, url)
+            )
+        """)
         # The pipeline page reads this table newest first, page by page.
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_event_log_processed_at"

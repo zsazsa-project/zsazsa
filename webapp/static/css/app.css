@@ -2226,6 +2226,9 @@ tr:hover .run-decisions-link, .run-decisions-link:focus-visible { text-decoratio
 /* ─── Collection source enabled/disabled badges ──────────────────────────── */
 .source-enabled  { background: var(--outcome-success-bg);  color: var(--outcome-success-fg); }
 .source-disabled { background: var(--source-disabled-bg);  color: var(--source-disabled-fg); }
+/* A web source that is switched off greys out, the whole row. */
+.web-source-row:has(.web-source-switch:not(:checked)) { --bs-table-bg: var(--source-disabled-bg); }
+.web-source-row:has(.web-source-switch:not(:checked)) > td > * { opacity: .55; }
 
 /* ─── Actor-type pill selector (flash intel / daily briefing forms) ──────── */
 .actor-type-pill {
@@ -2787,16 +2790,17 @@ tr:hover .run-decisions-link, .run-decisions-link:focus-visible { text-decoratio
 .settings-look .settings-menu a.active { background: var(--surface-tint); color: var(--misp-navy); font-weight: 600; box-shadow: inset 2px 0 0 var(--misp-blue); }
 .settings-look .settings-menu a.active i, .settings-look .settings-menu a:hover i { color: var(--misp-blue); }
 /* The cards rise in turn as the page or a tab opens: those of the open tab on
-   Configuration, and on Collection sources each card, the first two inside
-   their form, after the bar */
+   Configuration, and on Collection sources the cards after the bar, the
+   scraper's first and then the first one in a form */
 .settings-look .tab-pane.active .col-lg-9 > .content-card, .settings-look > .content-card, .settings-look > form > .content-card {
   animation: record-rise .55s cubic-bezier(.2,.7,.2,1) backwards; }
-.settings-look .tab-pane.active .col-lg-9 > .content-card:nth-child(2), .settings-look > form:nth-child(2) > .content-card { animation-delay: .07s; }
-.settings-look .tab-pane.active .col-lg-9 > .content-card:nth-child(3), .settings-look > form:nth-child(3) > .content-card { animation-delay: .14s; }
+.settings-look .tab-pane.active .col-lg-9 > .content-card:nth-child(2), .settings-look > .content-card:first-of-type { animation-delay: .07s; }
+.settings-look .tab-pane.active .col-lg-9 > .content-card:nth-child(3), .settings-look > form:first-of-type > .content-card { animation-delay: .14s; }
 .settings-look .tab-pane.active .col-lg-9 > .content-card:nth-child(n+4), .settings-look > .content-card { animation-delay: .21s; }
 /* Text a size down, the heading icons in the theme's blue */
-.settings-look .content-card > .card-header { font-size: .88rem; }
-.settings-look .content-card > .card-header > i:first-child, .settings-look .content-card > .card-header > span > i:first-child { color: var(--misp-blue); }
+.settings-look .content-card > .card-header, .settings-look .content-card > form > .card-header { font-size: .88rem; }
+.settings-look .content-card > .card-header > i:first-child, .settings-look .content-card > .card-header > span > i:first-child,
+.settings-look .content-card > form > .card-header > span > i:first-child { color: var(--misp-blue); }
 .settings-look .card-body { font-size: .84rem; }
 .settings-look .card-body > p, .settings-look .form-text { font-size: .78rem; line-height: 1.5; }
 .settings-look .form-label { font-size: .8rem; font-weight: 600; margin-bottom: .3rem; }

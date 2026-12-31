@@ -126,6 +126,12 @@ WEB_SEARCH_MAX_SEARCHES_PER_QUERY = 3
 WEB_SEARCH_BLOCKED_DOMAINS = []
 WEB_SEARCH_RELIABILITY = 'C'
 
+# Web sources, by their id: whether each is on, and its admiralty scale
+# rating. The sources themselves are defined in webapp/web_sources.py.
+WEB_SOURCES = {}
+# Sites whose links no web source sends, such as one the scraper cannot read.
+WEB_SOURCES_BLOCKED_DOMAINS = []
+
 # Collection sources offered when editing a PIR or GIR.
 # Derived automatically from the MISP scraper and configured MISP servers.
 # Do not set manually; edit the sources above instead.

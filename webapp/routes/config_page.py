@@ -18,7 +18,7 @@ from analyser import relevance, settings as analyser_settings
 from core import ai_connector, asset_inventory, flowintel_client
 from core.atomic_write import write_atomically
 from core.db import row_connection
-from webapp import audit, misp_session, misp_store, newsletter_parsers, report_stories, web_search
+from webapp import audit, misp_session, misp_store, newsletter_parsers, report_stories, web_search, web_sources
 from webapp.collection_cache import _split_tags, filter_events_by_org, partner_tag_filter
 from webapp.models import FOCUS_POINT_SETTINGS, TLP_LEVELS
 from webapp.rate_limit import rate_limited
@@ -261,6 +261,7 @@ def _read() -> dict:
         "MISP_SERVERS": getattr(_config, "MISP_SERVERS", []),
         "IMAP_SOURCES": getattr(_config, "IMAP_SOURCES", []),
         **web_search.settings(),
+        **web_sources.settings(),
         "PRODUCT_TYPES": _config.PRODUCT_TYPES,
         "DAILY_BRIEFING_TITLE_EXCLUSIONS": daily_briefing_title_exclusions,
         "FOCUS_POINTS_GEOGRAPHIES": focus_points_geographies,
@@ -392,6 +393,11 @@ def _form_lines(name: str) -> list | None:
     if raw is None:
         return None
     return [line.strip() for line in raw.splitlines() if line.strip()]
+
+
+def _domains(lines: list) -> list:
+    """Bare domains: a pasted address keeps only its host."""
+    return [urlparse(d if "//" in d else f"//{d}").hostname or d.lower() for d in lines]
 
 
 def _form_int(name: str, default: int) -> int:
@@ -570,6 +576,8 @@ def _write(values):
                                    for name, default in ai_connector.DEFAULTS.items())
     web_search_lines = "\n".join(f"{name} = {values.get(name, default)!r}"
                                  for name, default in web_search.DEFAULTS.items())
+    web_sources_lines = "\n".join(f"{name} = {values.get(name, default)!r}"
+                                  for name, default in web_sources.DEFAULTS.items())
     content = f"""SECRET_KEY = {_config.SECRET_KEY!r}
 
 # MISP - scraper / analyser pipeline. Optional: set MISP_SCRAPER_ENABLED to
@@ -665,6 +673,11 @@ IMAP_SOURCES = {imap_sources_repr}
 # the web from the focus points and requirements and sends what the scraper
 # does not have to it. The Anthropic API key is billed per use.
 {web_search_lines}
+
+# Web sources, by their id: whether each is on, and its admiralty scale
+# rating, and the sites whose links none of them sends. The sources themselves
+# are defined in webapp/web_sources.py.
+{web_sources_lines}
 
 # Collection sources offered when editing a PIR or GIR.
 # Derived automatically from the MISP scraper and configured MISP servers.
@@ -930,6 +943,7 @@ def index():
             "IMAP_SOURCES": getattr(_config, "IMAP_SOURCES", []) or [],
             # Saved under Collection sources, like the two above.
             **web_search.settings(),
+            **web_sources.settings(),
             # Every link into MISP appends a path starting with a slash.
             "MISP_WEBAPP_URL": _form_str("MISP_WEBAPP_URL").rstrip("/"),
             "MISP_WEBAPP_KEY": _form_secret("MISP_WEBAPP_KEY", "MISP_WEBAPP_URL"),
@@ -1251,9 +1265,8 @@ def save_web_search_config():
     reliability = request.form.get("WEB_SEARCH_RELIABILITY", "")
     blocked = _form_lines("WEB_SEARCH_BLOCKED_DOMAINS")
     if blocked is not None:
-        # Anthropic takes a bare domain: a pasted address keeps only its host.
-        current["WEB_SEARCH_BLOCKED_DOMAINS"] = [urlparse(d if "//" in d else f"//{d}").hostname or d.lower()
-                                                 for d in blocked]
+        # Anthropic takes a bare domain.
+        current["WEB_SEARCH_BLOCKED_DOMAINS"] = _domains(blocked)
     current.update({
         "WEB_SEARCH_ENABLED": request.form.get("WEB_SEARCH_ENABLED") == "true",
         "WEB_SEARCH_MODEL": model if model in web_search.MODELS else current["WEB_SEARCH_MODEL"],
@@ -1281,6 +1294,31 @@ def save_web_search_config():
     else:
         flash("Web search settings saved.", "success")
     return redirect(url_for("collection_sources.index", _anchor="sources-web-search"))
+
+
+@bp.route("/config/sources/save-web-sources", methods=["POST"])
+def save_web_sources_config():
+    """Save which web sources are on, their reliability, and the sites they
+    leave out."""
+    current = _read()
+    saved = {}
+    for sid, source in web_sources.SOURCES.items():
+        reliability = request.form.get(f"reliability-{sid}", source["reliability"])
+        saved[sid] = {"enabled": request.form.get(f"enabled-{sid}") == "true",
+                      "reliability": reliability if reliability in misp_store._ADMIRALTY_SOURCE_TAGS else ""}
+    current["WEB_SOURCES"] = saved
+    blocked = _form_lines("WEB_SOURCES_BLOCKED_DOMAINS")
+    if blocked is not None:
+        current["WEB_SOURCES_BLOCKED_DOMAINS"] = _domains(blocked)
+    try:
+        _write(current)
+        importlib.reload(_config)
+        audit.record("update", "config", entity_label="web-sources")
+        flash("Web sources saved.", "success")
+    except Exception:
+        logger.exception("save_web_sources_config failed")
+        flash("Could not save configuration.", "warning")
+    return redirect(url_for("collection_sources.index", _anchor="sources-web-sources"))
 
 
 @bp.route("/config/sources/save-server", methods=["POST"])
