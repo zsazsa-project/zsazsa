@@ -179,7 +179,10 @@ def calls_left(manifest: dict) -> int:
 
 
 def needs_context(story: dict) -> bool:
-    return story["kind"] != LEFT_OUT and story["context"] is None and not story.get("context_failed")
+    """A story made into an event needs none: a context read now would never
+    reach its event."""
+    return (story["kind"] != LEFT_OUT and story["context"] is None and not story.get("context_failed")
+            and not story.get("event"))
 
 
 # ── Asking the model ─────────────────────────────────────────────────────────
@@ -372,12 +375,17 @@ def run_split(job_id: str, report_uuid: str) -> None:
         version = misp_store.save_report_manifest(report_uuid, manifest, version)
 
 
+def _ask_context(meta: dict, story: dict, blocks: list, skipped, known: dict):
+    from analyser import llm
+
+    return llm.analyse_report_story(meta, story, story_blocks(story, blocks, skipped), kinds(),
+                                    sorted(set(known["sectors"].values())), misp_store.tlr_threat_types())
+
+
 def run_context(job_id: str, report_uuid: str) -> None:
     """Have the model read the context of each story that has none, saving
     every few stories. A story whose answer could not be used is marked so,
     and left for the analyst to ask again. Raises what stopped it."""
-    from analyser import llm
-
     report, manifest, blocks, meta = _load(report_uuid)
     version = report.version
     skipped = set(manifest.get("skipped", []))
@@ -387,8 +395,7 @@ def run_context(job_id: str, report_uuid: str) -> None:
         message = f"Reading the context of story {n} of {len(todo)}"
         job_store.update_job(job_id, message=message)
         with job_store.heartbeat(job_id, message):
-            answer = llm.analyse_report_story(meta, story, story_blocks(story, blocks, skipped), kinds(),
-                                              sorted(set(known["sectors"].values())), misp_store.tlr_threat_types())
+            answer = _ask_context(meta, story, blocks, skipped, known)
         if answer is None:
             story["context_failed"] = True
             job_store.append_log(job_id, f"{story['title']}: the model's answer could not be used.")
@@ -410,12 +417,9 @@ def analyse_one(report_uuid: str, story: dict, skipped=frozenset()) -> dict:
     """The model's context of one story as the analyst has cut it, and without
     the blocks they left out, for the review to apply. Nothing is saved: the
     analyst saves it with the review."""
-    from analyser import llm
-
     _report, _manifest, blocks, meta = _load(report_uuid)
     known = galaxies()
-    answer = llm.analyse_report_story(meta, story, story_blocks(story, blocks, skipped), kinds(),
-                                      sorted(set(known["sectors"].values())), misp_store.tlr_threat_types())
+    answer = _ask_context(meta, story, blocks, skipped, known)
     if answer is None:
         raise ValueError("The model's answer could not be used. Try again, or fill in the context yourself.")
     return {"context": clean_context(answer, story, known), "context_for": [story["start"], story["end"]],

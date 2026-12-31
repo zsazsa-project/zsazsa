@@ -190,13 +190,14 @@ def edit(uuid, kind):
         return err
     event = _draft_or_404(uuid)
     try:
-        change(uuid, data, misp_session.current_user_email())
+        view = change(uuid, data, misp_session.current_user_email())
     except ExtractionError as exc:
         return _error(exc)
     except RuntimeError:
         logger.exception("article extraction %s: %s was refused", event.uuid, change.__name__)
         return _error("MISP refused the change. The log says why.", 502)
-    return jsonify({"ok": True, "view": _editor_data(article_events.get_draft(uuid))})
+    view["changes"] = article_events.changes(uuid)
+    return jsonify({"ok": True, "view": view})
 
 
 @bp.route("/<string:uuid>/misp.json")

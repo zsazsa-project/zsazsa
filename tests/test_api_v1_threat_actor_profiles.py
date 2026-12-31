@@ -111,6 +111,20 @@ class Creating(TapApi):
     def test_a_key_that_cannot_write_cannot_make_one(self):
         self.assertError(self.api("POST", body=FORM, key="reader-key"), 403, "perm_tagger")
 
+    def test_pirs_or_feeds_misp_could_not_list_are_a_503_not_the_callers_mistake(self):
+        def unreadable(strict=False):
+            # As a store list is when MISP cannot be read.
+            if strict:
+                raise RuntimeError("MISP search page 1 failed")
+            return []
+
+        cases = (("list_pirs", "linked_pir_uuid", PIR), ("list_indicator_feeds", "indicator_feeds", [FEED]))
+        for listed, field, value in cases:
+            with self.subTest(field), mock.patch.object(misp_store, listed, side_effect=unreadable), \
+                 self.assertLogs("webapp.routes.api_v1", "WARNING"):
+                self.assertError(self.api("POST", body={**FORM, field: value}), 503, "Try again")
+        misp_store.create_threat_actor_profile.assert_not_called()
+
     def test_misp_refusing_it_is_a_502(self):
         misp_store.create_threat_actor_profile.side_effect = RuntimeError("add threat actor profile object: denied")
         self.assertError(self.api("POST", body=FORM), 502, "denied")

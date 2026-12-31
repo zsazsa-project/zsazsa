@@ -13,11 +13,14 @@ One that went above it all the same, through a source read in the background,
 comes back from a write without its content.
 """
 
+from functools import partial
+
 from flask import abort, jsonify, url_for
 
 from webapp import audit, campaign_overview, campaign_sources, campaigns, misp_store
 from webapp.routes.api_v1 import (
     _audience,
+    _every,
     _one_of,
     _read_body,
     _refuse_above_ceiling,
@@ -98,7 +101,8 @@ def _profile(campaign, changes):
     if errors:
         abort(422, " ".join(errors))
     pir = entered["linked_pir_uuid"]
-    if pir and pir not in {p.uuid for p in misp_store.list_selectable_pirs(campaign.linked_pir_uuid)}:
+    selectable = partial(misp_store.list_selectable_pirs, campaign.linked_pir_uuid)
+    if pir and pir not in {p.uuid for p in _every("PIRs", selectable)}:
         abort(422, f"linked_pir_uuid: {pir} is not an active PIR.")
     return entered, {part: campaigns.digest(getattr(campaign, part)) for part in _PARTS}
 

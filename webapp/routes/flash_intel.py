@@ -15,7 +15,8 @@ from flask import Blueprint, flash, jsonify, redirect, render_template, request,
 from webapp import audit, branding, misp_session, misp_store, notify_jobs, product_log
 from webapp.models import STAKEHOLDER_ROLES, TLP_LEVELS
 from webapp.starter_templates import flash_intel_templates
-from webapp.utils import TLP_NAMES, matching, md_to_html, ordered_counts, review_answer, sort_products, tlp_counts
+from webapp.utils import (TLP_NAMES, markdown_list, matching, md_to_html, ordered_counts, review_answer, sort_products,
+                          tlp_counts)
 from webapp.routes import data_collection
 from webapp.routes.source_event_utils import (
     flattened_references,
@@ -336,12 +337,16 @@ def wizard_edit(id):
                 # review state alone does not. Delivery runs as a background job,
                 # which writes its own notify audit entry when it finishes.
                 in_misp = misp_store.publish_fia(id)
-                audit.record("publish", "fia", entity_id=id, entity_label=fia.fia_id)
-                _start_flash_intel_delivery(fia.fia_id, id, "publish")
+                audit.record_review("publish", "fia", id, fia.fia_id)
                 flash(f"{fia.fia_id} published.", "success")
                 if not in_misp:
                     flash(misp_store.MISP_NOT_PUBLISHED, "warning")
-                flash("Notifications are being sent in the background; the job badge reports the result.", "info")
+                try:
+                    _start_flash_intel_delivery(fia.fia_id, id, "publish")
+                    flash("Notifications are being sent in the background; the job badge reports the result.", "info")
+                except Exception as exc:
+                    logger.exception("%s was published, but its delivery did not start", fia.fia_id)
+                    flash(f"Its delivery did not start: {exc}. Resend delivers it.", "warning")
             else:
                 flash(f"{fia.fia_id} saved.", "success")
             return redirect(url_for("flash_intel.detail", id=id))
@@ -445,7 +450,7 @@ def selected():
     if action == "approve" and not misp_session.current_user_can_publish():
         flash(misp_session.publish_denied_message("approve and publish"), "warning")
         return redirect(url_for("flash_intel.review"))
-    done = []
+    done, delivering = [], False
     for id in request.form.getlist("ids"):
         fia = misp_store.get_fia(id)
         if fia is None or fia.review_state not in (misp_store.FIA_REVIEW_DRAFT, misp_store.FIA_REVIEW_PENDING):
@@ -457,11 +462,17 @@ def selected():
                     continue
                 if not misp_store.publish_fia(id):
                     flash(f"{fia.fia_id}: {misp_store.MISP_NOT_PUBLISHED}", "warning")
-                audit.record("publish", "fia", entity_id=id, entity_label=fia.fia_id)
-                _start_flash_intel_delivery(fia.fia_id, id, "publish")
+                audit.record_review("publish", "fia", id, fia.fia_id)
+                try:
+                    _start_flash_intel_delivery(fia.fia_id, id, "publish")
+                    delivering = True
+                except Exception as exc:
+                    logger.exception("%s was published, but its delivery did not start", fia.fia_id)
+                    flash(f"{fia.fia_id} was published, but its delivery did not start: {exc}. "
+                          "Resend delivers it.", "warning")
             elif action == "reject":
                 misp_store.reject_fia(id)
-                audit.record("reject", "fia", entity_id=id, entity_label=fia.fia_id)
+                audit.record_review("reject", "fia", id, fia.fia_id)
             else:
                 misp_store.delete_fia(id, expected_state=fia.review_state)
                 audit.record("delete", "fia", entity_id=id, entity_label=fia.fia_id)
@@ -471,7 +482,7 @@ def selected():
     verb = {"approve": "approved and published", "reject": "rejected", "delete": "deleted"}[action]
     if done:
         flash(f"{', '.join(done)} {verb}.", "success")
-        if action == "approve":
+        if delivering:
             flash("Notifications are being sent in the background; the job badge reports the result.", "info")
     else:
         flash(f"Nothing was {verb}.", "info")
@@ -614,7 +625,7 @@ def pdf(id):
                                              source_event_references(fia)),
         summary_html=md_to_html(fia.summary or ""),
         action_required_html=md_to_html(fia.action_required or ""),
-        what_happened_html=md_to_html("\n".join(fia.what_happened or [])),
+        what_happened_html=md_to_html(markdown_list(fia.what_happened)),
     )
     try:
         pdf_bytes = branding.render_pdf(html)

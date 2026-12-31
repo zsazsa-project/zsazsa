@@ -336,12 +336,16 @@ def wizard_edit(id):
             audit.record("update", "detection_eng", entity_id=id, entity_label=der.der_id)
             if action == "publish":
                 in_misp = misp_store.publish_der(id)
-                audit.record("publish", "detection_eng", entity_id=id, entity_label=der.der_id)
-                _start_der_delivery(der.der_id, id, "publish")
+                audit.record_review("publish", "detection_eng", id, der.der_id)
                 flash(f"{der.der_id} published.", "success")
                 if not in_misp:
                     flash(misp_store.MISP_NOT_PUBLISHED, "warning")
-                flash("Notifications are being sent in the background; the job badge reports the result.", "info")
+                try:
+                    _start_der_delivery(der.der_id, id, "publish")
+                    flash("Notifications are being sent in the background; the job badge reports the result.", "info")
+                except Exception as exc:
+                    logger.exception("%s was published, but its delivery did not start", der.der_id)
+                    flash(f"Its delivery did not start: {exc}. Resend delivers it.", "warning")
             else:
                 flash(f"{der.der_id} saved.", "success")
             return redirect(url_for("detection_eng.detail", id=id))

@@ -874,7 +874,7 @@ def selected():
     if action == "approve" and not misp_session.current_user_can_publish():
         flash(misp_session.publish_denied_message("approve and publish"), "warning")
         return redirect(url_for("daily_briefing.list_briefings"))
-    done = []
+    done, delivering = [], False
     for id in request.form.getlist("ids"):
         briefing = misp_store.get_briefing(id)
         if briefing is None or briefing.review_state != misp_store.BRIEFING_REVIEW_DRAFT:
@@ -884,12 +884,18 @@ def selected():
             if action == "approve":
                 if not misp_store.publish_briefing(id):
                     flash(f"{label}: {misp_store.MISP_NOT_PUBLISHED}", "warning")
-                audit.record("publish", "daily-briefing", entity_id=id, entity_label=label)
-                _start_briefing_delivery(id, briefing.date,
-                                         url_for("daily_briefing.detail", id=id, _external=True), "publish")
+                audit.record_review("publish", "daily-briefing", id, label)
+                try:
+                    _start_briefing_delivery(id, briefing.date,
+                                             url_for("daily_briefing.detail", id=id, _external=True), "publish")
+                    delivering = True
+                except Exception as exc:
+                    logger.exception("%s was published, but its delivery did not start", label)
+                    flash(f"{label} was published, but its delivery did not start: {exc}. Resend delivers it.",
+                          "warning")
             elif action == "reject":
                 misp_store.reject_briefing(id)
-                audit.record("reject", "daily-briefing", entity_id=id, entity_label=label)
+                audit.record_review("reject", "daily-briefing", id, label)
             else:
                 misp_store.delete_briefing(id, expected_state=misp_store.BRIEFING_REVIEW_DRAFT)
                 audit.record("delete", "daily-briefing", entity_id=id, entity_label=label)
@@ -899,7 +905,7 @@ def selected():
     verb = {"approve": "approved and published", "reject": "rejected", "delete": "deleted"}[action]
     if done:
         flash(f"Daily briefing{'s' if len(done) != 1 else ''} {', '.join(done)} {verb}.", "success")
-        if action == "approve":
+        if delivering:
             flash("Notifications are being sent in the background; the job badge reports the result.", "info")
     else:
         flash(f"Nothing was {verb}.", "info")

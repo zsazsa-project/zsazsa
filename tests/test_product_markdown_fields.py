@@ -244,6 +244,19 @@ class FlashIntel(App):
         self.assertEqual(html.count("<table style"), 5)
         self.assertRendered(html, "mail")
 
+    def test_facts_saved_one_per_line_still_show_as_bullets(self):
+        old = fia(what_happened=["VPN abused", "Data taken"])
+        with mock.patch.object(misp_store, "get_fia", return_value=old), \
+             mock.patch.object(misp_store, "list_fias", return_value=[old]):
+            page = self.page(f"/products/flash-intel/{UUID}")
+            queue = self.page("/products/flash-intel/")
+            soup = BeautifulSoup(self.pdf(f"/products/flash-intel/{UUID}/pdf"), "html.parser")
+        for where in (page, queue):
+            self.assertIn("- VPN abused\n- Data taken", [el["data-md"] for el in where.select(".report-md-body[data-md]")])
+        self.assertEqual([li.get_text() for li in soup.find(string="What happened").find_next("ul").select("li")],
+                         ["VPN abused", "Data taken"])
+        self.assertIn("- VPN abused\n- Data taken", misp_store.render_fia_markdown(old))
+
     def test_the_drafted_facts_are_a_list(self):
         from analyser.products import flash_intel as drafts
         self.assertEqual(drafts.parse_fia_draft("## What happened\n- One\n- Two")["what_happened"], ["One", "Two"])
@@ -278,6 +291,20 @@ class VulnerabilityAdvisory(App):
         with mock.patch.object(misp_store, "get_vea", return_value=vea(immediate_actions=["Patch", "Hunt"])):
             page = self.page(f"/products/vea/{UUID}/edit")
         self.assertEqual(page.select_one('textarea[name="immediate_actions"]').text.lstrip("\n"), "- Patch\n- Hunt")
+
+    def test_actions_saved_one_per_line_still_show_as_bullets(self):
+        old = vea(immediate_actions=["Apply 2.4.1", "Hunt for webshells"])
+        with mock.patch.object(misp_store, "get_vea", return_value=old), \
+             mock.patch.object(misp_store, "list_veas", return_value=[old]):
+            page = self.page(f"/products/vea/{UUID}")
+            queue = self.page("/products/vea/")
+            soup = BeautifulSoup(self.pdf(f"/products/vea/{UUID}/pdf"), "html.parser")
+        for where in (page, queue, soup):
+            actions = where.find(string="Apply 2.4.1").find_parent("ul")
+            self.assertIsNotNone(actions, "the actions are not a list")
+            self.assertEqual([li.get_text() for li in actions.select("li")],
+                             ["Apply 2.4.1", "Hunt for webshells"])
+        self.assertIn("- Apply 2.4.1\n- Hunt for webshells", misp_store.render_vea_markdown(old))
 
     def test_what_was_typed_is_what_is_saved(self):
         form = {"csrf_token": "tok", "title": "Record", "cve_id": "CVE-2026-1234", **{f: MARKDOWN for f in VEA_FIELDS}}

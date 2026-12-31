@@ -26,7 +26,8 @@ reads it) and `zsazsa:extraction="review"` or `"pushed"`. The state is
                   them is an item of the Diamond Model too, marked "added",
      "source_tags": the galaxy clusters the draft took over from the article's event,
      "meta": the model, the prompt's version, when and by whom it was extracted,
-     "pushes": [{"target", "label", "at", "by", "published", "distribution", "tlp", "uuids", "record", "url"}]}
+     "pushes": [{"target", "label", "at", "by", "published", "distribution", "tlp", "uuids", "tags", "record",
+                 "url"}]}
 
 An element whose timestamp is newer than "ts" was changed by the analyst, and
 extracting again leaves it alone.
@@ -1477,13 +1478,22 @@ def _push_here(misp, event, distribution: int, tlp: str) -> None:
     _untag(misp, event.uuid, TAG_RECORD)
 
 
-def _push_there(misp, event, payload: dict, local: list, previous: list, credit: bool = False) -> None:
+def _push_there(misp, event, payload: dict, local: list, previous: list, previous_tags: list,
+                credit: bool = False) -> None:
     """Add the event to another server, or update it there when it was pushed
     before, with its local tags as local tags and its reports, the article and
-    the Diamond Model headed with CREDIT_HEADER when ``credit`` asks for it."""
+    the Diamond Model headed with CREDIT_HEADER when ``credit`` asks for it.
+
+    An update takes off what the push before sent and this one does not: the
+    attributes and objects in ``previous`` and the tags in ``previous_tags``.
+    MISP itself only adds the tags an edit sends, so a raised TLP would
+    otherwise stand beside the old one."""
     if misp.event_exists(event.uuid):
         there = misp_store._check(misp.get_event(event.uuid, pythonify=True), "read the event there")
         misp_store._check(misp.update_event(copy.deepcopy(payload), event_id=there.id), "update the event there")
+        gone = set(previous_tags) - {t["name"] for t in payload["Event"]["Tag"]}
+        for name in gone & _tag_names(there, local=False):
+            _untag(misp, event.uuid, name)
         now = set(_uuids(payload))
         for a in _live(there.attributes):
             if a.uuid in previous and a.uuid not in now:
@@ -1543,12 +1553,14 @@ def push(uuid: str, data: dict, user: str, may_publish: bool) -> dict:
         record = bool(data.get("record")) and not target["here"]
         misp = _client(target)
         payload, local = portable(event, distribution, tlp, record=record, credit=target["credit"])
-        previous = next((p["uuids"] for p in reversed(state.get("pushes", [])) if p["target"] == target["id"]), [])
+        last = next((p for p in reversed(state.get("pushes", [])) if p["target"] == target["id"]), {})
+        # A push recorded before zsazsa kept the tags it sent had at least its TLP.
+        previous_tags = last.get("tags") or ([f"tlp:{last['tlp']}"] if last.get("tlp") else [])
         try:
             if target["here"]:
                 _push_here(misp, event, distribution, tlp)
             else:
-                _push_there(misp, event, payload, local, previous, credit=target["credit"])
+                _push_there(misp, event, payload, local, last.get("uuids", []), previous_tags, credit=target["credit"])
             published = False
             if publish:
                 there = misp_store._check(misp.get_event(uuid, pythonify=True), "read the event there")
@@ -1564,7 +1576,8 @@ def push(uuid: str, data: dict, user: str, may_publish: bool) -> dict:
         hits = _warninglist_hits(misp, _to_ids_values(payload))
         state.setdefault("pushes", []).append({"target": target["id"], "label": target["label"], "at": _now(),
                                                "by": user, "published": published, "distribution": distribution,
-                                               "tlp": tlp, "uuids": _uuids(payload), "record": record,
+                                               "tlp": tlp, "uuids": _uuids(payload),
+                                               "tags": [t["name"] for t in payload["Event"]["Tag"]], "record": record,
                                                "url": f"{target['url']}/events/view/{uuid}"})
         event = own.get_event(uuid, pythonify=True)
         if TAG_REVIEW in _tag_names(event):

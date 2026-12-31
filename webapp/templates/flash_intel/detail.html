@@ -144,7 +144,7 @@
       <div class="card-header"><i class="fas fa-magnifying-glass me-2"></i>What happened</div>
       <div class="card-body">
         {% if fia.what_happened %}
-        <div class="report-md-body md-body" data-md="{{ fia.what_happened | join('\n') | e }}"></div>
+        <div class="report-md-body md-body" data-md="{{ fia.what_happened | markdown_list | e }}"></div>
         {% else %}
         <p class="text-muted mb-0"><em>None recorded.</em></p>
         {% endif %}

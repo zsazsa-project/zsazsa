@@ -10,6 +10,7 @@ nothing is built or started.
     python -m unittest tests.test_docker_setup
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -152,6 +153,25 @@ class SetupScript(unittest.TestCase):
         self.assertNotIn("Project name", self.run_bash(script))
         self.assertEqual(self.env()["COMPOSE_PROJECT_NAME"], "zsazsa-second")
 
+    def test_a_second_zsazsa_keeps_its_own_background_jobs(self):
+        """On the Redis of the first, each listed the other's jobs as its own."""
+        script = ("source docker/setup.sh\ninit_answers\nask_project\n"
+                  "printf '%s\\0' ${SETTINGS[@]+\"${SETTINGS[@]}\"} > settings.bin\nwrite_env\n")
+        self.run_bash(script)
+        self.assertNotIn("JOB_REDIS_KEY", " ".join(self.settings()))
+        (self.root / "docker" / ".env").write_text("COMPOSE_PROJECT_NAME=zsazsa-second\n")
+        self.run_bash(script)
+        self.assertIn("JOB_REDIS_KEY=zsazsa-second:jobs", self.settings())
+
+    def test_a_file_is_read_through_the_image_of_this_zsazsa(self):
+        self.fake("docker", 'echo "$*" >> docker.log; [ "$1" = image ]')
+        self.run_bash("source docker/setup.sh\ninit_answers\nPROJECT=zsazsa-second\n"
+                      "copy_out /etc hostname out.txt || true\n")
+        calls = (self.root / "docker.log").read_text()
+        self.assertIn("image inspect zsazsa-second:latest", calls)
+        self.assertIn(" zsazsa-second:latest /v/hostname", calls)
+        self.assertNotIn(" zsazsa:latest", calls)
+
     def test_setting_up_the_same_zsazsa_again_keeps_its_project_name(self):
         self.fake("docker", f'[ "$1" = ps ] && echo "{self.root}/docker"')
         output = self.run_bash("source docker/setup.sh\ninit_answers\nask_project\nwrite_env\n")
@@ -289,6 +309,22 @@ class ComposeFiles(unittest.TestCase):
                         result = subprocess.run(["docker", "compose", "config", "-q"], cwd=docker,
                                                 capture_output=True, text=True, timeout=30)
                         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_second_zsazsa_builds_an_image_of_its_own(self):
+        """Under one tag, building the second replaced the code the first runs."""
+        with tempfile.TemporaryDirectory() as tmp:
+            docker = Path(tmp) / "docker"
+            shutil.copytree(ROOT / "docker", docker, ignore=shutil.ignore_patterns("volumes", ".env", "__pycache__"))
+            for project, image in (("", "zsazsa:latest"), ("zsazsa-second", "zsazsa-second:latest")):
+                with self.subTest(project=project):
+                    (docker / ".env").write_text(f"COMPOSE_PROJECT_NAME={project}\nCOMPOSE_FILE=docker-compose.yml\n"
+                                                 "COMPOSE_PROFILES=scheduled\n")
+                    result = subprocess.run(["docker", "compose", "config", "--format", "json"], cwd=docker,
+                                            capture_output=True, text=True, timeout=30)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    services = json.loads(result.stdout)["services"]
+                    self.assertEqual({services[s]["image"] for s in ("webapp", "analyser", "imap-collector")},
+                                     {image})
 
 
 if __name__ == "__main__":

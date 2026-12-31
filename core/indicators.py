@@ -129,7 +129,7 @@ def report_indicators(text: str) -> set:
 def parse(kind: str, value) -> str | None:
     """The value to look up for an indicator of this kind, or None when it is
     not one. It may come defanged; a domain or URL need not be."""
-    if kind not in _BY_KIND or not isinstance(value, str) or len(value) > 2048:
+    if not isinstance(kind, str) or kind not in _BY_KIND or not isinstance(value, str) or len(value) > 2048:
         return None
     value = refang(value.strip())
     if not _BY_KIND[kind].fullmatch(value):

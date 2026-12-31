@@ -267,8 +267,10 @@ def read_sources(campaign_uuid: str, event_uuids=None, log=lambda message: None)
 def _read_each(sources, log) -> tuple:
     """What each source brings, as the changes to it and its indicators, by the
     uuid of its event. One that cannot be read keeps what was stored, and says
-    why."""
+    why. An event without a rating of its own has that of its collection
+    source, as when it was added."""
     changes, rows = {}, {}
+    reliabilities = misp_store.collection_source_reliabilities()
     for source in sources:
         log(f"Reading {source.title or source.event_uuid}")
         try:
@@ -280,6 +282,7 @@ def _read_each(sources, log) -> tuple:
             logger.warning("campaigns: could not read source %s: %s", source.event_uuid, exc)
             changes[source.event_uuid] = {"read_error": str(exc)[:300]}
             continue
+        read["source_reliability"] = read["source_reliability"] or reliabilities.get(source.source_id, "")
         changes[source.event_uuid], rows[source.event_uuid] = read, found
     return changes, rows
 

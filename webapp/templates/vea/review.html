@@ -254,7 +254,7 @@
                   {% if v.immediate_actions %}
                   <div class="mb-3">
                     <div class="fw-semibold small text-uppercase text-muted mb-1" style="letter-spacing:.05em;">Recommended actions</div>
-                    <div class="md-body" style="font-size:.85rem;">{{ v.immediate_actions | join('\n') | md }}</div>
+                    <div class="md-body" style="font-size:.85rem;">{{ v.immediate_actions | markdown_list | md }}</div>
                     {% if v.patch_sla_internet or v.patch_sla_internal %}
                     <p class="mt-2 mb-0" style="font-size:.78rem;">
                       {% if v.patch_sla_internet %}<span class="pretext">Internet-facing SLA:</span> {{ v.patch_sla_internet | md_inline }}{% endif %}

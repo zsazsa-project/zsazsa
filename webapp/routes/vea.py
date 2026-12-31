@@ -318,12 +318,16 @@ def wizard_edit(id):
             audit.record("update", "vea", entity_id=id, entity_label=vea.vea_id)
             if action == "publish":
                 in_misp = misp_store.publish_vea(id)
-                audit.record("publish", "vea", entity_id=id, entity_label=vea.vea_id)
-                _start_vea_delivery(vea.vea_id, id, "publish")
+                audit.record_review("publish", "vea", id, vea.vea_id)
                 flash(f"{vea.vea_id} published.", "success")
                 if not in_misp:
                     flash(misp_store.MISP_NOT_PUBLISHED, "warning")
-                flash("Notifications are being sent in the background; the job badge reports the result.", "info")
+                try:
+                    _start_vea_delivery(vea.vea_id, id, "publish")
+                    flash("Notifications are being sent in the background; the job badge reports the result.", "info")
+                except Exception as exc:
+                    logger.exception("%s was published, but its delivery did not start", vea.vea_id)
+                    flash(f"Its delivery did not start: {exc}. Resend delivers it.", "warning")
             else:
                 flash(f"{vea.vea_id} saved.", "success")
             return redirect(url_for("vea.detail", id=id))
@@ -496,7 +500,7 @@ def selected():
     if action == "approve" and not misp_session.current_user_can_publish():
         flash(misp_session.publish_denied_message("approve and publish"), "warning")
         return redirect(url_for("vea.review"))
-    done = []
+    done, delivering = [], False
     for id in request.form.getlist("ids"):
         vea = misp_store.get_vea(id)
         if vea is None or vea.review_state not in (misp_store.VEA_REVIEW_DRAFT, misp_store.VEA_REVIEW_PENDING):
@@ -508,11 +512,17 @@ def selected():
                     continue
                 if not misp_store.publish_vea(id):
                     flash(f"{vea.vea_id}: {misp_store.MISP_NOT_PUBLISHED}", "warning")
-                audit.record("publish", "vea", entity_id=id, entity_label=vea.vea_id)
-                _start_vea_delivery(vea.vea_id, id, "publish")
+                audit.record_review("publish", "vea", id, vea.vea_id)
+                try:
+                    _start_vea_delivery(vea.vea_id, id, "publish")
+                    delivering = True
+                except Exception as exc:
+                    logger.exception("%s was published, but its delivery did not start", vea.vea_id)
+                    flash(f"{vea.vea_id} was published, but its delivery did not start: {exc}. "
+                          "Resend delivers it.", "warning")
             elif action == "reject":
                 misp_store.reject_vea(id)
-                audit.record("reject", "vea", entity_id=id, entity_label=vea.vea_id)
+                audit.record_review("reject", "vea", id, vea.vea_id)
             else:
                 misp_store.delete_vea(id, expected_state=vea.review_state)
                 audit.record("delete", "vea", entity_id=id, entity_label=vea.vea_id)
@@ -522,7 +532,7 @@ def selected():
     verb = {"approve": "approved and published", "reject": "rejected", "delete": "deleted"}[action]
     if done:
         flash(f"{', '.join(done)} {verb}.", "success")
-        if action == "approve":
+        if delivering:
             flash("Notifications are being sent in the background; the job badge reports the result.", "info")
     else:
         flash(f"Nothing was {verb}.", "info")

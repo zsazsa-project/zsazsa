@@ -148,6 +148,7 @@ class Api(unittest.TestCase):
                                 MISP_WEBAPP_VERIFYCERT=True, API_ENABLED=True,
                                 MISP_SESSION_REDIRECT_TO_LOGIN=False, MISP_SESSION_COOKIE_NAME=""),
             mock.patch.object(collection_cache, "start_worker"),
+            mock.patch.object(collection_cache, "_DB_FILE", str(Path(tmp.name) / "cache.db")),
             mock.patch.dict(misp_session._records_org, clear=True),
             mock.patch.object(misp_session.requests, "get", side_effect=_view_me),
             mock.patch.object(api_v1, "PyMISP", side_effect=self.client_for),

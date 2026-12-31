@@ -13,6 +13,7 @@ attachments are read with it; adding them stays with its page.
 """
 
 import threading
+from functools import partial
 
 from flask import Response, abort, jsonify, url_for
 
@@ -102,7 +103,8 @@ def _checked(fields, stored):
         if name in fields:
             fields[name] = fields[name].lower()
     pir, gir = fields.get("linked_pir_uuid"), fields.get("linked_gir_uuid")
-    if pir and pir not in {p.uuid for p in misp_store.list_selectable_pirs(stored.get("linked_pir_uuid"))}:
+    selectable = partial(misp_store.list_selectable_pirs, stored.get("linked_pir_uuid"))
+    if pir and pir not in {p.uuid for p in _every("PIRs", selectable)}:
         abort(422, f"linked_pir_uuid: {pir} is not an active PIR.")
     if gir and gir not in {stored.get("linked_gir_uuid"), *(g.uuid for g in _every("GIRs", misp_store.list_girs))}:
         abort(422, f"linked_gir_uuid: {gir} is not a GIR.")
@@ -316,6 +318,6 @@ def rfi_options():
         "stakeholders": [{"uuid": s.uuid, "name": s.name, "role": s.role}
                          for s in _every("stakeholders", misp_store.list_stakeholders)],
         "pirs": [{"uuid": p.uuid, "pir_id": p.pir_id, "question": p.question}
-                 for p in misp_store.list_selectable_pirs()],
+                 for p in _every("PIRs", misp_store.list_selectable_pirs)],
         "girs": [{"uuid": g.uuid, "gir_id": g.gir_id, "topic": g.topic} for g in _every("GIRs", misp_store.list_girs)],
     })

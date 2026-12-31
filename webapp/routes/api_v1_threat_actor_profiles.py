@@ -6,11 +6,14 @@ is published on its page, and a published one cannot be changed or deleted.
 Publishing, notifying, the notes and the feedback stay with the pages.
 """
 
+from functools import partial
+
 from flask import abort, jsonify, url_for
 
 from webapp import audit, misp_store
 from webapp.routes.api_v1 import (
     _audience,
+    _every,
     _read_body,
     _refuse_above_ceiling,
     _refuse_unless_can_write,
@@ -58,10 +61,11 @@ def _refuse_wrong(fields, current_pir=""):
     if errors:
         abort(422, " ".join(errors))
     pir = fields.get("linked_pir_uuid")
-    if pir and pir not in {p.uuid for p in misp_store.list_selectable_pirs(current_pir)}:
+    selectable = partial(misp_store.list_selectable_pirs, current_pir)
+    if pir and pir not in {p.uuid for p in _every("PIRs", selectable)}:
         abort(422, f"linked_pir_uuid: {pir} is not an active PIR.")
     if fields.get("indicator_feeds"):
-        feeds = {feed.uuid for feed in misp_store.list_indicator_feeds()}
+        feeds = {feed.uuid for feed in _every("indicator feeds", misp_store.list_indicator_feeds)}
         unknown = [uuid for uuid in fields["indicator_feeds"] if uuid not in feeds]
         if unknown:
             abort(422, f"indicator_feeds: not an indicator feed: {', '.join(unknown)}.")

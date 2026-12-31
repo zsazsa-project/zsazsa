@@ -153,7 +153,9 @@ class Api(unittest.TestCase):
     def test_what_is_refused_before_misp_is_asked(self):
         for body in ({"kind": "cve", "value": "CVE-2026-35616"}, {"kind": "ip", "value": "10.0.0.1"},
                      {"kind": "shell", "value": "x"}, {"value": "evil.com/x", "kind": "domain"},
-                     {"server": "elsewhere"}, {"server": None}):
+                     {"server": "elsewhere"}, {"server": None},
+                     # JSON that is no kind at all: a list or an object answered with a 500.
+                     {"kind": ["ip"]}, {"kind": {"ip": 1}}):
             with self.subTest(body):
                 self.assertEqual(self.ask(**body).status_code, 400)
         self.lookup.assert_not_called()

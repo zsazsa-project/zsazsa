@@ -368,6 +368,17 @@ class Runs(unittest.TestCase):
         self.assertTrue(stories[2]["context_failed"])
         self.assertEqual(rs.calls_left(self.saved[-1][0]), 1)
 
+    def test_a_story_made_into_an_event_is_not_read_any_more(self):
+        # Made from a review without the AI: its event has no context, and
+        # one read now would only be in the manifest, never in the event.
+        self.manifest["ai"]["closed"] = True
+        self.manifest["stories"][1].update(kind="incident", event="5f0c1d2e-0000-4000-8000-0000000000e1")
+        self.assertEqual(rs.calls_left(self.manifest), 2)
+        with mock.patch.object(llm, "analyse_report_story", return_value={"summary": "x"}) as ask:
+            rs.run_context(self.job, REPORT_UUID)
+        self.assertEqual([c.args[1]["title"] for c in ask.call_args_list], ["Section II", "Russia"])
+        self.assertIsNone(self.saved[-1][0]["stories"][1]["context"])
+
     def test_contexts_are_saved_every_few_stories(self):
         self.manifest["stories"] = _stories(*[(n, f"Story {n}", []) for n in range(7)])
         with mock.patch.object(llm, "analyse_report_story", return_value={"summary": "x"}):

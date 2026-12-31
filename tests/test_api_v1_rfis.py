@@ -155,6 +155,22 @@ class Creating(Rfis):
                 self.assertError(self.api(method, path, body, key="reader-key"), 403, "perm_tagger")
         self.assertEqual(self.read(uuid)["status"], "New")
 
+    def test_pirs_misp_could_not_list_are_a_503_not_the_callers_mistake(self):
+        pir = self.stored_as("pir", status="Active")
+
+        def search(misp, strict=False, **kwargs):
+            # As _search_all does: a failed search raises with strict, and is
+            # MISP's error answer without.
+            if strict:
+                raise RuntimeError("MISP search page 1 failed")
+            return {"errors": "down"}
+
+        misp_store._search_all.side_effect = search
+        with self.assertLogs("webapp.routes.api_v1", "WARNING"):
+            self.assertError(self.api("POST", "/rfis", {**RFI, "linked_pir_uuid": pir}), 503, "PIRs")
+        with self.assertLogs("webapp.routes.api_v1", "WARNING"):
+            self.assertError(self.api("GET", "/rfis/options"), 503, "PIRs")
+
 
 class Reading(Rfis):
     def test_closed_ones_are_left_out_unless_asked_for(self):
