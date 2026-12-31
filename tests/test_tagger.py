@@ -20,6 +20,11 @@ class SourceFeed(unittest.TestCase):
         tags = ["scraper:data-collection-source:Security.NL", "scraper:data-collection-source:Web search"]
         self.assertEqual(tagger.source_feed_from_tags(tags), "Web search")
 
+    def test_a_web_source_is_credited_rather_than_the_feed_they_share(self):
+        tags = ["scraper:data-collection-source:web-source", "scraper:data-collection-source:BelgianCyberWatch"]
+        self.assertEqual(tagger.source_feed_from_tags(tags), "BelgianCyberWatch")
+        self.assertEqual(tagger.source_feed_from_tags(tags[:1]), "web-source")
+
     def test_unknown_when_absent(self):
         self.assertEqual(tagger.source_feed_from_tags(['tlp:clear']), "unknown")
         self.assertEqual(tagger.source_feed_from_tags([]), "unknown")

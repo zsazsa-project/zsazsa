@@ -29,9 +29,11 @@
 - A campaign profile can be kept as a MISP collection on each MISP server its sources come from. You choose what goes in, and the MISP collections tab creates it and shows whether it is in sync.
 - The scraper card on the Pipeline page has "Events per site" next to "Events per feed", counted from the site tag the scraper adds. Each site opens Data collection on its events, and both lists can be exported as CSV.
 - A web search collection source: Claude searches the web for recent articles about your focus points and requirements that the scraper's feeds missed, and sends them to the scraper. It is under Collection sources and needs an Anthropic API key.
+- Web sources under Collection sources: sites zsazsa reads in a format of their own, each switched on and given a reliability on its own row. The first is Belgian Cyber Watch, whose JSON feed `run_web_sources.py` reads to send each new article to the scraper, with the tags of each item. An article the scraper already has gets the web source tags from zsazsa, and a list of domains to leave out applies to all web sources.
 
 ### Changed
 
+- On Collection sources, the Redis settings of "Manual sources pushing to scraper" are part of the MISP scraper card.
 - Flash intel alerts keep at least the strictest TLP of their source events, with or without a template. Saving a new or an edited alert raises its TLP when it is lower, and an alert that is still lower cannot be approved.
 - Flash intel alerts state their confidence more carefully.
 - In the relevance check, focus points no longer narrow one another. An attack on one of your sectors counts wherever it happened, but outside your countries and regions it makes a briefing story rather than an alert. A country that is one of many in a list, or a technology that only resembles one of yours, is no match any more, and the passage quoted for a vendor, a technology or a threat actor has to name it.
@@ -112,6 +114,8 @@
 - The web search needs the new dependency `anthropic`: run `venv/bin/pip install -r requirements.txt`. It is off until you switch it on, and its settings take their defaults when they are not in your configuration. Add the cron line for `run_web_search.py` from INSTALL.md, or start Docker's new `web-search` service, which runs with the `scheduled` profile. The database gets the table `web_search_urls` on start, and the new prompt `web_search.md` is copied into a Docker installation's `docker/volumes/prompts` when it starts.
 - If the MCP server gets a host name in `ZSAZSA_BIND`, such as the server's own name, set it to the IP address the web application listens on. `localhost` still works.
 - `data/ai_features.json`, with the settings of the AI tab, is no longer part of the code. **If you run zsazsa from a git checkout, copy that file somewhere else before you pull**, and put it back afterwards. Otherwise the pull either refuses to run, when you saved the AI tab, or removes the file, and every AI feature falls back to the default provider and model. A Docker installation keeps its own copy in `data/` and needs nothing.
+- The new settings `WEB_SOURCES` and `WEB_SOURCES_BLOCKED_DOMAINS` hold which web sources are on, their reliability and the domains they leave out. Nothing needs doing: until the Web sources card is saved, every web source is off.
+- To read the web sources, add the cron line for `run_web_sources.py` from INSTALL.md. A Docker installation has the new `web-sources` container, run with the other scheduled ones. A new table, `web_source_urls`, keeps the links they sent or tagged.
 
 ## 1.0.11
 

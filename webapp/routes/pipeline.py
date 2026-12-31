@@ -121,6 +121,7 @@ _RUN_ACTIONS = {
     "report-ai": "AI on an imported threat report",
     "report-create": "Stories made from a threat report",
     "web-search": "Web search",
+    "web-sources": "Web sources",
 }
 # A failed run is worth a look until a later run of the same action, or a week.
 _RUN_ATTENTION_DAYS = 7

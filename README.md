@@ -299,7 +299,7 @@ The **Pipeline** page has a tab per question.
 
 ### Collection source management
 
-The Collection sources page manages every **data collection source** in one place: the scraper, other MISP servers, manual sources and mailboxes.
+The Collection sources page manages every **data collection source** in one place: the scraper, the web search and web sources, other MISP servers, manual sources and mailboxes.
 
 ![docs/9-collectionsources.png](docs/9-collectionsources.png)
 
@@ -477,7 +477,7 @@ When a refresh cannot reach MISP, the feed serves the copy it has rather than an
 
 ### Handing articles to the scraper
 
-zsazsa publishes one JSON message per selected article on a Redis channel that the scraper's `subscribe` service listens to, with the link, the title, the newsletter name as feed title, and `feed_tags` the scraper sets as local tags. The connection is on the "Manual sources pushing to scraper" card, and is separate from the Redis of MISP's sessions and of the background jobs.
+zsazsa publishes one JSON message per selected article on a Redis channel that the scraper's `subscribe` service listens to, with the link, the title, the newsletter name as feed title, and `feed_tags` the scraper sets as local tags. The connection is under "Manual sources pushing to scraper" on the MISP scraper card, and is separate from the Redis of MISP's sessions and of the background jobs.
 
 ### Mailboxes
 
@@ -952,7 +952,7 @@ Where the background job state is kept, in Redis.
 
 ### Data collection sources
 
-The Collection sources page (`/config/sources/`) has every source the analyser and data collection read: the scraper, the queue manual sources push into, other MISP servers, manual sources, IMAP mailboxes and the web search. Each MISP connection has **Test connection**, **Pull estimate** (how many events currently match) and **Show query**.
+The Collection sources page (`/config/sources/`) has every source the analyser and data collection read: the scraper and the queue manual sources push into, the web search, web sources, other MISP servers, manual sources and IMAP mailboxes. Each MISP connection has **Test connection**, **Pull estimate** (how many events currently match) and **Show query**.
 
 #### MISP scraper connection
 
@@ -973,7 +973,7 @@ The scraper is optional: turn Enabled off, or leave the URL and key empty.
 
 #### Manual sources pushing to scraper
 
-The newsletter import sends article links to misp-scraper over Redis. The scraper's `subscribe` service must listen on this Redis: a channel nobody listens on loses the links silently.
+Part of the MISP scraper card. The newsletter import sends article links to misp-scraper over Redis. The scraper's `subscribe` service must listen on this Redis: a channel nobody listens on loses the links silently.
 
 | Field | Description |
 |---|---|
@@ -1047,7 +1047,7 @@ Subject and sender cannot prove a message is genuine. In automatic mode zsazsa o
 
 #### Web search for missed stories
 
-The web search asks Claude to search the web for recent articles the scraper's feeds did not deliver. It sends one query per focus point category, with the focus points and the scope items of the active PIRs and GIRs of that category, and asks for articles published in the last `WEB_SEARCH_HOURS` hours. Claude answers with links, and zsazsa keeps only those that were among the search results. A link the scraper's MISP already has, or one an earlier run found, is left out. The others go to the scraper over the Redis of the card above, as a newsletter's links do, under the data collection source `Web search`.
+The web search asks Claude to search the web for recent articles the scraper's feeds did not deliver. It sends one query per focus point category, with the focus points and the scope items of the active PIRs and GIRs of that category, and asks for articles published in the last `WEB_SEARCH_HOURS` hours. Claude answers with links, and zsazsa keeps only those that were among the search results. A link the scraper's MISP already has, or one an earlier run found, is left out. The others go to the scraper over the scraper's Redis, as a newsletter's links do, under the data collection source `Web search`.
 
 When the site of an article is one a feed already covers, the event also gets that feed's `scraper:data-collection-source` tag, spelled as on its existing events, and its `admiralty-scale:source-reliability` tag when its last ten events all agree on one. A feed whose events come from more than one site is not used for this. An article from a site without a feed of its own gets the reliability set on the card.
 
@@ -1073,6 +1073,27 @@ The web search needs the scraper, its Redis and an Anthropic API key. Anthropic 
 | Searches a query | Most searches for one query (`WEB_SEARCH_MAX_SEARCHES_PER_QUERY`, 3) |
 | Domains to leave out | Sites never searched, one per line (`WEB_SEARCH_BLOCKED_DOMAINS`) |
 | Reliability of a site without a feed | Admiralty scale rating of an article from a site no feed covers (`WEB_SEARCH_RELIABILITY`, C), or none |
+
+#### Web sources
+
+Sites zsazsa reads in a format of their own, such as a JSON feed. What zsazsa reads from each source is built in, in `webapp/web_sources.py`. The first is [Belgian Cyber Watch](https://belgianwatch.mygrc.eu/?lang=en), cyber incidents in Belgium and CERT-EU advisories, read from its JSON feed. The card has a row per source, which is off until it is switched on, and greyed out while it is off. Its name opens the site, and under it is the data collection tag its events have, which opens them on Data collection.
+
+A source with a tick under Scraper sends the links it finds to the scraper, which fetches each article like any other. A new event gets the source's own `scraper:data-collection-source` tag, such as `scraper:data-collection-source:BelgianCyberWatch`, the tag all web sources share, `scraper:data-collection-source:web-source`, and the source's reliability. An article the scraper already has, from a feed or another source, is not sent: zsazsa adds the source's own tag and `web-source` to its event as local tags, and the event keeps its reliability. A source that adds the tags of its items, as Belgian Cyber Watch does with tags such as `incident` or `advisory`, gives its events those as `zsazsa:web-source-tag="incident"`. A link is sent once: zsazsa keeps the links it sent or tagged, and tries one again only when nothing on the scraper's channel took it or its event could not be tagged. An item published longer ago than the analyser reads (`ANALYSER_MAX_EVENT_AGE_DAYS`, 7 days) is left out, and so is one on a site under "Domains to leave out", or a subdomain of one. That list is for all web sources, for a site such as one whose articles the scraper cannot read.
+
+`run_web_sources.py` reads the sources that are on, from cron or from Docker's `web-sources` container, and each run is in the run log on the Pipeline page. It needs the scraper and its Redis:
+
+```
+45 * * * * cd /var/www/MISP/misp-custom/zsazsa && venv/bin/python run_web_sources.py
+```
+
+The choices are saved in `WEB_SOURCES`, by the id of each source, and the domains in `WEB_SOURCES_BLOCKED_DOMAINS`.
+
+| Field | Description |
+|---|---|
+| Enabled | Whether the source is read (off) |
+| Scraper | Whether its links go to the scraper. Set by the source, not on the card |
+| Reliability | Admiralty scale rating of the source, or none. Each source has a default, marked in the list |
+| Domains to leave out | Sites, one per line, whose links no web source sends, subdomains included. A pasted address keeps only its host (empty) |
 
 ## MISP model and tagging approach
 

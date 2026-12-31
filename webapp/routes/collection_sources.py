@@ -9,7 +9,8 @@ from flask import Blueprint, flash, jsonify, redirect, render_template, request,
 import config as _config
 from analyser import run_lock
 from core.db import get_latest_pipeline_run
-from webapp import audit, collection_cache, job_store, misp_session, misp_store, newsletter_parsers, web_search
+from webapp import (audit, collection_cache, job_store, misp_session, misp_store, newsletter_parsers, web_search,
+                    web_sources)
 from webapp.rate_limit import rate_limited
 from webapp.utils import json_body, scraper_enabled
 
@@ -68,7 +69,9 @@ def index():
                            web_search=search, web_search_key_set=search_key_set, web_search_cannot_run=search_cannot_run,
                            web_search_models=web_search.MODELS,
                            web_search_estimate=web_search.estimate_per_day(search),
-                           web_search_last=get_latest_pipeline_run(web_search.ACTION))
+                           web_search_last=get_latest_pipeline_run(web_search.ACTION),
+                           web_sources=web_sources.listed(),
+                           web_sources_blocked=web_sources.settings()["WEB_SOURCES_BLOCKED_DOMAINS"])
 
 
 @bp.route("/scraper-seen-sources")

@@ -59,6 +59,16 @@ services:
       INTERVAL: ${WEB_SEARCH_INTERVAL:-3600}
     command: ["sh", "-c", "while true; do python run_web_search.py || echo 'web search run failed'; sleep \"$$INTERVAL\"; done"]
 
+  # Reads the web sources switched on under Collection sources and sends the
+  # scraper what they have not sent before.
+  web-sources:
+    <<: *zsazsa
+    profiles: [scheduled]
+    init: true
+    environment:
+      INTERVAL: ${WEB_SOURCES_INTERVAL:-3600}
+    command: ["sh", "-c", "while true; do python run_web_sources.py || echo 'web sources run failed'; sleep \"$$INTERVAL\"; done"]
+
   # misp-scraper, built from its own checkout. It reads its configuration from
   # volumes/scraper-config and its Redis from the environment.
   scraper-subscribe: &scraper

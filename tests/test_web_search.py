@@ -414,6 +414,8 @@ class RunTest(unittest.TestCase):
         for url in self.scraper_has:
             attribute = MISPAttribute()
             attribute.from_dict(type="link", value=url, comment="Blog URL")
+            attribute.Event = MISPEvent()
+            attribute.Event.from_dict(info="An article", uuid=f"uuid-{url}")
             found.append(attribute)
         return found
 

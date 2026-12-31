@@ -8,6 +8,8 @@ OPEN_STATES = frozenset({'workflow:state="incomplete"', 'workflow:state="ongoing
 _FEED_TAG_PREFIX = "scraper:data-collection-source:"
 # The feed the web search for missed stories sends its articles as.
 WEB_SEARCH_FEED = "Web search"
+# The feed every web source adds to the articles it sends, beside its own.
+WEB_SOURCE_FEED = "web-source"
 
 
 def source_feed_from_tags(tag_names) -> str:
@@ -15,12 +17,14 @@ def source_feed_from_tags(tag_names) -> str:
 
     An article the web search found also has the tag of the site's own feed,
     added before the scraper's own: the logs credit the web search, which is
-    how it came in.
+    how it came in. One a web source sent is credited to that source rather
+    than to the feed all web sources share.
     """
     feeds = [name[len(_FEED_TAG_PREFIX):] for name in tag_names or [] if name and name.startswith(_FEED_TAG_PREFIX)]
     if WEB_SEARCH_FEED in feeds:
         return WEB_SEARCH_FEED
-    return feeds[0] if feeds else "unknown"
+    named = [feed for feed in feeds if feed != WEB_SOURCE_FEED] or feeds
+    return named[0] if named else "unknown"
 
 
 def get_source_feed(event) -> str:

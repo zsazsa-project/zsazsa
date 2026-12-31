@@ -293,22 +293,22 @@ def _handled_urls(urls: list[str]) -> set:
     return {row["url"] for row in rows}
 
 
-def _on_scraper(articles: list[dict]) -> set:
-    """The normalised URLs among these that the scraper's MISP has an article
-    for: the search the scraper makes before it creates an event, for all of
-    them at once. The scraper answers a link it has by adding the feed it came
-    from to that event, which would credit the web search with an article a
-    feed brought in. So this raises when MISP cannot say, rather than send
-    them all."""
+def _on_scraper(articles: list[dict]) -> dict:
+    """{normalised URL: event uuid} for those of these the scraper's MISP has
+    an article for: the search the scraper makes before it creates an event,
+    for all of them at once. The scraper answers a link it has by adding the
+    feed it came from to that event, which would credit the web search with an
+    article a feed brought in. So this raises when MISP cannot say, rather than
+    send them all."""
     values = sorted({v for a in articles for v in (a["url"], normalise_url(a["url"]))})
     if not values:
-        return set()
+        return {}
     result = misp_store._scraper_misp().search(
         controller="attributes", type_attribute="link", category="External analysis", value=values,
         tags=[config.SCRAPER_MARKER_TAG], pythonify=True)
     if isinstance(result, dict):
         raise RuntimeError(f"the scraper MISP could not be searched: {result.get('errors') or result}")
-    return {normalise_url(a.value) for a in result if a.comment == "Blog URL"}
+    return {normalise_url(a.value): a.Event.uuid for a in result if a.comment == "Blog URL"}
 
 
 def site_feeds() -> dict:
@@ -447,7 +447,7 @@ def _send(run_id: int, found: dict, values: dict, counts: dict) -> None:
     new = {url: a for url, a in found.items() if url not in handled}
     counts["known"] = len(found) - len(new)
     on_scraper = _on_scraper(list(new.values()))
-    for url in on_scraper & set(new):
+    for url in on_scraper.keys() & new.keys():
         _record(run_id, url, new.pop(url)["origin"], "known")
         counts["known"] += 1
     try:

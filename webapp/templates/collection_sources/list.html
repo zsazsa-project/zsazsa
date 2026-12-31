@@ -15,8 +15,8 @@
 
 <nav class="nav settings-tabs" data-section-nav aria-label="Sections of this page">
   <a class="nav-link" href="#sources-scraper"><img src="{{ url_for('static', filename='misp-logo.png') }}" alt="" style="height:14px;width:auto;">MISP scraper</a>
-  <a class="nav-link" href="#sources-scraper-redis"><i class="fas fa-envelope-open-text"></i>Manual sources for the scraper</a>
   <a class="nav-link" href="#sources-web-search"><i class="fas fa-magnifying-glass"></i>Web search</a>
+  <a class="nav-link" href="#sources-web-sources"><i class="fas fa-rss"></i>Web sources</a>
   <a class="nav-link" href="#sources-misp-servers"><i class="fas fa-server"></i>MISP servers</a>
   <a class="nav-link" href="#sources-manual"><i class="fas fa-hand"></i>Manual sources</a>
   <a class="nav-link" href="#sources-imap"><i class="fas fa-inbox"></i>IMAP mailboxes</a>
@@ -24,9 +24,10 @@
 </nav>
 
 {# ── MISP scraper ─────────────────────────────────────────────────────── #}
-<form method="post" action="{{ url_for('config_page.save_scraper_config') }}" data-dirty-scope>
-  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-  <div class="card content-card mb-4 settings-section" id="sources-scraper">
+{# Two forms in one card, each saved on its own. The token goes last, so the
+   header stays the first child its rounded corners need. #}
+<div class="card content-card mb-4 settings-section" id="sources-scraper">
+  <form method="post" action="{{ url_for('config_page.save_scraper_config') }}" data-dirty-scope>
     <div class="card-header d-flex align-items-center justify-content-between">
       <span>
         <img src="{{ url_for('static', filename='misp-logo.png') }}" alt="MISP" style="height:15px;width:auto;vertical-align:middle;margin-right:6px;opacity:.8;">MISP scraper (collection pipeline)
@@ -119,8 +120,63 @@
         </div>
       </div>
     </div>
-  </div>
-</form>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  </form>
+  <form method="post" action="{{ url_for('config_page.save_scraper_redis_config') }}" class="card-body pt-0" data-dirty-scope>
+    <div class="card border" style="background:var(--neutral-50, #f8f9fa);">
+      <div class="card-header d-flex align-items-center justify-content-between py-2" style="background:transparent;">
+        <span class="small fw-semibold"><i class="fas fa-envelope-open-text me-2 text-muted"></i>Manual sources pushing to scraper</span>
+        <div class="d-flex align-items-center gap-2">
+          {% if not scraper_enabled %}
+          <span class="badge source-disabled" style="font-size:.7rem;"><i class="fas fa-circle-pause me-1"></i>Disabled</span>
+          {% endif %}
+          <button type="submit" class="btn btn-sm btn-primary" data-dirty-save>
+            <i class="fas fa-floppy-disk me-1"></i>Save
+          </button>
+        </div>
+      </div>
+      <div class="card-body py-2">
+        <div class="form-text mb-3">
+          Newsletter imports (e.g. the <a href="{{ url_for('data_collection.newsletter_new') }}">ETDA CTI Robot</a> importer)
+          publish the selected article URLs to the misp-scraper's Redis channel. The scraper then fetches each
+          article and creates the MISP event, so they behave like normal scraper events. The scraper's
+          <code>subscribe</code> service must be running against this Redis.
+          {% if not scraper_enabled %}
+          <span class="text-warning">These settings are unused while the scraper is off: there is
+          nothing on the other end of the channel to fetch the articles.</span>
+          {% endif %}
+        </div>
+        <div class="row g-3">
+          <div class="col-md-5">
+            <label class="form-label">Redis host</label>
+            <input type="text" name="SCRAPER_REDIS_HOST" class="form-control font-monospace"
+                   value="{{ cfg.SCRAPER_REDIS_HOST }}" placeholder="127.0.0.1">
+          </div>
+          <div class="col-md-2">
+            <label class="form-label">Port</label>
+            <input type="number" name="SCRAPER_REDIS_PORT" class="form-control"
+                   value="{{ cfg.SCRAPER_REDIS_PORT }}" min="1" max="65535">
+          </div>
+          <div class="col-md-3">
+            <label class="form-label">Password</label>
+            <div class="input-group">
+              <input type="password" name="SCRAPER_REDIS_PASSWORD" class="form-control font-monospace api-key-input"
+                     placeholder="{{ 'Configured, leave blank to keep' if cfg.SCRAPER_REDIS_PASSWORD }}" autocomplete="new-password">
+              <button class="btn btn-outline-secondary api-key-toggle" type="button" title="Show/hide"><i class="fas fa-eye"></i></button>
+            </div>
+            {% if cfg.SCRAPER_REDIS_PASSWORD %}{{ remove_secret('SCRAPER_REDIS_PASSWORD', 'Remove the stored password') }}{% endif %}
+          </div>
+          <div class="col-md-2">
+            <label class="form-label">Channel</label>
+            <input type="text" name="SCRAPER_REDIS_CHANNEL" class="form-control font-monospace"
+                   value="{{ cfg.SCRAPER_REDIS_CHANNEL }}" placeholder="urls">
+          </div>
+        </div>
+      </div>
+    </div>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  </form>
+</div>
 
 {% if scraper_enabled %}
 <div class="modal fade" id="scraper-seen-sources-modal" tabindex="-1" aria-labelledby="scraper-seen-sources-label" aria-hidden="true">
@@ -144,62 +200,6 @@
   </div>
 </div>
 {% endif %}
-
-{# ── Manual sources pushing to scraper ────────────────────────────────── #}
-<form method="post" action="{{ url_for('config_page.save_scraper_redis_config') }}" data-dirty-scope>
-  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-  <div class="card content-card mb-4 settings-section" id="sources-scraper-redis">
-    <div class="card-header d-flex align-items-center justify-content-between">
-      <span><i class="fas fa-envelope-open-text me-2"></i>Manual sources pushing to scraper</span>
-      <div class="d-flex align-items-center gap-2">
-        {% if not scraper_enabled %}
-        <span class="badge source-disabled" style="font-size:.7rem;"><i class="fas fa-circle-pause me-1"></i>Disabled</span>
-        {% endif %}
-        <button type="submit" class="btn btn-sm btn-primary" data-dirty-save>
-          <i class="fas fa-floppy-disk me-1"></i>Save
-        </button>
-      </div>
-    </div>
-    <div class="card-body">
-      <div class="form-text mb-3">
-        Newsletter imports (e.g. the <a href="{{ url_for('data_collection.newsletter_new') }}">ETDA CTI Robot</a> importer)
-        publish the selected article URLs to the misp-scraper's Redis channel. The scraper then fetches each
-        article and creates the MISP event, so they behave like normal scraper events. The scraper's
-        <code>subscribe</code> service must be running against this Redis.
-        {% if not scraper_enabled %}
-        <span class="text-warning">These settings are unused while the scraper above is off: there is
-        nothing on the other end of the channel to fetch the articles.</span>
-        {% endif %}
-      </div>
-      <div class="row g-3">
-        <div class="col-md-5">
-          <label class="form-label">Redis host</label>
-          <input type="text" name="SCRAPER_REDIS_HOST" class="form-control font-monospace"
-                 value="{{ cfg.SCRAPER_REDIS_HOST }}" placeholder="127.0.0.1">
-        </div>
-        <div class="col-md-2">
-          <label class="form-label">Port</label>
-          <input type="number" name="SCRAPER_REDIS_PORT" class="form-control"
-                 value="{{ cfg.SCRAPER_REDIS_PORT }}" min="1" max="65535">
-        </div>
-        <div class="col-md-3">
-          <label class="form-label">Password</label>
-          <div class="input-group">
-            <input type="password" name="SCRAPER_REDIS_PASSWORD" class="form-control font-monospace api-key-input"
-                   placeholder="{{ 'Configured, leave blank to keep' if cfg.SCRAPER_REDIS_PASSWORD }}" autocomplete="new-password">
-            <button class="btn btn-outline-secondary api-key-toggle" type="button" title="Show/hide"><i class="fas fa-eye"></i></button>
-          </div>
-          {% if cfg.SCRAPER_REDIS_PASSWORD %}{{ remove_secret('SCRAPER_REDIS_PASSWORD', 'Remove the stored password') }}{% endif %}
-        </div>
-        <div class="col-md-2">
-          <label class="form-label">Channel</label>
-          <input type="text" name="SCRAPER_REDIS_CHANNEL" class="form-control font-monospace"
-                 value="{{ cfg.SCRAPER_REDIS_CHANNEL }}" placeholder="urls">
-        </div>
-      </div>
-    </div>
-  </div>
-</form>
 
 {# ── Web search for missed stories ────────────────────────────────────── #}
 <form method="post" action="{{ url_for('config_page.save_web_search_config') }}" data-dirty-scope>
@@ -397,6 +397,74 @@
     </div>
   </div>
 </div>
+
+{# ── Web sources ──────────────────────────────────────────────────────── #}
+<form method="post" action="{{ url_for('config_page.save_web_sources_config') }}" data-dirty-scope>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div class="card content-card mb-4 settings-section" id="sources-web-sources">
+    <div class="card-header d-flex align-items-center justify-content-between">
+      <span><i class="fas fa-rss me-2"></i>Web sources</span>
+      <button type="submit" class="btn btn-sm btn-primary" data-dirty-save>
+        <i class="fas fa-floppy-disk me-1"></i>Save
+      </button>
+    </div>
+    <div class="card-body">
+      <div class="form-text mb-3">
+        Sites zsazsa reads in a format of their own, such as a JSON feed. What zsazsa reads from each is built in;
+        here you switch a source on and choose its reliability. A source marked Scraper sends the links it finds to
+        the scraper, which fetches each article like any other, under the tag below its name and
+        <code>scraper:data-collection-source:web-source</code>. An article the scraper already has gets those tags
+        from zsazsa. <code>run_web_sources.py</code> reads the sources from cron, and sends only what it has not sent
+        before.
+        {% if not scraper_enabled %}
+        <span class="text-warning">A source marked Scraper cannot collect while the scraper is off.</span>
+        {% endif %}
+      </div>
+      <table class="table table-sm align-middle mb-0">
+        <thead>
+          <tr><th style="width:5.5rem;">Enabled</th><th style="width:5rem;">Scraper</th><th style="width:15rem;">Reliability</th><th>Source</th></tr>
+        </thead>
+        <tbody>
+          {% for s in web_sources %}
+          <tr class="web-source-row">
+            <td>
+              <div class="form-check form-switch mb-0">
+                <input class="form-check-input web-source-switch" type="checkbox" name="enabled-{{ s.id }}" value="true"
+                       id="web-source-{{ s.id }}" aria-label="{{ s.title }} enabled" {{ 'checked' if s.enabled }}>
+              </div>
+            </td>
+            <td>
+              {% if s.scraper %}<i class="fas fa-check text-success" role="img" title="Its links go to the scraper" aria-label="Its links go to the scraper"></i>{% endif %}
+            </td>
+            <td>
+              <select name="reliability-{{ s.id }}" class="form-select form-select-sm" aria-label="Reliability of {{ s.title }}">
+                <option value="" {{ 'selected' if not s.reliability }}>No rating</option>
+                {% for value, label in admiralty_options %}
+                <option value="{{ value }}" {{ 'selected' if value == s.reliability }}>{{ label }}{{ ' (default)' if value == s.default_reliability }}</option>
+                {% endfor %}
+              </select>
+            </td>
+            <td>
+              <a class="fw-semibold" href="{{ s.url }}" target="_blank" rel="noopener noreferrer">{{ s.title }}</a>
+              <div class="small text-muted">{{ s.description }}</div>
+              <a class="small web-source-tag" href="{{ url_for('data_collection.index', tag=s.tag) }}"><code>{{ s.tag }}</code></a>
+              {% if s.item_tags %}
+              <div class="small text-muted web-source-item-tags">With the tags of each item, as <code>zsazsa:web-source-tag="&hellip;"</code></div>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <div class="mt-3" style="max-width:32rem;">
+        <label class="form-label small" for="web-sources-blocked">Domains to leave out, one per line</label>
+        <textarea name="WEB_SOURCES_BLOCKED_DOMAINS" id="web-sources-blocked" rows="3" class="form-control form-control-sm font-monospace"
+                  placeholder="example.com">{{ web_sources_blocked | join('\n') }}</textarea>
+        <div class="form-text">No web source sends a link to one of these sites or their subdomains, such as a site whose articles the scraper cannot read.</div>
+      </div>
+    </div>
+  </div>
+</form>
 
 {# ── Other MISP servers ───────────────────────────────────────────────── #}
 <div class="card content-card mb-4 settings-section" id="sources-misp-servers">
