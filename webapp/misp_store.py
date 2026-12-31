@@ -29,7 +29,7 @@ import urllib3
 import re
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
-from functools import partial
+from functools import cache, partial
 from types import SimpleNamespace
 from uuid import UUID, uuid5
 
@@ -4295,39 +4295,45 @@ def _normalise_source_uuids_and_hints(source_uuids_raw, source_event_uuid_raw, s
     return source_uuids, _clean_source_hints(source_hints_raw, source_uuids)
 
 
-def _all_source_clients():
-    """Build an ordered (source_id, misp_client, label) list: scraper, MISP_SERVERS, webapp.
+def _connect_on_use(connect, name):
+    """A client() that connects the first time it is asked, and gives that
+    answer from then on: None, with a warning, when the server cannot be
+    reached."""
+    @cache
+    def client():
+        try:
+            return connect()
+        except Exception as exc:
+            logger.warning("skipping %s: could not connect: %s", name, exc)
+            return None
+    return client
 
-    Every entry is optional. A source that is not configured, or whose server
-    cannot be reached, is left out with a warning: PyMISP contacts the instance
-    while constructing the client, so an unreachable server would otherwise
-    take down the lookup for all the others.
+
+def _all_source_clients():
+    """Build an ordered (source_id, client, label) list: scraper, MISP_SERVERS, webapp.
+
+    Every entry is optional. PyMISP contacts the instance while constructing
+    the client, so client() connects only when a lookup gets to that server.
+    A lookup that finds its events on the hinted server never waits for one
+    that cannot be reached, and a server that does not answer is skipped with
+    a warning.
     """
     clients = []
     if scraper_enabled():
-        try:
-            clients.append(("scraper", _scraper_misp(), "MISP scraper"))
-        except Exception as exc:
-            logger.warning("skipping MISP scraper (%s): could not connect: %s",
-                           config.MISP_URL, exc)
+        clients.append(("scraper", _connect_on_use(_scraper_misp, f"MISP scraper ({config.MISP_URL})"),
+                        "MISP scraper"))
     for s in getattr(config, "MISP_SERVERS", []) or []:
         sid = s.get("id") or s.get("label") or ""
         url = s.get("url")
         api_key = s.get("api_key")
         if url and api_key:
-            try:
-                clients.append((sid, _feed_client(s), s.get("label") or url))
-            except Exception as exc:
-                logger.warning("skipping MISP server %r (%s): could not connect: %s",
-                               sid, url, exc)
+            clients.append((sid, _connect_on_use(partial(_feed_client, s), f"MISP server {sid!r} ({url})"),
+                            s.get("label") or url))
     # Left out only when the scraper searched above is this same server.
     if not scraper_enabled() or (config.MISP_WEBAPP_URL != config.MISP_URL
                                  and config.MISP_WEBAPP_KEY != config.MISP_KEY):
-        try:
-            clients.append(("webapp", _misp(), "MISP webapp"))
-        except Exception as exc:
-            logger.warning("skipping MISP webapp store (%s): could not connect: %s",
-                           config.MISP_WEBAPP_URL, exc)
+        clients.append(("webapp", _connect_on_use(_misp, f"MISP webapp store ({config.MISP_WEBAPP_URL})"),
+                        "MISP webapp"))
     return clients
 
 
@@ -4342,10 +4348,8 @@ def _order_clients_by_hint(clients, hinted_sid="", strict_source=False):
         return clients
     hinted = [(sid, cl, lbl) for sid, cl, lbl in clients if sid == hinted_sid]
     if not hinted:
-        try:
-            hinted = [(hinted_sid, _misp(), hinted_sid)]
-        except Exception:
-            hinted = []
+        hinted = [(hinted_sid, _connect_on_use(_misp, f"MISP webapp store ({config.MISP_WEBAPP_URL})"),
+                   hinted_sid)]
     if strict_source:
         return hinted
     return hinted + [(sid, cl, lbl) for sid, cl, lbl in clients if sid != hinted_sid]
@@ -4392,7 +4396,10 @@ def resolve_source_event(ev_uuid, source_hint=""):
     import urllib3
     urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
     ordered = _order_clients_by_hint(_all_source_clients(), source_hint)
-    for sid, misp_client, _label in ordered:
+    for sid, client, _label in ordered:
+        misp_client = client()
+        if misp_client is None:
+            continue
         ev = _try_fetch_event(misp_client, uuid)
         if ev is not None:
             return ev, misp_client, sid
@@ -4488,7 +4495,10 @@ def fetch_source_events(source_uuids, source_hints=None, strict_source=False):
         hinted_sid = hints.get(uuid, "")
         ordered = _order_clients_by_hint(all_clients, hinted_sid, strict_source)
 
-        for sid, misp_client, label in ordered:
+        for sid, client, label in ordered:
+            misp_client = client()
+            if misp_client is None:
+                continue
             fetched = _try_fetch_event(misp_client, uuid)
             if fetched is not None:
                 ev, ev_misp, ev_source_id, ev_source_label = fetched, misp_client, sid, label
