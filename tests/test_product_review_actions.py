@@ -63,9 +63,9 @@ class ProductReviewActions(unittest.TestCase):
         self.app = create_app()
         self.app.testing = True
         self.client = self.app.test_client()
-        with self.client.session_transaction() as session:
+        self.prefixed = {"base_url": "http://localhost/zsazsa/"}
+        with self.client.session_transaction(**self.prefixed) as session:
             session["_csrf_token"] = "test-token"
-        self.headers = {"X-Forwarded-Prefix": "/zsazsa"}
 
     def test_draft_previews_offer_approval_next_to_recipients_but_published_ones_do_not(self):
         for module, path, listing, parser, _getter, _publish, field, published, action in PRODUCTS:
@@ -79,7 +79,7 @@ class ProductReviewActions(unittest.TestCase):
                          mock.patch.object(misp_store, listing, return_value=[product]):
                         setattr(product, field, state)
                         self.can_publish.return_value = allowed
-                        response = self.client.get(path + "/", headers=self.headers)
+                        response = self.client.get(path + "/", **self.prefixed)
                         self.assertEqual(response.status_code, 200)
                         page = BeautifulSoup(response.data, "html.parser")
                         preview = page.select_one(".preview-toggle-btn")
@@ -131,7 +131,7 @@ class ProductReviewActions(unittest.TestCase):
                         if hasattr(module, name):
                             deliveries.append(stack.enter_context(mock.patch.object(module, name)))
                     response = self.client.post(
-                        f"{path}/{UUID}/{action}", headers=self.headers,
+                        f"{path}/{UUID}/{action}", **self.prefixed,
                         data={"csrf_token": "test-token", "return_to": "review"})
                     self.assertEqual(response.status_code, 302)
                     self.assertEqual(response.location, f"/zsazsa{path}/")
@@ -140,13 +140,13 @@ class ProductReviewActions(unittest.TestCase):
                         self.assertEqual(delivery.call_count, int(allowed and state != published))
                     if allowed:
                         response = self.client.post(
-                            f"{path}/{UUID}/{action}", headers=self.headers,
+                            f"{path}/{UUID}/{action}", **self.prefixed,
                             data={"csrf_token": "test-token", "return_to": "review"})
                         self.assertEqual(response.location, f"/zsazsa{path}/")
                         self.assertEqual(publish.call_count, int(state != published))
                         for delivery in deliveries:
                             self.assertEqual(delivery.call_count, int(state != published))
-                        response = self.client.get(path + "/")
+                        response = self.client.get(path + "/", **self.prefixed)
                         page = BeautifulSoup(response.data, "html.parser")
                         self.assertIsNone(page.select_one(".inline-approval-form"))
                         self.assertEqual(page.select_one(".preview-toggle-btn")["title"], "Preview")
@@ -163,7 +163,7 @@ class ProductReviewActions(unittest.TestCase):
                         if return_to is not None:
                             data["return_to"] = return_to
                         response = self.client.post(
-                            f"{path}/{UUID}/{action}", headers=self.headers, data=data)
+                            f"{path}/{UUID}/{action}", **self.prefixed, data=data)
                         self.assertEqual(response.status_code, 302)
                         self.assertEqual(response.location, f"/zsazsa{path}/{UUID}")
                 publish.assert_not_called()
@@ -175,7 +175,7 @@ class ProductReviewActions(unittest.TestCase):
                  mock.patch.object(misp_store, publisher) as publish:
                 response = self.client.post(
                     f"{path}/{UUID}/{action}",
-                    data={"csrf_token": "test-token", "return_to": "review"})
+                    data={"csrf_token": "test-token", "return_to": "review"}, **self.prefixed)
                 self.assertEqual(response.status_code, 404)
                 publish.assert_not_called()
 
@@ -186,15 +186,15 @@ class ProductReviewActions(unittest.TestCase):
                  mock.patch.object(misp_store, publisher,
                                    side_effect=RuntimeError("MISP unavailable")) as publish:
                 response = self.client.post(
-                    f"{path}/{UUID}/{action}", headers=self.headers,
+                    f"{path}/{UUID}/{action}", **self.prefixed,
                     data={"csrf_token": "test-token", "return_to": "review"})
                 self.assertEqual(response.location, f"/zsazsa{path}/")
-                with self.client.session_transaction() as session:
+                with self.client.session_transaction(**self.prefixed) as session:
                     self.assertTrue(any("MISP unavailable" in text
                                         for _category, text in session["_flashes"]))
                 publish.reset_mock()
                 response = self.client.post(
-                    f"{path}/{UUID}/{action}", data={"return_to": "review"})
+                    f"{path}/{UUID}/{action}", data={"return_to": "review"}, **self.prefixed)
                 self.assertEqual(response.status_code, 403)
                 publish.assert_not_called()
 
@@ -204,7 +204,7 @@ class ProductReviewActions(unittest.TestCase):
                 product = _product(parser)
                 product.review_state = "rejected"
                 with mock.patch.object(misp_store, listing, return_value=[product]):
-                    response = self.client.get(path + "/")
+                    response = self.client.get(path + "/", **self.prefixed)
                 page = BeautifulSoup(response.data, "html.parser")
                 self.assertEqual(page.select_one(".preview-toggle-btn")["title"], "Preview")
                 self.assertIsNone(page.select_one(".inline-approval-form"))
@@ -218,7 +218,7 @@ class ProductReviewActions(unittest.TestCase):
                     product.review_state = state
                     with mock.patch.object(misp_store, listing, return_value=[product]):
                         page = BeautifulSoup(
-                            self.client.get(path + "/", headers=self.headers).data, "html.parser")
+                            self.client.get(path + "/", **self.prefixed).data, "html.parser")
                     row = page.select_one(f"#{kind}-preview-{UUID}")
                     qa = row.select_one(".qa-review-btn")
                     rejection = row.select_one(".inline-rejection-form")
@@ -259,7 +259,7 @@ class ProductReviewActions(unittest.TestCase):
                      mock.patch.object(misp_store, f"reject_{kind}") as reject:
                     self.can_publish.return_value = False
                     response = self.client.post(
-                        f"{path}/{UUID}/reject", headers=self.headers,
+                        f"{path}/{UUID}/reject", **self.prefixed,
                         data={"csrf_token": "test-token", "return_to": "review", "reason": reason})
                     self.assertEqual(response.location, f"/zsazsa{path}/")
                     reject.assert_called_once_with(UUID, reason=reason.strip())
@@ -278,7 +278,7 @@ class ProductReviewActions(unittest.TestCase):
                         with mock.patch.object(misp_store, getter, return_value=product), \
                              mock.patch.object(misp_store, f"reject_{kind}") as reject:
                             response = self.client.post(
-                                f"{path}/{UUID}/reject", headers=self.headers,
+                                f"{path}/{UUID}/reject", **self.prefixed,
                                 data={"csrf_token": "test-token", "return_to": return_to})
                         self.assertEqual(reject.call_count, int(state == "draft"))
                         if state is None:
@@ -295,14 +295,14 @@ class ProductReviewActions(unittest.TestCase):
                  mock.patch.object(misp_store, f"reject_{kind}",
                                    side_effect=RuntimeError("MISP unavailable")) as reject:
                 response = self.client.post(
-                    f"{path}/{UUID}/reject", headers=self.headers,
+                    f"{path}/{UUID}/reject", **self.prefixed,
                     data={"csrf_token": "test-token", "return_to": "review"})
                 self.assertEqual(response.location, f"/zsazsa{path}/")
-                with self.client.session_transaction() as session:
+                with self.client.session_transaction(**self.prefixed) as session:
                     messages = session.pop("_flashes", [])
                 self.assertTrue(any("MISP unavailable" in text for _category, text in messages))
                 reject.reset_mock()
-                self.assertEqual(self.client.post(f"{path}/{UUID}/reject").status_code, 403)
+                self.assertEqual(self.client.post(f"{path}/{UUID}/reject", **self.prefixed).status_code, 403)
                 reject.assert_not_called()
 
     def test_bulk_delete_counts_all_rejected_products_even_when_the_list_is_filtered(self):
@@ -314,7 +314,7 @@ class ProductReviewActions(unittest.TestCase):
                 for products, count in (([draft, rejected], 1), ([draft], 0)):
                     with mock.patch.object(misp_store, listing, return_value=products):
                         page = BeautifulSoup(
-                            self.client.get(path + "/?state=draft", headers=self.headers).data,
+                            self.client.get(path + "/?state=draft", **self.prefixed).data,
                             "html.parser")
                     form = page.select_one(f'form[action="/zsazsa{path}/rejected/delete"]')
                     self.assertIsNotNone(form)
@@ -347,7 +347,7 @@ class ProductReviewActions(unittest.TestCase):
                 self.can_publish.return_value = False
                 module.audit.record.reset_mock()
                 response = self.client.post(
-                    path + "/rejected/delete", headers=self.headers, data={"csrf_token": "test-token"})
+                    path + "/rejected/delete", **self.prefixed, data={"csrf_token": "test-token"})
                 self.assertEqual(response.location, f"/zsazsa{path}/")
                 listing_mock.assert_called_once_with(review_state="rejected")
                 delete.assert_called_once_with("candidate-0", expected_state="rejected")
@@ -368,15 +368,15 @@ class ProductReviewActions(unittest.TestCase):
                      mock.patch.object(misp_store, f"delete_{kind}",
                                        side_effect=RuntimeError("Delete refused")) as delete:
                     response = self.client.post(
-                        path + "/rejected/delete", headers=self.headers, data={"csrf_token": "test-token"})
+                        path + "/rejected/delete", **self.prefixed, data={"csrf_token": "test-token"})
                     self.assertEqual(response.location, f"/zsazsa{path}/")
-                    with self.client.session_transaction() as session:
+                    with self.client.session_transaction(**self.prefixed) as session:
                         messages = session.pop("_flashes", [])
                     error = "MISP unavailable" if listing_error else "Delete refused"
                     self.assertTrue(any(error in text for _category, text in messages))
                     delete.reset_mock()
-                    self.assertEqual(self.client.post(path + "/rejected/delete").status_code, 403)
-                    self.assertEqual(self.client.get(path + "/rejected/delete").status_code, 405)
+                    self.assertEqual(self.client.post(path + "/rejected/delete", **self.prefixed).status_code, 403)
+                    self.assertEqual(self.client.get(path + "/rejected/delete", **self.prefixed).status_code, 405)
                     delete.assert_not_called()
 
     def test_bulk_delete_continues_after_a_failure_and_audits_only_deletions(self):
@@ -392,13 +392,13 @@ class ProductReviewActions(unittest.TestCase):
                  mock.patch.object(misp_store, f"delete_{kind}",
                                    side_effect=[RuntimeError("Delete refused"), None]) as delete:
                 module.audit.record.reset_mock()
-                self.client.post(path + "/rejected/delete", data={"csrf_token": "test-token"})
+                self.client.post(path + "/rejected/delete", data={"csrf_token": "test-token"}, **self.prefixed)
                 self.assertEqual(delete.call_args_list,
                                  [mock.call(failed.uuid, expected_state="rejected"),
                                   mock.call(deleted.uuid, expected_state="rejected")])
                 module.audit.record.assert_called_once_with(
                     "delete", kind, entity_id=deleted.uuid, entity_label=getattr(deleted, f"{kind}_id"))
-                with self.client.session_transaction() as session:
+                with self.client.session_transaction(**self.prefixed) as session:
                     messages = session.pop("_flashes", [])
                 self.assertTrue(any("Delete refused" in text for _category, text in messages))
                 self.assertTrue(any("Deleted 1 rejected" in text for _category, text in messages))
@@ -411,11 +411,11 @@ class ProductReviewActions(unittest.TestCase):
                 with mock.patch.object(misp_store, listing, return_value=[product]), \
                      mock.patch.object(misp_store, getter, return_value=product), \
                      mock.patch.object(misp_store, publisher) as publish:
-                    response = self.client.get(path + "/")
+                    response = self.client.get(path + "/", **self.prefixed)
                     page = BeautifulSoup(response.data, "html.parser")
                     self.assertTrue(page.select_one(".inline-approval-form button").has_attr("disabled"))
                     response = self.client.post(
-                        f"{path}/{UUID}/{action}", headers=self.headers,
+                        f"{path}/{UUID}/{action}", **self.prefixed,
                         data={"csrf_token": "test-token", "return_to": "review"})
                     self.assertEqual(response.location, f"/zsazsa{path}/")
                     publish.assert_not_called()
@@ -483,14 +483,14 @@ class ProductReviewActions(unittest.TestCase):
         ]
         with mock.patch.object(misp_store, "get_briefing", return_value=briefing), \
              mock.patch.object(misp_store, "list_stakeholders", return_value=stakeholders):
-            response = self.client.get(f"/briefing/{UUID}/recipients")
+            response = self.client.get(f"/briefing/{UUID}/recipients", **self.prefixed)
         self.assertEqual(response.status_code, 200)
         page = BeautifulSoup(response.data, "html.parser")
         self.assertEqual([b.contents[0].strip() for b in page.select(".delivery-ok")], ["SOC analyst"])
         self.assertEqual([b.contents[0].strip() for b in page.select(".delivery-blocked")], ["Comms"])
         self.assertIn("TLP clearance (clear) is below TLP:GREEN", page.get_text(" ", strip=True))
         with mock.patch.object(misp_store, "get_briefing", return_value=None):
-            self.assertEqual(self.client.get(f"/briefing/{UUID}/recipients").status_code, 404)
+            self.assertEqual(self.client.get(f"/briefing/{UUID}/recipients", **self.prefixed).status_code, 404)
 
 
 class TickedDrafts(unittest.TestCase):
@@ -516,7 +516,7 @@ class TickedDrafts(unittest.TestCase):
         for module, path, kind, _delivery in self.LISTS:
             with self.subTest(kind), \
                  mock.patch.object(misp_store, f"list_{kind}s", return_value=list(self.records(kind).values())):
-                page = BeautifulSoup(self.client.get(path + "/", headers=self.headers).data, "html.parser")
+                page = BeautifulSoup(self.client.get(path + "/", **self.prefixed).data, "html.parser")
             # In any order: a list grouped by state puts those waiting for review first.
             self.assertEqual(sorted(box["value"] for box in page.select(".row-select-cb")), ["a" * 36, "b" * 36])
             self.assertEqual(page.select_one("#selection-form")["action"], f"/zsazsa{path}/selected")
@@ -530,7 +530,7 @@ class TickedDrafts(unittest.TestCase):
              mock.patch.object(misp_store, f"reject_{kind}") as reject, \
              mock.patch.object(misp_store, f"delete_{kind}") as delete, \
              mock.patch.object(module, delivery) as deliver:
-            response = self.client.post(path + "/selected", headers=self.headers,
+            response = self.client.post(path + "/selected", **self.prefixed,
                                         data={"csrf_token": "test-token", "action": action, "ids": list(records)})
         self.assertEqual(response.status_code, 302)
         return SimpleNamespace(publish=publish, reject=reject, delete=delete, deliver=deliver)
@@ -557,9 +557,9 @@ class TickedDrafts(unittest.TestCase):
                  mock.patch.object(misp_store, f"publish_{kind}", return_value=True), \
                  mock.patch.object(module, delivery, side_effect=RuntimeError("Redis is down")), \
                  self.assertLogs(module.__name__, "ERROR"):
-                self.client.post(path + "/selected", headers=self.headers,
+                self.client.post(path + "/selected", **self.prefixed,
                                  data={"csrf_token": "test-token", "action": "approve", "ids": ticked})
-                with self.client.session_transaction() as session:
+                with self.client.session_transaction(**self.prefixed) as session:
                     flashed = session.pop("_flashes", [])
                 warnings = [text for category, text in flashed if category == "warning"]
                 self.assertEqual(len(warnings), len(ticked), flashed)
@@ -587,7 +587,7 @@ class TickedBriefings(TickedDrafts):
 
     def test_only_drafts_and_those_in_review_can_be_ticked(self):
         with mock.patch.object(misp_store, "list_briefings", return_value=list(self.records("briefing").values())):
-            page = BeautifulSoup(self.client.get("/briefing/", headers=self.headers).data, "html.parser")
+            page = BeautifulSoup(self.client.get("/briefing/", **self.prefixed).data, "html.parser")
         self.assertEqual([box["value"] for box in page.select(".row-select-cb")], ["a" * 36])
         self.assertEqual(page.select_one("#selection-form")["action"], "/zsazsa/briefing/selected")
         self.assertEqual(page.select_one("#select-all-cb")["title"], "Select all drafts")

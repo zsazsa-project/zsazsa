@@ -55,6 +55,7 @@
 - An approved detection engineering request stays published in MISP when its status or draft rule changes.
 - Briefings and advisories the analyser drafts name the analyser as their creator.
 - The Products and Statistics pages say when MISP could not be searched, instead of showing no products.
+- Two installations served under one address, each behind its own proxy prefix, keep separate sessions. Posting a form in one no longer fails with a 403 after visiting the other.
 - An indicator feed answers 503 when MISP cannot be read and there is no cached copy.
 - A pending newsletter that was reviewed stays in the queue when none of its articles reached the scraper.
 - A scope tag set on an event from another MISP server publishes that event again.

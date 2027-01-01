@@ -55,7 +55,7 @@ class BriefingPages(unittest.TestCase):
         with mock.patch.multiple(misp_store, list_product_feedback=mock.Mock(return_value=[]),
                                  list_stakeholders=mock.Mock(return_value=[]), **patches), \
              mock.patch.object(audit, "latest_notify_status", return_value=None):
-            response = self.client.get(path, headers=self.headers)
+            response = self.client.get(path, **self.prefixed)
         self.assertEqual(response.status_code, 200)
         return BeautifulSoup(response.data, "html.parser")
 
@@ -222,7 +222,7 @@ class BriefingPages(unittest.TestCase):
                                "content": "Full text <img src=x onerror=alert(1)>"}]}]
         with mock.patch.object(misp_store, "get_briefing", return_value=self.with_stories()), \
              mock.patch.object(misp_store, "fetch_source_events", return_value=events) as fetched:
-            reply = self.client.get(f"/briefing/{UUID}/source-events", headers=self.headers)
+            reply = self.client.get(f"/briefing/{UUID}/source-events", **self.prefixed)
         self.assertEqual(fetched.call_args.args[:2], ([EVENT_A, EVENT_B], {EVENT_A: "scraper", EVENT_B: "partner"}))
         fragment = BeautifulSoup(reply.data, "html.parser")
         body = fragment.select_one(".report-md-body")
@@ -278,7 +278,7 @@ class BriefingPages(unittest.TestCase):
         with mock.patch.object(misp_store, "get_briefing", return_value=self.with_stories()), \
              mock.patch.object(data_collection, "queue_events_for_tlr", return_value={"ok": True}) as queued:
             reply = self.client.post(f"/briefing/{UUID}/queue-for-tlr", json=body,
-                                     headers={**self.headers, "X-CSRF-Token": "test-token"})
+                                     headers={"X-CSRF-Token": "test-token"}, **self.prefixed)
         return reply, queued
 
     def test_the_route_queues_the_articles_saved_on_the_briefing(self):
@@ -312,7 +312,7 @@ class BriefingPages(unittest.TestCase):
                  mock.patch.object(misp_store, "get_briefing", return_value=briefing), \
                  mock.patch.object(data_collection, "queue_events_for_tlr") as queued:
                 reply = self.client.post(f"/briefing/{UUID}/queue-for-tlr", json={},
-                                         headers={**self.headers, "X-CSRF-Token": "test-token"})
+                                         headers={"X-CSRF-Token": "test-token"}, **self.prefixed)
                 self.assertEqual(reply.status_code, status)
                 queued.assert_not_called()
 

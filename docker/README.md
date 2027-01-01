@@ -26,7 +26,7 @@ Then open zsazsa as a MISP site admin and finish the setup in the setup wizard, 
 
 Run the same command again to change an answer. Your configuration and data are kept.
 
-For a second zsazsa on the same host, run the setup from a second checkout. It asks for a project name of its own, such as `zsazsa-second`; give it another listen port too. The second builds an image of its own under that name, and keeps its background jobs apart from the first's in `JOB_REDIS_KEY`. Open the two in different browsers or under different host names. On one host name they share a session cookie, and a form left open in one is refused once the other has been used.
+For a second zsazsa on the same host, run the setup from a second checkout. It asks for a project name of its own, such as `zsazsa-second`; give it another listen port too. The second builds an image of its own under that name, and keeps its background jobs apart from the first's in `JOB_REDIS_KEY`. Served under paths of their own on MISP's address, the two keep separate sessions. Opened on their own ports under one host name they share a session cookie, and a form left open in one is refused once the other has been used; open them in different browsers or under different host names then.
 
 ## What the setup changes
 
