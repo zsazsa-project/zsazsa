@@ -211,22 +211,55 @@ def _write(event, changes, report=False):
     campaign = _campaign_ns(event)
     data = {field: getattr(campaign, field) for field in _FIELDS} | changes
     data["tlp"] = misp_store.strictest_tlp([data["tlp"], tlp_floor(campaign)])
-    misp_store._sync_object_attributes(misp, event, OBJECT, _object(data), PRODUCT_NAME)
-    if (data["title"], data["analysis"]) != (campaign.title, campaign.analysis):
-        article_events._update_event(misp, event, "update the campaign profile", info=_info(data["title"]),
-                                     analysis=ANALYSIS.index(data["analysis"]))
-    misp_store._sync_tlp_tag(misp, event, data["tlp"])
-    if data["review_state"] != campaign.review_state:
-        tagger.set_workflow_state(misp, event, misp_store._WORKFLOW_STATES[data["review_state"]])
-    fresh = misp_store._check(misp.get_event(event.uuid, pythonify=True), "read the campaign profile back")
-    campaign = _campaign_ns(fresh)
-    _sync_galaxy_tags(misp, fresh, campaign)
-    if report:
+    fresh = None
+
+    def rename():
+        # Compared with the event, not with the profile: an earlier save may have changed only one of them.
+        if (_info(data["title"]), data["analysis"]) != (event.info, campaign.analysis):
+            article_events._update_event(misp, event, "update the campaign profile", info=_info(data["title"]),
+                                         analysis=ANALYSIS.index(data["analysis"]))
+
+    def set_state():
+        if data["review_state"] != campaign.review_state:
+            tagger.set_workflow_state(misp, event, misp_store._WORKFLOW_STATES[data["review_state"]])
+
+    def sync_context():
+        nonlocal fresh, campaign
+        fresh = misp_store._check(misp.get_event(event.uuid, pythonify=True), "read the campaign profile back")
+        campaign = _campaign_ns(fresh)
+        _sync_galaxy_tags(misp, fresh, campaign)
+
+    def write_report():
         misp_store._write_product_report(misp, campaign.uuid, campaign.cp_id,
                                          campaign_overview.render_markdown(campaign, indicators(campaign)),
                                          misp_store._product_reports(fresh, "CP-"))
+
+    # The event itself goes first: when MISP refuses that, nothing was changed yet.
+    _in_steps([
+        ("the title and analysis of its MISP event", rename),
+        ("the fields of the profile",
+         lambda: misp_store._sync_object_attributes(misp, event, OBJECT, _object(data), PRODUCT_NAME)),
+        ("the TLP tag", lambda: misp_store._sync_tlp_tag(misp, event, data["tlp"])),
+        ("the review state", set_state),
+        ("the context tags", sync_context),
+        *([("the report", write_report)] if report else []),
+    ])
     _index(campaign)
     return campaign
+
+
+def _in_steps(steps) -> None:
+    """Do the steps of a change, as (what it saves, function), in order. When one
+    fails after others were done, the error says what was saved and what was not."""
+    names = [name for name, _work in steps]
+    for done, (_name, work) in enumerate(steps):
+        try:
+            work()
+        except Exception as exc:
+            if not done:
+                raise
+            raise RuntimeError(f"{exc}. Saved: {', '.join(names[:done])}. "
+                               f"Not saved, or only in part: {', '.join(names[done:])}.") from exc
 
 
 def _info(title: str) -> str:

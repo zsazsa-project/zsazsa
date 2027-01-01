@@ -482,9 +482,12 @@ def _element_to_ids(element) -> bool:
 
 def _update_event(misp, event, label: str, **changes) -> None:
     """Change fields of the event itself, and nothing of its attributes,
-    objects or tags: PyMISP needs the title in any event it sends."""
-    fields = {k: getattr(event, k, None) for k in ("id", "uuid", "info", "date", "threat_level_id", "analysis",
-                                                    "distribution")}
+    objects or tags: PyMISP needs the title in any event it sends.
+
+    Who the event is shared with is only sent when it is what changes. MISP
+    refuses the distribution of a sharing group without the group, and what was
+    read may have been narrowed in MISP since."""
+    fields = {k: getattr(event, k, None) for k in ("id", "uuid", "info", "date", "threat_level_id", "analysis")}
     fields = {k: (str(v) if k == "date" else v) for k, v in fields.items() if v not in (None, "")}
     fields.update(changes)
     update = MISPEvent()
