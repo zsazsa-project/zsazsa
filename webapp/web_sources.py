@@ -202,7 +202,10 @@ def run(started_by: str, triggered_by: str) -> dict:
 
 
 def _left_out(url: str, domains: list[str]) -> bool:
-    host = (urlparse(url).hostname or "").lower()
+    try:
+        host = urlparse(url).hostname or ""
+    except ValueError:  # "http://[::1", which publish_articles refuses
+        return False
     return any(host == d or host.endswith("." + d) for d in domains)
 
 
@@ -226,7 +229,7 @@ def _run(run_id: int) -> dict:
         part = f"{source['title']}: {counts['items']} recent items"
         if counts["left_out"]:
             part += f", {counts['left_out']} on a site left out"
-        part += f", {counts['known']} sent before, {counts['sent']} sent to the scraper"
+        part += f", {counts['known']} seen before, {counts['sent']} sent to the scraper"
         if counts["tagged"]:
             part += f", {counts['tagged']} the scraper already had and tagged"
         if counts["refused"]:
