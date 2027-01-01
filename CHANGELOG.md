@@ -54,6 +54,7 @@
 - The web search credited an article on a Substack, Blogspot, GitHub Pages or WordPress blog to the feed of the whole platform, if it had one. Each blog is now a site of its own, as in the scraper.
 - An alert, advisory or detection engineering request submitted for review when it is written, or from its edit page, is ongoing in MISP instead of staying a draft.
 - A published threat landscape report is marked complete in MISP, like the other products.
+- Saving an advisory with a feedback date ended in a server error when the save was refused, so the reason was never shown. The form comes back with the message and what you typed.
 - An approved detection engineering request stays published in MISP when its status or draft rule changes.
 - Briefings and advisories the analyser drafts name the analyser as their creator.
 - The Products and Statistics pages say when MISP could not be searched, instead of showing no products.
