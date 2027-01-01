@@ -235,6 +235,22 @@ class IndicatorHealth(unittest.TestCase):
         self.assertEqual(servers["zsazsa-store"]["all_total"], 10)
         self.assertEqual(servers["partner"]["by_type"], {"ip-dst": 1})
 
+    def test_an_empty_list_from_misp_3_is_no_statistics_and_no_warning(self):
+        """MISP 3 answers an empty list, not a dict, on an instance with no attributes."""
+        empty = {"https://misp.example.org": [], "https://scraper.example.org": [], "https://partner.example.org": []}
+        with self.assertNoLogs("webapp.collection_cache", "WARNING"):
+            servers = self.refresh(empty)
+        self.assertEqual(servers["partner"]["by_type"], {})
+        self.assertEqual(servers["partner"]["error"], "")
+
+    def test_another_unexpected_answer_is_still_logged(self):
+        answers = {"https://misp.example.org": {}, "https://scraper.example.org": {},
+                   "https://partner.example.org": ["ip-dst", 1]}
+        with self.assertLogs("webapp.collection_cache", "WARNING") as logs:
+            servers = self.refresh(answers)
+        self.assertIn("unexpected answer", servers["partner"]["error"])
+        self.assertTrue(any("unexpected answer" in line for line in logs.output))
+
     def test_a_server_that_fails_keeps_the_counts_it_last_gave(self):
         ok = {"https://misp.example.org": {"ip-dst": "4"}, "https://scraper.example.org": {"domain": "2"},
               "https://partner.example.org": {"ip-dst": "1"}}
