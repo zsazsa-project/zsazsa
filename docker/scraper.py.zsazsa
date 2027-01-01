@@ -43,6 +43,7 @@ autodelete_when_no_required_strings = False
 autodelete_when_assumed_errors = False
 misp_hard_delete_on_cleanup = False
 add_source_website_as_tag = True
+own_site_subdomains = ["substack.com", "blogspot.com", "github.io", "wordpress.com"]   # Each subdomain of these gets its own site tag
 extract_elements = False
 misp_scraper_tags_prefix = "scraper"
 
