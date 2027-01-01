@@ -74,6 +74,7 @@
 - The source event lookup in the alert and advisory wizards works when zsazsa is served under a path prefix.
 - Resend on a daily briefing is disabled for users without publish rights, as on the other products.
 - On Data collection, "From threat report" on an event opens the report again.
+- Rejecting an event on Data collection, one or several together, no longer reports it as rejected when MISP refused the change.
 - A threat report whose PDF has a creation date that is no real day can be imported.
 - "Continue with AI" on a threat report no longer reads the stories already made into events.
 - An indicator lookup asked with a kind that is not text is refused as a bad request instead of failing with a server error.
