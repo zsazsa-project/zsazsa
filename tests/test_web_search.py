@@ -7,12 +7,12 @@ each is switched on. What it keeps of an answer: the URLs that were among the
 search results and are recent enough, read from the last text block, with a
 paused search continued once. What it sends to the scraper: what neither the
 scraper's MISP nor an earlier run has, tagged with where the query came from
-and with the feed of its site when one feed is that site's own. A run stops
-at its searches limit, is refused while another has the lock, and stops on a
-request Anthropic refuses. The sites the scraper could not fetch are listed
-by their host, read from the links of the failed events only. The settings
-save keeps a stored key the page never shows, and Run now starts a background
-job.
+and with the feed of its site when one feed is that site's own, which the
+feeds of the web sources never are. A run stops at its searches limit, is
+refused while another has the lock, and stops on a request Anthropic refuses.
+The sites the scraper could not fetch are listed by their host, read from the
+links of the failed events only. The settings save keeps a stored key the page
+never shows, and Run now starts a background job.
 
 Anthropic, MISP and Redis are stubbed; the database is temporary.
 
@@ -278,6 +278,14 @@ class SiteFeeds(unittest.TestCase):
         result, _misp = self._site_feeds([("ETDA CTI Robot", [_event(self.SITE + "therecord.media"),
                                                               _event(self.SITE + "bleepingcomputer.com")])])
         self.assertEqual(result, {})
+
+    def test_the_feeds_of_the_web_sources_are_no_site_s_own(self):
+        """They bring in articles from any site, even when their newest happen
+        to be from one, as a run of CERT-EU advisories would be."""
+        advisories = [_event(self.SITE + "cert.europa.eu")] * 3
+        result, misp = self._site_feeds([("web-source", advisories), ("BelgianCyberWatch", advisories)])
+        self.assertEqual(result, {})
+        misp.search.assert_not_called()
 
     def test_an_event_without_a_site_tag_leaves_the_feed_out(self):
         result, _misp = self._site_feeds([("Security.NL", [_event(self.SITE + "security.nl"), _event()])])

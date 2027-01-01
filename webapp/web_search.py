@@ -27,7 +27,7 @@ import anthropic
 
 import config
 from analyser import llm, relevance, run_lock
-from analyser.tagger import WEB_SEARCH_FEED
+from analyser.tagger import WEB_SEARCH_FEED, WEB_SOURCE_FEED
 from core.db import get_latest_pipeline_run, log_llm_usage, log_pipeline_run_end, log_pipeline_run_start, row_connection
 from webapp import job_store, matching, misp_store, newsletter_ingest
 from webapp.models import FOCUS_POINT_SETTINGS
@@ -315,13 +315,18 @@ def site_feeds() -> dict:
     """{site: [tag, ...]}: the tag of the scraper feed that is a site's own,
     spelled as on its events, and its source reliability when its events agree
     on one. A feed is a site's own when its newest events are all from that
-    site, which leaves out a newsletter or an aggregator. Of two feeds of one
-    site, the one with more events. A feed that cannot be read is left out."""
+    site, which leaves out a newsletter or an aggregator. The feeds of the web
+    search and the web sources bring in any site, so they are left out too.
+    Of two feeds of one site, the one with more events. A feed that cannot be
+    read is left out."""
+    # Imported here rather than at module scope: web_sources imports this module.
+    from webapp import web_sources
+    any_site = {WEB_SEARCH_FEED, WEB_SOURCE_FEED, *(s["feed"] for s in web_sources.SOURCES.values())}
     feeds, _sites = misp_store.scraper_tag_counts()
     misp = misp_store._scraper_misp()
     result = {}
     for feed in feeds:
-        if feed["source_feed"] == WEB_SEARCH_FEED:
+        if feed["source_feed"] in any_site:
             continue
         events = misp.search(controller="events", metadata=True, tags=[feed["tag"]], limit=_FEED_EVENTS_READ,
                              order=misp_store.NEWEST_FIRST, excludeLocalTags=False, pythonify=True)

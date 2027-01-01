@@ -20,7 +20,7 @@ class SourceFeed(unittest.TestCase):
         tags = ["scraper:data-collection-source:Security.NL", "scraper:data-collection-source:Web search"]
         self.assertEqual(tagger.source_feed_from_tags(tags), "Web search")
 
-    def test_a_web_source_is_credited_rather_than_the_feed_they_share(self):
+    def test_a_web_source_is_credited_rather_than_the_feed_all_web_sources_share(self):
         tags = ["scraper:data-collection-source:web-source", "scraper:data-collection-source:BelgianCyberWatch"]
         self.assertEqual(tagger.source_feed_from_tags(tags), "BelgianCyberWatch")
         self.assertEqual(tagger.source_feed_from_tags(tags[:1]), "web-source")

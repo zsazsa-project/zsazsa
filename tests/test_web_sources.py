@@ -19,10 +19,12 @@ reliability, and for a source with item tags the tags of the item. An article
 the scraper's MISP already has is not sent: its event gets those tags from
 zsazsa, but not the reliability. A link nothing took, or whose event could not
 be tagged, is tried again by the next run, one older than the analyser reads or
-on a site left out is not sent, a scraper MISP that cannot say what it has
-fails the run, and a run is in the run log and holds its lock.
-run_web_sources.py runs only with a source switched on and a scraper. The feed,
-the scraper's MISP and Redis are stubbed, and the database is temporary.
+on a site left out is not sent, one that is no address is refused without
+failing the run, a scraper MISP that cannot say what it has fails the run, and
+a run is in the run log and holds its lock. run_web_sources.py runs only with a
+source switched on and a scraper, and fails only when the run does, not when
+another run has the lock. The feed, the scraper's MISP and Redis are stubbed,
+and the database and the settings are the test's own.
 
     python -m unittest tests.test_web_sources
 """
@@ -43,7 +45,7 @@ from pymisp import MISPAttribute, MISPEvent, PyMISP
 import config
 import run_web_sources
 from analyser import run_lock
-from core import db
+from core import db, net_safety
 from webapp import collection_cache, create_app, misp_store, newsletter_ingest, web_sources
 from webapp.routes import collection_sources, config_page
 
@@ -312,9 +314,11 @@ class Run(unittest.TestCase):
         self.feed = _feed(_item("https://news.example.be/a", tags=["incident"]), _item("https://news.example.be/b", days_ago=2),
                           _item("https://news.example.be/old", days_ago=30), _item("http://internal.example/c"))
         for patcher in (
+            # Not this install's settings: the age and the domains decide what is sent.
             mock.patch.multiple(config, create=True, DB_FILE=str(Path(tmp.name) / "test.db"),
                                 WEB_SOURCES={"belgian-watch": {"enabled": True, "reliability": "B"},
-                                             "own-format": {"enabled": True, "reliability": "C"}}),
+                                             "own-format": {"enabled": True, "reliability": "C"}},
+                                WEB_SOURCES_BLOCKED_DOMAINS=[], ANALYSER_MAX_EVENT_AGE_DAYS=7),
             mock.patch.object(web_sources, "SOURCES", SOURCES),
             mock.patch.object(web_sources.requests, "get", side_effect=lambda *a, **k: _reply(self.feed)),
             mock.patch.object(newsletter_ingest, "is_safe_public_url", side_effect=lambda url: "internal" not in url),
@@ -360,7 +364,7 @@ class Run(unittest.TestCase):
         self.assertEqual(self.published[0]["title"], "An incident")
         self.assertEqual(result["sources"], {"belgian-watch": {"items": 3, "older": 1, "left_out": 0, "known": 0,
                                                                "sent": 2, "tagged": 0, "refused": 1, "failed": 0}})
-        self.assertEqual(result["message"], "Belgian watch: 3 recent items, 0 sent before, 2 sent to the scraper,"
+        self.assertEqual(result["message"], "Belgian watch: 3 recent items, 0 seen before, 2 sent to the scraper,"
                                              " 1 refused.")
 
     def test_only_the_sources_switched_on_whose_links_go_to_the_scraper_are_read(self):
@@ -419,9 +423,21 @@ class Run(unittest.TestCase):
         with mock.patch.object(config, "WEB_SOURCES_BLOCKED_DOMAINS", ["HLN.be"], create=True):
             result = web_sources.run("schedule", triggered_by="cli")
         self.assertEqual([m["link"] for m in self.published], ["https://nothln.be/c"])
-        self.assertEqual(result["message"], "Belgian watch: 3 recent items, 2 on a site left out, 0 sent before,"
+        self.assertEqual(result["message"], "Belgian watch: 3 recent items, 2 on a site left out, 0 seen before,"
                                             " 1 sent to the scraper.")
         self.assertEqual(list(self._outcomes()), ["https://nothln.be/c"])
+
+    def test_a_link_that_is_no_address_is_refused_without_failing_the_run(self):
+        def checked(url):
+            # The real check for the link that is no address: it refuses it before any lookup.
+            return net_safety.is_safe_public_url(url) if url.startswith("http://[") else True
+
+        self.feed["items"] = [_item("http://[abc/1"), _item("https://news.example.be/a")]
+        with mock.patch.object(newsletter_ingest, "is_safe_public_url", side_effect=checked):
+            result = web_sources.run("schedule", triggered_by="cli")
+        self.assertEqual([m["link"] for m in self.published], ["https://news.example.be/a"])
+        self.assertEqual(self._outcomes()["http://[abc/1"], "refused")
+        self.assertEqual(result["sources"]["belgian-watch"]["refused"], 1)
 
     def test_a_link_nothing_took_is_sent_again(self):
         self.receivers = 0
@@ -455,12 +471,12 @@ class Run(unittest.TestCase):
 
 
 class Runner(unittest.TestCase):
-    def main(self, sources, scraper=True):
+    def main(self, sources, scraper=True, fails=None):
         with mock.patch.object(run_web_sources, "setup_logging"), \
              mock.patch.object(run_web_sources, "init_db"), \
              mock.patch.object(web_sources, "to_read", return_value=sources), \
              mock.patch.object(run_web_sources, "scraper_enabled", return_value=scraper), \
-             mock.patch.object(web_sources, "run") as run:
+             mock.patch.object(web_sources, "run", side_effect=fails) as run:
             return run_web_sources.main(), run
 
     def test_nothing_runs_without_a_source_switched_on(self):
@@ -478,6 +494,17 @@ class Runner(unittest.TestCase):
         code, run = self.main([{"id": "belgian-watch"}])
         self.assertEqual(code, 0)
         run.assert_called_once_with("schedule", triggered_by="cli")
+
+    def test_a_run_already_going_is_no_error(self):
+        with self.assertLogs(run_web_sources.logger, "INFO") as logs:
+            code, _run = self.main([{"id": "belgian-watch"}], fails=web_sources.Busy("already being read"))
+        self.assertEqual(code, 0)
+        self.assertEqual([r.levelname for r in logs.records], ["INFO"])
+
+    def test_a_run_that_fails_is_an_error(self):
+        with self.assertLogs(run_web_sources.logger, "ERROR"):
+            code, _run = self.main([{"id": "belgian-watch"}], fails=RuntimeError("the scraper MISP could not be searched"))
+        self.assertEqual(code, 1)
 
 
 if __name__ == "__main__":
