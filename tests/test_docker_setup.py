@@ -140,6 +140,11 @@ class SetupScript(unittest.TestCase):
         self.assertEqual(env["MISP_NETWORK"], "misp-docker_default")
         self.assertIn("Set up the /zsazsa proxy now?", output)
 
+    def test_the_containers_are_recreated_so_they_read_the_changed_configuration(self):
+        self.run_bash('source docker/setup.sh\ninit_answers\nVOL=$PWD/volumes\n'
+                      'dc() { echo "$*" >> dc.txt; }\nwrite_docker_config() { :; }\ndocker_apply\n')
+        self.assertIn("up -d --force-recreate", (self.root / "dc.txt").read_text())
+
     def test_a_second_zsazsa_gets_a_project_name_of_its_own(self):
         """Under the name of the first, Compose replaced its containers."""
         first = self.root.parent / "first"

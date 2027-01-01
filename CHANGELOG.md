@@ -69,6 +69,7 @@
 - A relevance ground in curly quotation marks is recognised as a quote.
 - The source event lookup in the alert and advisory wizards works when zsazsa is served under a path prefix.
 - Resend on a daily briefing is disabled for users without publish rights, as on the other products.
+- Running the Docker setup again applies a changed answer at once. The containers kept running with the old configuration until they were restarted.
 - On Data collection, "From threat report" on an event opens the report again.
 - A threat report whose PDF has a creation date that is no real day can be imported.
 - "Continue with AI" on a threat report no longer reads the stories already made into events.

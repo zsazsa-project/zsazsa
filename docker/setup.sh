@@ -782,7 +782,8 @@ docker_apply() {
             -c 'chown -R 1000:1000 /app/config /app/data /app/zsazsaprompts /app/zsazsatemplates' < /dev/null
     if [[ "$SCRAPER" == yes ]]; then write_scraper_config; fi
 
-    step "Starting the containers" dc up -d < /dev/null
+    # Recreated, because they read the configuration only when they start.
+    step "Starting the containers" dc up -d --force-recreate < /dev/null
     did "Started: $(dc ps --format '{{.Service}}' | tr '\n' ',' | sed 's/,$//; s/,/, /g')."
 }
 
