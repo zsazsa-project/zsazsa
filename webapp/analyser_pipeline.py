@@ -842,18 +842,6 @@ def _without_overlaps(found, ranked: list[tuple], existing: list[dict], progress
     return kept, len(to_drop), updates
 
 
-def _stories_of(draft) -> list[dict]:
-    return [{k: v for k, v in vars(s).items() if k != "_report_id"} for s in draft.stories]
-
-
-def _as_saved_now(draft) -> dict:
-    """The fields of today's draft to write back. Read again: the run's model
-    calls take minutes, and what an analyst saved meanwhile stays."""
-    current = misp_store.get_briefing(draft.uuid) or draft
-    return {**{field: getattr(current, field) for field in misp_store.BRIEFING_FIELDS},
-            "stories": _stories_of(current)}
-
-
 def _write_briefing(draft, existing: list[dict], stories: list[dict], story_events: list, also_seen: list[dict],
                     progress=None) -> tuple[str, str]:
     """Add the new stories to today's ``draft``, or make one of them, with the
@@ -878,19 +866,25 @@ def _write_briefing(draft, existing: list[dict], stories: list[dict], story_even
 
     _emit(progress, "create-drafts", "in_progress", "Writing the daily briefing draft...")
     if draft:
-        data = _as_saved_now(draft)
-        data.update(
-            stories=data["stories"] + stories, story_count=len(data["stories"]) + len(stories),
-            # Never below what the draft already is.
-            tlp=misp_store.source_events_tlp(story_events, data["tlp"]),
-            vendor=_deduplicate_vendors(list(data["vendor"]) + [v.strip() for s in stories
-                                                                for v in s.get("vendor", []) if v.strip()]),
-            also_seen=data["also_seen"] + also_seen,
-            summary=briefing_summary or data["summary"],
-            # A summary kept from before the new stories no longer covers them.
-            summary_stale=bool(data["summary"]) and not briefing_summary,
-        )
-        misp_store.update_briefing(draft.uuid, data, expected_state=misp_store.BRIEFING_REVIEW_DRAFT)
+        def add(data):
+            # The model calls take minutes. The new summary can tell what an
+            # analyst removed meanwhile, and one they wrote is not replaced.
+            new_summary = ""
+            if data["stories"] == existing and data["summary"] == draft.summary:
+                new_summary = briefing_summary
+            data.update(
+                stories=data["stories"] + stories,
+                # Never below what the draft already is.
+                tlp=misp_store.source_events_tlp(story_events, data["tlp"]),
+                vendor=_deduplicate_vendors(list(data["vendor"]) + [v.strip() for s in stories
+                                                                    for v in s.get("vendor", []) if v.strip()]),
+                also_seen=data["also_seen"] + also_seen,
+                summary=new_summary or data["summary"],
+                # A summary kept from before the new stories no longer covers them.
+                summary_stale=bool(data["summary"]) and not new_summary,
+            )
+
+        misp_store.change_briefing(draft.uuid, add, expected_state=misp_store.BRIEFING_REVIEW_DRAFT)
         briefing_uuid = draft.uuid
         message = f"Added {len(stories)} stories to today's daily briefing draft."
     else:
@@ -985,7 +979,7 @@ def run_daily_briefing_action(reading: Reading, progress=None) -> dict:
     declined_by_relevance = len(events) - len(wanted)
 
     draft = todays_draft() if wanted else None
-    existing = _stories_of(draft) if draft else []
+    existing = misp_store.briefing_stories(draft) if draft else []
     ranked = _ranked(wanted, judge)
     events_by_uuid = {event.uuid: event for event, _verdict, _why in ranked}
 
@@ -1025,9 +1019,9 @@ def run_daily_briefing_action(reading: Reading, progress=None) -> dict:
                       message=message)
     elif over_cap:
         # Today's draft is full: only its Also seen list changes.
-        data = _as_saved_now(draft)
-        data["also_seen"] = data["also_seen"] + _also_seen(found, over_cap)
-        misp_store.update_briefing(draft.uuid, data, expected_state=misp_store.BRIEFING_REVIEW_DRAFT)
+        misp_store.change_briefing(draft.uuid, lambda data: data.update(
+            also_seen=data["also_seen"] + _also_seen(found, over_cap)),
+            expected_state=misp_store.BRIEFING_REVIEW_DRAFT)
         result.update(created=0, briefing_uuid=draft.uuid, message="Today's daily briefing draft is full.")
     else:
         _emit(progress, "write-summary", "completed", "No stories to summarise.")

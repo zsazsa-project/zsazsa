@@ -97,10 +97,13 @@ def change_threat_actor_profile(uuid):
     if changes:
         # The profile needs its title and audience whatever the change.
         _refuse_wrong({"title": tap.title, "audience": tap.audience, **changes}, tap.linked_pir_uuid)
-        data = {**{field: getattr(tap, field) for field in misp_store._TAP_FIELDS}, **changes}
-        _refuse_above_ceiling(data["tlp"], "a threat actor profile")
+        _refuse_above_ceiling(changes.get("tlp", tap.tlp), "a threat actor profile")
         try:
-            misp_store.update_threat_actor_profile(tap.uuid, data)
+            # On the profile as it is by now, not as it was read above.
+            if not misp_store.change_threat_actor_profile(tap.uuid, changes, lambda now: not handed_out(now.tlp)):
+                abort(404, "No such threat actor profile.")
+        except ValueError as exc:
+            abort(409, str(exc))
         except RuntimeError as exc:
             abort(502, f"MISP did not take the change: {exc}")
         audit.record("update", "threat-actor-profile", entity_id=tap.uuid, entity_label=tap.tap_id,

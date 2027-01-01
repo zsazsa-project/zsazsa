@@ -309,6 +309,28 @@ def _run_briefing_summary_job(job_id: str, stories: list[dict], date: str) -> No
         logger.exception("Briefing summary job %s failed", job_id)
 
 
+def _place_drafts(stories: list[dict], drafts: list[tuple]) -> list[int]:
+    """Put each draft, (number, story it was written for, text, actor type), in
+    that story as the briefing has it now. Returns the numbers of those whose
+    text was changed or that were removed since, which stay as they are."""
+    left, placed = [], set()
+    for number, read, text, actor_type in drafts:
+        story = next((s for s in stories if id(s) not in placed and all(
+            s.get(name, "") == read.get(name, "") for name in ("source_event_uuid", "content"))), None)
+        if story is None:
+            left.append(number)
+            continue
+        placed.add(id(story))
+        story["content"] = text
+        story["drafted_by"] = "ai"
+        # Only when the analyst has not picked one: the suggestion is a
+        # starting point, and the story button leaves an existing choice
+        # alone for the same reason.
+        if actor_type and not story.get("threat_actor_types"):
+            story["threat_actor_types"] = [actor_type]
+    return left
+
+
 def _run_briefing_draft_job(job_id: str, briefing_uuid: str, with_summary: bool, user: str) -> None:
     """Draft every story on a saved briefing, and its summary when asked.
 
@@ -331,11 +353,11 @@ def _run_briefing_draft_job(job_id: str, briefing_uuid: str, with_summary: bool,
             job_store.update_job(job_id, status="failed", error=moved, message=moved)
             return
 
-        stories = [dict(vars(s)) for s in briefing.stories]
+        stories = misp_store.briefing_stories(briefing)
         total = len(stories)
         job_store.update_job(job_id, status="running", message=f"Drafting {total} stories...")
         focus_points, actor_types = llm.configured_focus_points(), _threat_actor_types()
-        drafted = 0
+        drafts = []
 
         with job_store.heartbeat(job_id, f"Drafting {total} stories"):
             for index, story in enumerate(stories, 1):
@@ -357,49 +379,53 @@ def _run_briefing_draft_job(job_id: str, briefing_uuid: str, with_summary: bool,
                 if not text:
                     job_store.append_log(job_id, f"Story {index}: the model returned nothing.")
                     continue
-                story["content"] = text
-                story["drafted_by"] = "ai"
-                # Only when the analyst has not picked one: the suggestion is a
-                # starting point, and the story button leaves an existing choice
-                # alone for the same reason.
-                if actor_type and not story.get("threat_actor_types"):
-                    story["threat_actor_types"] = [actor_type]
-                drafted += 1
+                drafts.append((index, dict(story), text, actor_type))
 
-            summary = briefing.summary
-            rewrote_summary = False
+            _place_drafts(stories, drafts)
+            written = ""
             if with_summary:
                 job_store.update_job(job_id, message="Drafting the briefing summary...")
                 written = llm.draft_briefing_summary(
                     stories, misp_store.briefing_scope_summary(stories), briefing.date or "")
-                if written:
-                    summary, rewrote_summary = written, True
-                else:
+                if not written:
                     job_store.append_log(job_id, "The model returned an empty summary.")
 
-        # update_briefing rebuilds the whole object, so start from everything it
-        # holds and replace what the job wrote.
-        data = {field: getattr(briefing, field) for field in misp_store.BRIEFING_FIELDS}
-        data["stories"] = stories
-        data["story_count"] = len(stories)
-        data["summary"] = summary
-        # A summary describes the stories it was written from, so redrafting
-        # them dates it unless this run wrote a new one. Asking for a summary
-        # and getting nothing back still leaves the old one out of date.
-        data["summary_stale"] = (briefing.summary_stale or bool(drafted)) and not rewrote_summary
+        left = []
+        new_summary = False
+
+        def put_in(data):
+            # The model took minutes: only what it wrote goes in the briefing as
+            # it is stored by now, so that nothing saved meanwhile is undone.
+            nonlocal new_summary
+            left.extend(_place_drafts(data["stories"], drafts))
+            # The summary can tell what was removed from a story since, and one
+            # an analyst wrote meanwhile is not replaced.
+            new_summary = bool(written) and data["stories"] == stories and data["summary"] == briefing.summary
+            if new_summary:
+                data["summary"] = written
+            # A summary describes the stories it was written from, so redrafting
+            # them dates it unless this run wrote a new one. Asking for a summary
+            # and getting nothing back still leaves the old one out of date.
+            data["summary_stale"] = (data["summary_stale"] or len(drafts) > len(left)) and not new_summary
+
         try:
             # Only if it is still in the state it was read in: publishing it while
             # the model was drafting must not be undone by this write.
-            misp_store.update_briefing(briefing_uuid, data, expected_state=briefing.review_state)
+            misp_store.change_briefing(briefing_uuid, put_in, expected_state=briefing.review_state)
         except misp_store.BriefingStateChanged:
             moved = ("The briefing's review state changed while the stories were being drafted, "
                      "so the drafts were not saved over it.")
             job_store.update_job(job_id, status="failed", error=moved, message=moved)
             return
+        for number in left:
+            job_store.append_log(job_id, f"Story {number}: changed or removed while it was drafted, left as it was.")
+        if written and not new_summary:
+            job_store.append_log(job_id, "The briefing changed while its summary was written, so it was not saved.")
+        drafted = len(drafts) - len(left)
         audit.record("update", "daily-briefing", entity_id=briefing_uuid,
                      entity_label=f"Daily briefing {briefing.date}",
                      details=f"AI drafted {drafted} of {total} stories"
-                             + (" and the summary" if with_summary else ""),
+                             + (" and the summary" if new_summary else ""),
                      user=user)
         done = f"Drafted {drafted} of {total} stories"
         job_store.update_job(job_id, status="completed", message=done + ", saved to the briefing.",

@@ -2817,9 +2817,32 @@ def create_threat_actor_profile(data):
     return uuid
 
 
+# A profile is read and written back in several MISP calls, as a briefing is.
+_tap_write_lock = threading.RLock()
+
+
 def update_threat_actor_profile(uuid, data):
     """Save ``data`` over a profile. One that has gone, or that MISP could not
     read, is not made again: that would be a second profile with the same id."""
+    with _tap_write_lock:
+        return _update_threat_actor_profile(uuid, data)
+
+
+def change_threat_actor_profile(uuid, changes, hidden=None):
+    """Change the fields in ``changes`` and keep what the others have stored now,
+    as change_der does for a request. False when there is no such profile, or
+    ``hidden`` says that the caller may not see it. A published one raises ValueError."""
+    with _tap_write_lock:
+        tap = get_threat_actor_profile(uuid)
+        if tap is None or (hidden and hidden(tap)):
+            return False
+        if tap.status == "Published":
+            raise ValueError(f"{tap.tap_id} is published, and a published profile cannot be changed or deleted.")
+        update_threat_actor_profile(uuid, {**{field: getattr(tap, field) for field in _TAP_FIELDS}, **changes})
+        return True
+
+
+def _update_threat_actor_profile(uuid, data):
     event = _zsazsa_event(uuid, "zsazsa-threat-actor-profile", config.TAG_THREAT_ACTOR_PROFILE)
     if event is None:
         raise ValueError(f"Event {uuid} is not a threat actor profile")
@@ -2892,6 +2915,11 @@ def tap_field_errors(data):
 
 
 def publish_threat_actor_profile(uuid):
+    with _tap_write_lock:
+        return _publish_threat_actor_profile(uuid)
+
+
+def _publish_threat_actor_profile(uuid):
     tap = get_threat_actor_profile(uuid)
     if tap is None:
         raise RuntimeError("threat actor profile not found")
@@ -2903,7 +2931,8 @@ def publish_threat_actor_profile(uuid):
 
 
 def delete_threat_actor_profile(uuid):
-    _delete_record(uuid, "zsazsa-threat-actor-profile", config.TAG_THREAT_ACTOR_PROFILE, "threat actor profile")
+    with _tap_write_lock:
+        _delete_record(uuid, "zsazsa-threat-actor-profile", config.TAG_THREAT_ACTOR_PROFILE, "threat actor profile")
 
 
 # ── Indicator-feed MISP servers (the data-collection sources) ────────────────
@@ -7996,6 +8025,27 @@ def update_briefing(uuid, data, expected_state=None):
     """
     with _briefing_write_lock:
         return _update_briefing(uuid, data, expected_state)
+
+
+def briefing_stories(briefing):
+    """The stories of a briefing as update_briefing takes them."""
+    return [{name: value for name, value in vars(story).items() if name != "_report_id"}
+            for story in briefing.stories]
+
+
+def change_briefing(uuid, change, expected_state=None):
+    """Change a briefing as it is stored now, for a caller that read it longer
+    ago: ``change`` gets its fields, with the stories, and changes those it is
+    about. What others saved since stays. ``expected_state`` is as for update_briefing."""
+    with _briefing_write_lock:
+        briefing = get_briefing(uuid)
+        if briefing is None:
+            raise RuntimeError(f"Briefing event {uuid} not found")
+        data = {field: getattr(briefing, field) for field in BRIEFING_FIELDS}
+        data["stories"] = briefing_stories(briefing)
+        change(data)
+        data["story_count"] = len(data["stories"])
+        return update_briefing(uuid, data, expected_state=expected_state)
 
 
 def _update_briefing(uuid, data, expected_state):
