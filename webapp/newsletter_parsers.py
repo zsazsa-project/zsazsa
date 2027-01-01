@@ -448,15 +448,22 @@ def _kraven_report_title(text: str) -> str:
     return match.group(1).replace("-", " ").capitalize() if match else ""
 
 
-def _kraven_link(token: str) -> str:
-    """A story link without the subscriber's token. Substack's redirect ends in
-    ?j=, which names the reader, and works the same without it, while the link
-    goes into MISP events that are shared."""
-    url = _clean_url(token)
-    parts = urllib.parse.urlsplit(url)
+def substack_redirect(url: str) -> str | None:
+    """The link if it is a Substack redirect, without the subscriber's token,
+    else None. The redirect ends in ?j=, which names the reader, and works the
+    same without it, while the link goes into MISP events that are shared."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:  # "http://[abc", which is no address at all
+        return None
     if parts.hostname == "substack.com" and parts.path.startswith("/redirect/"):
         return urllib.parse.urlunsplit(parts._replace(query=""))
-    return url
+    return None
+
+
+def _kraven_link(token: str) -> str:
+    url = _clean_url(token)
+    return substack_redirect(url) or url
 
 
 def _kraven_title_and_rest(story: str, link: re.Match | None) -> tuple[str, str]:

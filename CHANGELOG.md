@@ -30,6 +30,7 @@
 - The scraper card on the Pipeline page has "Events per site" next to "Events per feed", counted from the site tag the scraper adds. Each site opens Data collection on its events, and both lists can be exported as CSV.
 - A web search collection source: Claude searches the web for recent articles about your focus points and requirements that the scraper's feeds missed, and sends them to the scraper. It is under Collection sources and needs an Anthropic API key.
 - Web sources under Collection sources: sites zsazsa reads in a format of their own, each switched on and given a reliability on its own row. The first is Belgian Cyber Watch, whose JSON feed `run_web_sources.py` reads to send each new article to the scraper, with the tags of each item. An article the scraper already has gets the web source tags from zsazsa, and a list of domains to leave out applies to all web sources.
+- A second web source, CTO at NCSC, the weekly summary of the NCSC's CTO. Each story in a post goes to the scraper on its own, tagged with its section (#97).
 
 ### Changed
 
@@ -47,6 +48,8 @@
 ### Fixed
 
 - A threat landscape report could be approved and published without a target audience.
+- A Kraven Security story went to the scraper as a Substack redirect, so its event was credited to `substack.com` instead of the site of the article, and an article a feed had brought in already was collected again. zsazsa now follows the redirect and sends the article's own address.
+- The web search credited an article on a Substack, Blogspot, GitHub Pages or WordPress blog to the feed of the whole platform, if it had one. Each blog is now a site of its own, as in the scraper.
 - An alert, advisory or detection engineering request submitted for review when it is written, or from its edit page, is ongoing in MISP instead of staying a draft.
 - A published threat landscape report is marked complete in MISP, like the other products.
 - An approved detection engineering request stays published in MISP when its status or draft rule changes.
@@ -116,6 +119,7 @@
 - `data/ai_features.json`, with the settings of the AI tab, is no longer part of the code. **If you run zsazsa from a git checkout, copy that file somewhere else before you pull**, and put it back afterwards. Otherwise the pull either refuses to run, when you saved the AI tab, or removes the file, and every AI feature falls back to the default provider and model. A Docker installation keeps its own copy in `data/` and needs nothing.
 - The new settings `WEB_SOURCES` and `WEB_SOURCES_BLOCKED_DOMAINS` hold which web sources are on, their reliability and the domains they leave out. Nothing needs doing: until the Web sources card is saved, every web source is off.
 - To read the web sources, add the cron line for `run_web_sources.py` from INSTALL.md. A Docker installation has the new `web-sources` container, run with the other scheduled ones. A new table, `web_source_urls`, keeps the links they sent or tagged.
+- Update misp-scraper to the version with `own_site_subdomains`, so that it gives each blog on Substack, Blogspot, GitHub Pages and WordPress a site of its own, as zsazsa does. Its events from before keep their site tag, such as `substack.com`.
 
 ## 1.0.11
 

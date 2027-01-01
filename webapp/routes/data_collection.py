@@ -1232,7 +1232,7 @@ def _selected_articles(source: str) -> list[dict]:
             "section": request.form.get(f"section-{idx}", "").strip(),
             "priority": request.form.get(f"priority-{idx}", "").strip(),
         })
-    return articles
+    return newsletter_ingest.follow_substack_redirects(articles)
 
 
 def _newsletter_push(source: str):
