@@ -228,8 +228,9 @@ def _send(run_id: int, source: dict, items: list[dict]) -> dict:
     """Send the scraper the items this source has not sent before, and tag the
     event of those its MISP already has. A link the scraper was not sent, as
     when nothing listened on its channel, or whose event could not be tagged,
-    is tried again by the next run. Raises when the scraper's MISP cannot say
-    which it has, as web search does."""
+    is tried again by the next run, and so are the rest once its Redis did not
+    answer. Raises when the scraper's MISP cannot say which it has, as web
+    search does."""
     counts = {"known": 0, "sent": 0, "tagged": 0, "refused": 0, "failed": 0}
     known = _sent_before(source["id"], [item["url"] for item in items])
     new = [item for item in items if item["url"] not in known]
@@ -238,12 +239,15 @@ def _send(run_id: int, source: dict, items: list[dict]) -> dict:
     misp = misp_store._scraper_misp() if on_scraper else None
     prefix = misp_store._DATA_COLLECTION_SOURCE_TAG_PREFIX
     reliability = misp_store._ADMIRALTY_SOURCE_TAGS.get(source["reliability"])
+    redis_down = False
     for item in new:
         tags = [prefix + WEB_SOURCE_FEED, *item["tags"]]
         event_uuid = on_scraper.get(web_search.normalise_url(item["url"]))
         if event_uuid:
             # The event keeps the reliability it has.
             outcome = _tag_event(misp, event_uuid, [*tags, prefix + source["feed"]])
+        elif redis_down:
+            outcome = "failed"
         else:
             sent = newsletter_ingest.publish_articles(
                 source["feed"], [{**item, "feed_tags": [*tags, reliability] if reliability else tags}])
@@ -253,6 +257,7 @@ def _send(run_id: int, source: dict, items: list[dict]) -> dict:
                 outcome = "sent"
             else:
                 outcome = "failed"
+                redis_down = bool(sent["failed"])
         if outcome != "failed":
             _record(source["id"], item["url"], run_id, outcome)
         counts[outcome] += 1

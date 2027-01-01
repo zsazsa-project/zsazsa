@@ -496,6 +496,20 @@ class Run(unittest.TestCase):
         web_sources.run("schedule", triggered_by="cli")
         self.assertEqual(self._outcomes()["https://news.example.be/a"], "tagged")
 
+    def test_when_the_scraper_redis_does_not_answer_the_rest_waits_for_the_next_run(self):
+        """Each link would wait out the connection timeout in turn: five
+        minutes for a week of CTO at NCSC, every hour."""
+        self.scraper_has = {"https://news.example.be/b": "event-b"}
+        self.feed["items"].append(_item("https://news.example.be/d"))
+        newsletter_ingest.scraper_queue.publish.side_effect = OSError("timed out")
+        with self.assertLogs(newsletter_ingest.logger, "WARNING") as logs:
+            result = web_sources.run("schedule", triggered_by="cli")
+        self.assertEqual(newsletter_ingest.scraper_queue.publish.call_count, 1)
+        self.assertEqual(len(logs.records), 1)
+        counts = result["sources"]["belgian-watch"]
+        self.assertEqual((counts["sent"], counts["tagged"], counts["failed"]), (0, 1, 3))
+        self.assertEqual(self._outcomes(), {"https://news.example.be/b": "tagged"})
+
     def test_a_scraper_misp_that_cannot_say_what_it_has_fails_the_run_and_sends_nothing(self):
         self.misp.search.side_effect = None
         self.misp.search.return_value = {"errors": "boom"}
