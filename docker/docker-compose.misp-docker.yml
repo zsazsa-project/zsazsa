@@ -1,10 +1,10 @@
 # For MISP in misp-docker: the containers join its network, where they reach
-# its Redis, and where misp-core's nginx reaches zsazsa as "zsazsa".
+# its Redis, and where misp-core's nginx reaches zsazsa under the name of its project, "zsazsa" by default.
 services:
   webapp:
     networks:
       default:
-        aliases: [zsazsa]
+        aliases: ["${COMPOSE_PROJECT_NAME:-zsazsa}"]
 
 networks:
   default:

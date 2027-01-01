@@ -61,6 +61,7 @@
 - Two MISP servers or two mailboxes under Settings can no longer be saved under the same id.
 - An imported report with two TLP tags is read at the stricter one.
 - The delivery badge on a product's page shows Delivered or Failed instead of Unknown.
+- The Docker setup for misp-docker adds the `/zsazsa` proxy rule where MISP's nginx runs: in the `misp-nginx` container of current misp-docker, where it stays when that container is recreated, or in misp-core as before. The setup ends with an error when the rule could not be added, and a second zsazsa on the same MISP gets a rule under its own path.
 - Extract again no longer makes a second draft when MISP does not answer in time.
 - Events queued for the threat landscape from another MISP server go through that server's tag filters.
 - The cached events of a MISP server that was removed or switched off are dropped from the collection cache.

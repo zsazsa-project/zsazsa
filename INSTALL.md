@@ -30,7 +30,7 @@ All three default to `127.0.0.1:6379`, database `0`, no password, so the Redis M
 
 ## Docker or a standard installation
 
-**Docker** is the quickest way. `docker/setup.sh` asks how MISP, its Redis and misp-scraper run on the host, then builds and starts the web app, the analyser and the IMAP collector, each in its own container, and optionally misp-scraper. It can add the `/zsazsa` proxy to MISP's Apache, or to misp-core's nginx in misp-docker. Your configuration and data stay in `docker/volumes/`.
+**Docker** is the quickest way. `docker/setup.sh` asks how MISP, its Redis and misp-scraper run on the host, then builds and starts the web app, the analyser and the IMAP collector, each in its own container, and optionally misp-scraper. It can add the `/zsazsa` proxy to MISP's Apache, or to the nginx of misp-docker. Your configuration and data stay in `docker/volumes/`.
 
 The **standard installation** runs zsazsa from a Python virtual environment in MISP's custom directory, as MISP's web user. You add the proxy to Apache, the service to systemd and the analyser and IMAP collector to cron yourself.
 
@@ -165,7 +165,7 @@ ProxyPassReverse /zsazsa  http://127.0.0.1:5000/
 
 `X-Forwarded-Prefix` must match the path in `ProxyPass` and `ProxyPassReverse`, so a different subpath changes all three. That only takes an Apache reload (`systemctl reload apache2`), not a zsazsa restart. zsazsa builds its links from `X-Forwarded-Prefix`, and the `https://` links in notifications and previews from `X-Forwarded-Proto`. Without a proxy, neither header is there and zsazsa serves from the root.
 
-A MISP behind nginx needs the same three things: the prefix stripped from the path, `X-Forwarded-Prefix` and `X-Forwarded-Proto`. [docker/misp-docker/zsazsa-nginx.sh](docker/misp-docker/zsazsa-nginx.sh) has the `location` block the Docker setup adds to misp-core.
+A MISP behind nginx needs the same three things: the prefix stripped from the path, `X-Forwarded-Prefix` and `X-Forwarded-Proto`. [docker/misp-docker/zsazsa-nginx.sh](docker/misp-docker/zsazsa-nginx.sh) has the `location` block the Docker setup adds to misp-docker's nginx, in misp-nginx on current misp-docker or in misp-core on older ones. Run it as `zsazsa-nginx.sh <path> <host:port>` for a second installation under another path.
 
 ### 4. Single sign-on
 

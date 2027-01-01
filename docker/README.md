@@ -36,7 +36,23 @@ You can also write `.env` yourself from `env.example` and start zsazsa with `doc
 
 ## Reaching zsazsa
 
-Analysts open zsazsa under MISP's own address, as `https://your-misp/zsazsa/`. That needs a proxy rule on MISP's web server, and single sign-on only works that way, because the browser sends MISP's session cookie only to MISP's address. The setup offers to add the rule for you: to MISP's Apache virtual host (after making a backup, with sudo if the file needs it), or to the nginx inside misp-core. For misp-docker the rule is in `docker/misp-docker/`, and misp-core applies it again on every start. If MISP runs on another host, add it there yourself; [Serving zsazsa under MISP's address](../INSTALL.md#serving-zsazsa-under-misps-address) in INSTALL.md has the lines.
+Analysts open zsazsa under MISP's own address, as `https://your-misp/zsazsa/`. That needs a proxy rule on MISP's web server, and single sign-on only works that way, because the browser sends MISP's session cookie only to MISP's address. The setup offers to add the rule for you: to MISP's Apache virtual host (after making a backup, with sudo if the file needs it), or to misp-docker's nginx. For misp-docker the rule is in `docker/misp-docker/`, and MISP's nginx applies it again on every start. When the rule could not be added, the setup says why under "Not done" and ends with an error (exit code 1). If MISP runs on another host, add it there yourself; [Serving zsazsa under MISP's address](../INSTALL.md#serving-zsazsa-under-misps-address) in INSTALL.md has the lines.
+
+misp-docker comes in two layouts, and the setup recognises both:
+
+- **Current misp-docker** runs nginx in its own container, `misp-nginx`, whose configuration is generated at every start. That container is read-only, so the setup puts a folder `zsazsa-nginx/` in misp-docker's own folder and a `docker-compose.override.yml` that mounts it under `/docker-entrypoint.d`. The scripts in it add the rule at every start, also after `misp-nginx` is recreated for an image update. The setup recreates `misp-nginx` once for this, and MISP is briefly unavailable. If misp-docker already has a `docker-compose.override.yml` or other compose files, the setup leaves them alone and stops with an error; add the volume there yourself and recreate `misp-nginx`:
+
+  ```yaml
+  services:
+    misp-nginx:
+      volumes:
+        - ./zsazsa-nginx:/docker-entrypoint.d/05-zsazsa:ro,z
+  ```
+
+  To take a rule out, remove `zsazsa-nginx/<project name>.sh` and restart `misp-nginx`.
+- **Older misp-docker** runs nginx inside `misp-core`. The setup adds the rule to its nginx and a line to `/custom/files/customize_misp.sh`, which misp-core runs at every start. If you keep your own `customize_misp.sh`, the setup tells you the line to add.
+
+A second zsazsa on the same MISP (see the project name above) is served under its own path, the name of its project: `https://your-misp/zsazsa-second/`. It gets a rule of its own and does not replace the one of the first; the setup puts the rule in the same place as the first one. Its containers are known on misp-docker's network under that name.
 
 zsazsa itself listens on `127.0.0.1:5000` by default, so only MISP's web server on the same host can reach it. You can choose `0.0.0.0` instead, but without single sign-on everyone who reaches that port can use zsazsa with full rights. On a Mac, port 5000 is taken by AirPlay Receiver, so pick another port there.
 
