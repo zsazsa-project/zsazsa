@@ -4,6 +4,7 @@
 """
 
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 from webapp import newsletter_ingest
@@ -60,6 +61,18 @@ class PublishArticles(unittest.TestCase):
         self.assertEqual(pub.call_args.args[0]["feed_tags"],
                          ['zsazsa:web-search="focus"', 'zsazsa:newsletter-priority="urgent"'])
         self.assertEqual(article["feed_tags"], ['zsazsa:web-search="focus"'])
+
+
+    def test_the_scraper_dates_an_article_by_the_day_it_was_published(self):
+        """In the article's own time zone: it was the 31st where it was written."""
+        brussels = timezone(timedelta(hours=1))
+        articles = [{"url": "http://a", "published": datetime(2026, 12, 31, 23, 30, tzinfo=brussels)},
+                    {"url": "http://b", "published": None}, {"url": "http://c"}]
+        with mock.patch("webapp.newsletter_ingest.scraper_queue.publish", return_value=1) as pub:
+            newsletter_ingest.publish_articles("Belgian Cyber Watch", articles)
+        messages = [c.args[0] for c in pub.call_args_list]
+        self.assertEqual(messages[0]["published"], "2026-12-31")
+        self.assertEqual(["published" in m for m in messages[1:]], [False, False])
 
 
 class Refused(unittest.TestCase):

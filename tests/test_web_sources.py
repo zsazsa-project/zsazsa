@@ -362,6 +362,7 @@ class Run(unittest.TestCase):
         self.assertEqual(self.published[1]["feed_tags"], ["scraper:data-collection-source:web-source",
                                                           'admiralty-scale:source-reliability="b"'])
         self.assertEqual(self.published[0]["title"], "An incident")
+        self.assertEqual(self.published[1]["published"], self.feed["items"][1]["date_published"][:10])
         self.assertEqual(result["sources"], {"belgian-watch": {"items": 3, "older": 1, "left_out": 0, "known": 0,
                                                                "sent": 2, "tagged": 0, "refused": 1, "failed": 0}})
         self.assertEqual(result["message"], "Belgian watch: 3 recent items, 0 seen before, 2 sent to the scraper,"

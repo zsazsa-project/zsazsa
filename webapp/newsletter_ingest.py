@@ -17,7 +17,8 @@ logger = logging.getLogger(__name__)
 
 def _message(source: str, article: dict) -> dict:
     """Build one misp-scraper publish payload from a parsed article, with any
-    tags of its own, as the web search gives it."""
+    tags of its own, as the web search gives it, and the day it was published
+    when it has one, which the scraper dates its event by."""
     feed_tags = list(article.get("feed_tags") or [])
     section = (article.get("section") or "").strip()
     if section:
@@ -25,13 +26,16 @@ def _message(source: str, article: dict) -> dict:
     priority = (article.get("priority") or "").strip()
     if priority:
         feed_tags.append(f'zsazsa:newsletter-priority="{priority}"')
-    return {
+    message = {
         "link": (article.get("url") or "").strip(),
         "title": (article.get("title") or "").strip(),
         "feed_title": source,
         "feed": source,
         "feed_tags": feed_tags,
     }
+    if article.get("published"):
+        message["published"] = article["published"].strftime("%Y-%m-%d")
+    return message
 
 
 def public_urls(articles: list[dict]) -> list[str]:
