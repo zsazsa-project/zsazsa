@@ -1,0 +1,12 @@
+{# Shown on an edit form that was opened before someone else saved. It still
+   holds what the analyst typed, which would put the older text back. #}
+{% if outdated_url %}
+<div class="alert alert-warning" id="outdated-form" role="alert">
+  <i class="fas fa-triangle-exclamation me-1"></i>
+  <strong>Your changes were not saved.</strong>
+  Someone saved a newer version after you opened this form, and saving this one would undo that.
+  What you typed is still below.
+  <a href="{{ outdated_url }}" target="_blank" rel="noopener" class="alert-link">Open the newer version</a>
+  in a new tab and make your changes there.
+</div>
+{% endif %}

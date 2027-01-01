@@ -55,6 +55,8 @@ def _render_briefing_form(
     created_at=None,
     starts_unsaved=False,
     briefing_uuid: str = "",
+    opened: str = "",
+    outdated_url: str = "",
 ):
     is_edit = mode == "edit"
     # A drafting job writing to this briefing, if one is. The form locks the
@@ -143,6 +145,8 @@ def _render_briefing_form(
         galaxy_mitre_attack=misp_store.galaxy_mitre_attack_patterns(),
         briefing_created_at=created_at,
         starts_unsaved=starts_unsaved,
+        opened=opened,
+        outdated_url=outdated_url,
     )
 
 
@@ -241,6 +245,10 @@ def _parse_scope_field(form, key):
             logger.warning("Briefing form field %s is not valid JSON; dropping it", key)
             return []
     return [v.strip() for v in raw.split(",") if v.strip()]
+
+
+_BRIEFING_SCOPE = ("geographic_scope", "sectors", "threat_actors", "mitre_attack_techniques", "threat_types",
+                   "technology", "vendor", "incident", "campaign")
 
 
 def _parse_briefing_scope_from_form(form):
@@ -635,6 +643,32 @@ def add_feedback(id):
     return redirect(url_for("daily_briefing.detail", id=id))
 
 
+def _render_edit_form(briefing, values, opened, **extra):
+    """The edit form of ``briefing`` with ``values``: what is stored, or what
+    the analyst typed when that could not be saved. ``opened`` is the digest of
+    the briefing the values were based on."""
+    return _render_briefing_form(
+        briefing_uuid=briefing.uuid,
+        stories=values["stories"],
+        date=values["date"],
+        title=values["title"] or "",
+        author=values["author"] or "",
+        tlp=values["tlp"] or "clear",
+        escalations=values["escalations"] or "",
+        notes=values["notes"] or "",
+        detection_rules=values["detection_rules"] or "",
+        summary=values["summary"] or "",
+        summary_stale=values["summary_stale"],
+        mode="edit",
+        form_action=url_for("daily_briefing.edit", id=briefing.uuid),
+        cancel_url=url_for("daily_briefing.detail", id=briefing.uuid),
+        **{field: values[field] for field in _BRIEFING_SCOPE},
+        created_at=briefing.created_at,
+        opened=opened,
+        **extra,
+    )
+
+
 @bp.route("/<string:id>/edit", methods=["GET", "POST"])
 def edit(id):
     briefing = misp_store.get_briefing(id)
@@ -668,8 +702,9 @@ def edit(id):
             "stories": stories,
             **_parse_briefing_scope_from_form(request.form),
         }
+        opened = request.form.get("opened", "")
         try:
-            misp_store.update_briefing(id, data, expected_state=briefing.review_state)
+            misp_store.update_briefing(id, data, expected_state=briefing.review_state, opened=opened)
             audit.record("update", "daily-briefing", entity_id=id,
                          entity_label=f"Daily briefing {data['date']}")
             flash("Briefing updated.", "success")
@@ -677,35 +712,15 @@ def edit(id):
                                request.form.get("ai_draft", "")):
                 return redirect(url_for("daily_briefing.edit", id=id))
             return redirect(url_for("daily_briefing.detail", id=id))
+        except misp_store.ProductChanged:
+            return _render_edit_form(briefing, data, opened, starts_unsaved=True,
+                                     outdated_url=url_for("daily_briefing.edit", id=id)), 409
         except Exception as exc:
             logger.exception("Could not update briefing %s", id)
             flash(f"Could not update briefing: {exc}", "warning")
-    return _render_briefing_form(
-        briefing_uuid=id,
-        stories=briefing.stories,
-        date=briefing.date,
-        title=briefing.title or "",
-        author=briefing.author or "",
-        tlp=briefing.tlp or "clear",
-        escalations=briefing.escalations or "",
-        notes=briefing.notes or "",
-        detection_rules=briefing.detection_rules or "",
-        summary=briefing.summary or "",
-        summary_stale=briefing.summary_stale,
-        mode="edit",
-        form_action=url_for("daily_briefing.edit", id=briefing.uuid),
-        cancel_url=url_for("daily_briefing.detail", id=briefing.uuid),
-        geographic_scope=briefing.geographic_scope,
-        sectors=briefing.sectors,
-        threat_actors=briefing.threat_actors,
-        mitre_attack_techniques=briefing.mitre_attack_techniques,
-        threat_types=briefing.threat_types,
-        technology=briefing.technology,
-        vendor=briefing.vendor,
-        incident=briefing.incident,
-        campaign=briefing.campaign,
-        created_at=briefing.created_at,
-    )
+            opened = misp_store.digest_to_retry(opened, briefing, misp_store.get_briefing, misp_store.briefing_digest)
+            return _render_edit_form(briefing, data, opened, starts_unsaved=True)
+    return _render_edit_form(briefing, vars(briefing), misp_store.briefing_digest(briefing))
 
 
 @bp.route("/<string:id>/add-stories", methods=["POST"])
@@ -757,6 +772,7 @@ def add_stories(id):
         # unsaved-changes warning cannot see for itself: they are there from the
         # first render, so nothing about the form has changed yet.
         starts_unsaved=True,
+        opened=misp_store.briefing_digest(briefing),
     )
 
 

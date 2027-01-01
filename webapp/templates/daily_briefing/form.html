@@ -77,11 +77,13 @@
     .wb-rail-inner { position: static; max-height: 20rem; }
   }
 </style>
+{% include "_outdated_form.html" %}
 {# No unsaved-changes prompt while the AI owns the briefing: leaving the page
    is the point, and the form is read-only anyway. The attribute has to be gone
    before base.html reads it, which is why this is not done in script. #}
 <form method="post" action="{{ form_action }}" id="compose-form"
       {% if not ai_job %}data-unsaved-warning{% endif %}{% if starts_unsaved %} data-unsaved-initially{% endif %}>
+<input type="hidden" name="opened" value="{{ opened }}">
 
 {% if ai_job %}
   {# The job writes to the stored briefing, so the boxes below are read-only
@@ -100,7 +102,7 @@
       <div class="small mt-1">
         <i class="fas fa-triangle-exclamation me-1"></i>
         This only locks <em>this</em> page. If you have the briefing open in another tab, or a
-        colleague is editing it, saving there will overwrite whatever the AI writes.
+        colleague is editing it, what is typed there cannot be saved once the AI has written its text.
       </div>
       <div class="small text-muted mt-1">
         If the job stops responding, clear it from the jobs list in the top bar and the

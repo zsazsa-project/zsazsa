@@ -39,7 +39,9 @@
   </div>
 </section>
 
-<form method="post" class="row g-4" data-unsaved-warning>
+{% include "_outdated_form.html" %}
+<form method="post" class="row g-4" data-unsaved-warning{% if outdated_url %} data-unsaved-initially{% endif %}>
+  <input type="hidden" name="opened" value="{{ opened }}">
 
   <div class="col-lg-8">
 

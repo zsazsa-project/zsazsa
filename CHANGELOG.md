@@ -48,6 +48,7 @@
 ### Fixed
 
 - A threat landscape report could be approved and published without a target audience.
+- Saving a daily briefing or threat actor profile from a form that was opened before someone else saved it no longer puts the older text and TLP back. The save is refused, and the form keeps what was typed, with a link to the newer version.
 - Drafting the stories of a briefing with AI, and changing a threat actor profile through the API, no longer undo what someone saved in the meantime, such as text that was removed or a stricter TLP. A story that was changed or removed while the AI wrote stays as it is, and a summary written from the earlier stories is not saved. The analyser does the same when it adds stories to today's briefing.
 - A Kraven Security story went to the scraper as a Substack redirect, so its event was credited to `substack.com` instead of the site of the article, and an article a feed had brought in already was collected again. zsazsa now follows the redirect and sends the article's own address.
 - The web search credited an article on a Substack, Blogspot, GitHub Pages or WordPress blog to the feed of the whole platform, if it had one. Each blog is now a site of its own, as in the scraper.

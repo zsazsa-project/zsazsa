@@ -17,6 +17,7 @@ attribute.
 """
 
 import csv
+import hashlib
 import io
 import json
 import logging
@@ -2817,15 +2818,46 @@ def create_threat_actor_profile(data):
     return uuid
 
 
+class ProductChanged(RuntimeError):
+    """Someone saved a product after the form that is saved now was opened."""
+
+
+def _form_digest(values) -> str:
+    """What an edit form was made from, short enough for a hidden field."""
+    return hashlib.sha256(json.dumps(values, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def digest_to_retry(opened, product, read, digest):
+    """The digest for a form whose save failed. MISP may have stored a part of
+    it, which is not someone else's change, so the form can be saved again. A
+    form that was out of date already, as ``product`` was read before, stays so."""
+    if digest(product) != opened:
+        return opened
+    try:
+        now = read(product.uuid)
+    except Exception:
+        logger.warning("Could not read %s again after a failed save", product.uuid, exc_info=True)
+        return opened
+    return digest(now) if now else opened
+
+
 # A profile is read and written back in several MISP calls, as a briefing is.
 _tap_write_lock = threading.RLock()
 
 
-def update_threat_actor_profile(uuid, data):
+def threat_actor_profile_digest(tap) -> str:
+    return _form_digest([getattr(tap, field, None) for field in _TAP_FIELDS])
+
+
+def update_threat_actor_profile(uuid, data, opened=None):
     """Save ``data`` over a profile. One that has gone, or that MISP could not
-    read, is not made again: that would be a second profile with the same id."""
+    read, is not made again: that would be a second profile with the same id.
+
+    ``opened`` is the threat_actor_profile_digest of the profile ``data`` was
+    based on. When it is given and the stored profile has another, nothing is
+    written and ProductChanged is raised."""
     with _tap_write_lock:
-        return _update_threat_actor_profile(uuid, data)
+        return _update_threat_actor_profile(uuid, data, opened)
 
 
 def change_threat_actor_profile(uuid, changes, hidden=None):
@@ -2842,10 +2874,12 @@ def change_threat_actor_profile(uuid, changes, hidden=None):
         return True
 
 
-def _update_threat_actor_profile(uuid, data):
+def _update_threat_actor_profile(uuid, data, opened):
     event = _zsazsa_event(uuid, "zsazsa-threat-actor-profile", config.TAG_THREAT_ACTOR_PROFILE)
     if event is None:
         raise ValueError(f"Event {uuid} is not a threat actor profile")
+    if opened is not None and threat_actor_profile_digest(_tap_ns(event)) != opened:
+        raise ProductChanged(f"Threat actor profile {uuid} was changed after it was opened")
     misp = _misp()
     uuid = event.uuid
     old = _get_obj(event, "zsazsa-threat-actor-profile")
@@ -8015,22 +8049,35 @@ class BriefingStateChanged(RuntimeError):
     """The briefing's review state moved on since the caller read it."""
 
 
-def update_briefing(uuid, data, expected_state=None):
+def update_briefing(uuid, data, expected_state=None, opened=None):
     """Rewrite a briefing from ``data``.
 
     ``expected_state`` is the review state the caller based ``data`` on. When it
     is given and the stored briefing has moved on (published while the drafting
     job was waiting on the model), nothing is written and BriefingStateChanged
     is raised, so a stale copy cannot put a published briefing back to draft.
+
+    ``opened`` is the briefing_digest of the briefing ``data`` was based on. When
+    it is given and the stored briefing has another, nothing is written and
+    ProductChanged is raised.
     """
     with _briefing_write_lock:
-        return _update_briefing(uuid, data, expected_state)
+        return _update_briefing(uuid, data, expected_state, opened)
 
 
 def briefing_stories(briefing):
     """The stories of a briefing as update_briefing takes them."""
-    return [{name: value for name, value in vars(story).items() if name != "_report_id"}
-            for story in briefing.stories]
+    return [{name: value for name, value in (story if isinstance(story, dict) else vars(story)).items()
+             if name != "_report_id"} for story in briefing.stories]
+
+
+# What an edit of the briefing form leaves as it is stored.
+_NOT_ON_BRIEFING_FORM = {"review_state", "story_count", "also_seen", "creator", "approved_by", "rejection_reason"}
+
+
+def briefing_digest(briefing) -> str:
+    return _form_digest([[getattr(briefing, field, None) for field in BRIEFING_FIELDS
+                          if field not in _NOT_ON_BRIEFING_FORM], briefing_stories(briefing)])
 
 
 def change_briefing(uuid, change, expected_state=None):
@@ -8048,7 +8095,7 @@ def change_briefing(uuid, change, expected_state=None):
         return update_briefing(uuid, data, expected_state=expected_state)
 
 
-def _update_briefing(uuid, data, expected_state):
+def _update_briefing(uuid, data, expected_state, opened):
     misp = _misp()
     event = _zsazsa_event(uuid, "zsazsa-daily-briefing", config.TAG_BRIEFING)
     if event is None:
@@ -8058,6 +8105,8 @@ def _update_briefing(uuid, data, expected_state):
     if expected_state is not None and existing.review_state != expected_state:
         raise BriefingStateChanged(
             f"Briefing {uuid} is {existing.review_state or 'unset'} now, not {expected_state}")
+    if opened is not None and briefing_digest(existing) != opened:
+        raise ProductChanged(f"Briefing {uuid} was changed after it was opened")
 
     old = _get_obj(event, "zsazsa-daily-briefing")
     if old:
