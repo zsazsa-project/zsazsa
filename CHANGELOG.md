@@ -71,6 +71,7 @@
 - The source event lookup in the alert and advisory wizards works when zsazsa is served under a path prefix.
 - Resend on a daily briefing is disabled for users without publish rights, as on the other products.
 - Running the Docker setup again applies a changed answer at once. The containers kept running with the old configuration until they were restarted.
+- Installs on one Redis, such as MISP's own, no longer see and clear each other's background jobs. The Docker setup already kept a second install on the same host apart. Now installs on different hosts, and those without Docker, are too.
 - On Data collection, "From threat report" on an event opens the report again.
 - A threat report whose PDF has a creation date that is no real day can be imported.
 - "Continue with AI" on a threat report no longer reads the stories already made into events.
@@ -107,6 +108,7 @@
 - Starter templates for flash intel alerts are read from `zsazsatemplates/flash_intel/`. A Docker installation keeps them in the new volume `docker/volumes/templates`: run `docker/setup.sh` again, or create that folder writable by uid 1000 before the containers start. Otherwise Docker creates it owned by root, and the example template is not copied into it.
 - The MCP server needs the new dependency `mcp`: run `venv/bin/pip install -r requirements.txt`. The new setting `MCP_MAX_TLP` defaults to `amber` when it is not in your configuration. The MCP server is off until you switch it on (`MCP_ENABLED`).
 - The new setting `API_MAX_TLP` defaults to `amber+strict` when it is not in your configuration. Saving the settings writes it.
+- The background jobs are kept under a new name in Redis, `JOB_REDIS_KEY` followed by a code for the install. Jobs from before the upgrade are no longer shown, and Redis drops them after a day. If a Redis ACL limits zsazsa to one key, allow `zsazsa:jobs*`.
 - Campaign profiles are MISP events with the new objects `zsazsa-campaign` and `zsazsa-campaign-source` and the tag `zsazsa:ctiproduct="campaign-profile"`. The new setting `TAG_CAMPAIGN` has that value when it is not in your configuration. The collection cache gets four tables on start. Nothing needs doing.
 - For the MISP collections of a campaign on another MISP server, the user of that source's API key needs the MISP permission to modify (`perm_modify`). A key without it keeps working for everything else.
 - The new prompts `campaign_draft.md` and `campaign_context.md` are copied into a Docker installation's `docker/volumes/prompts` when it starts.

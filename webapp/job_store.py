@@ -18,6 +18,7 @@ Every job is one field of a single Redis hash, holding the JSON below:
 """
 
 import copy
+import hashlib
 import json
 import logging
 import socket
@@ -44,8 +45,23 @@ _memory_lock = threading.Lock()
 _redis_down_until = 0.0
 
 
+# The SECRET_KEY of config/__init__.py.example, the same for everyone who left it.
+_EXAMPLE_SECRET = "change-me-to-a-long-random-string"
+
+
 def _hash_key() -> str:
-    return getattr(config, "JOB_REDIS_KEY", "zsazsa:jobs")
+    """JOB_REDIS_KEY, followed by something of this install's own.
+
+    Installs on one MISP use its Redis, and most have the default key. Under one
+    key each would show and clear the jobs of the others, with the titles of their
+    products. The SECRET_KEY is made per install. It is read from config only, as
+    an environment variable the web app has may be missing in the analyser's cron.
+    """
+    key = getattr(config, "JOB_REDIS_KEY", "") or "zsazsa:jobs"
+    secret = getattr(config, "SECRET_KEY", "")
+    if not secret or secret == _EXAMPLE_SECRET:
+        return key
+    return f"{key}:{hashlib.sha256(f'zsazsa jobs {secret}'.encode()).hexdigest()[:16]}"
 
 
 def _connect():
