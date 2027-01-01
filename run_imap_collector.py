@@ -74,6 +74,7 @@ def _ingest_message(source: dict, body: str) -> None:
         logger.info("%s: archived newsletter for review (%d article(s))", feed, found)
         return
 
+    articles = newsletter_ingest.follow_substack_redirects(articles)
     uuid = misp_store.create_newsletter_event(
         feed, body, report_title=report_title, tlp=tlp, reliability=reliability,
         parser=parser, article_urls=newsletter_ingest.public_urls(articles),

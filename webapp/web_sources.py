@@ -1,5 +1,5 @@
 """Web sources: sites zsazsa collects from in a format of their own, such as a
-JSON feed.
+JSON feed or a weekly digest of links.
 
 What a source is, and what it does with what it reads, is defined here in
 SOURCES. Whether it is on, and its reliability, are settings in WEB_SOURCES,
@@ -16,10 +16,13 @@ left out.
 """
 
 import logging
+import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from urllib.parse import urlparse
 
 import requests
+from bs4 import BeautifulSoup
 
 import config
 from analyser import run_lock, settings as analyser_settings
@@ -38,7 +41,9 @@ ITEM_TAG = 'zsazsa:web-source-tag="{}"'
 # Each source by its id, with
 #   title, description: what its row on the Collection sources page says;
 #   url: the site, which the title links to;
-#   json: the JSON Feed (https://jsonfeed.org) zsazsa reads;
+#   json: the JSON Feed (https://jsonfeed.org) zsazsa reads, or
+#   digest: the RSS feed of a Substack whose posts each gather the stories of
+#     a week, as _read_digest reads it;
 #   feed: the data collection source its events are under;
 #   scraper: whether the links it reads go to the scraper, which fetches them;
 #   reliability: its admiralty scale rating until another is chosen for it;
@@ -50,6 +55,16 @@ SOURCES = {
         "url": "https://belgianwatch.mygrc.eu/?lang=en",
         "json": "https://belgianwatch.mygrc.eu/feed.json?lang=en",
         "feed": "BelgianCyberWatch",
+        "scraper": True,
+        "reliability": "C",
+        "item_tags": True,
+    },
+    "cto-at-ncsc": {
+        "title": "CTO at NCSC",
+        "description": "The weekly summary of the NCSC's CTO: threat intelligence, detection, vulnerabilities and exploitation",
+        "url": "https://ctoatncsc.substack.com/",
+        "digest": "https://ctoatncsc.substack.com/feed",
+        "feed": "CTOatNCSC",
         "scraper": True,
         "reliability": "C",
         "item_tags": True,
@@ -85,16 +100,16 @@ def to_read() -> list[dict]:
     return [s for s in listed() if s["enabled"] and s["scraper"]]
 
 
-def _published(value):
+def _published(value, parse=datetime.fromisoformat):
+    """When an item was published, in UTC if it gives no time zone, or None."""
     try:
-        published = datetime.fromisoformat(str(value))
+        published = parse(str(value))
     except ValueError:
         return None
     return published if published.tzinfo else published.replace(tzinfo=timezone.utc)
 
 
-def _item_tags(item: dict) -> list[str]:
-    tags = item.get("tags")
+def _item_tags(tags) -> list[str]:
     if not isinstance(tags, list):
         return []
     values = (" ".join(str(tag).replace('"', "").split()).lower() for tag in tags)
@@ -102,9 +117,11 @@ def _item_tags(item: dict) -> list[str]:
 
 
 def read_items(source: dict) -> list[dict]:
-    """The items of a source's JSON Feed with a link, each once, as {url,
-    title, published, tags}; published is None for an item without a date,
-    and tags are those of the item when the source has item_tags."""
+    """The items of a source with a link, each once, as {url, title, published,
+    tags}; published is None for an item without a date, and tags are those of
+    the item when the source has item_tags."""
+    if "digest" in source:
+        return _read_digest(source)
     reply = requests.get(source["json"], timeout=READ_TIMEOUT,
                          headers={"Accept": "application/feed+json, application/json"})
     reply.raise_for_status()
@@ -119,7 +136,66 @@ def read_items(source: dict) -> list[dict]:
         url = str(item["url"]).strip()
         found.setdefault(url, {"url": url, "title": str(item.get("title") or "").strip(),
                                "published": _published(item.get("date_published")),
-                               "tags": _item_tags(item) if source["item_tags"] else []})
+                               "tags": _item_tags(item.get("tags")) if source["item_tags"] else []})
+    return list(found.values())
+
+
+def _only_link(paragraph):
+    """The link of a paragraph that is that link and nothing else."""
+    links = paragraph.find_all("a", href=True)
+    if len(links) != 1:
+        return None
+    text = links[0].get_text(strip=True)
+    return links[0] if text and paragraph.get_text(strip=True) == text else None
+
+
+def _stories(html: str):
+    """(link, title, section) for each story of a digest post. A section is
+    headed <h1>. In it, a story has a heading, the publisher and a quote, and
+    then a paragraph that is only its link; a heading without one, such as
+    "Reporting on Russia", heads the stories below it. A list of links is a
+    story per item, titled by its link. The highlights before the first
+    section are left out, and so is the Footnotes section at the end, with its
+    reports and podcasts."""
+    section, heading = None, ""
+    for element in BeautifulSoup(html, "html.parser").find_all(recursive=False):
+        if element.name == "h1":
+            section, heading = element.get_text(" ", strip=True), ""
+        elif section is None or section.lower() == "footnotes":
+            continue
+        elif element.name in ("h2", "h3"):
+            heading = element.get_text(" ", strip=True)
+        elif element.name == "p" and heading and (link := _only_link(element)):
+            yield link["href"], heading, section
+            heading = ""
+        elif element.name == "ul":
+            for item in element.find_all("li", recursive=False):
+                paragraph = item.find("p", recursive=False)
+                if paragraph and (link := _only_link(paragraph)):
+                    yield link["href"], link.get_text(" ", strip=True), section
+
+
+def _read_digest(source: dict) -> list[dict]:
+    """The stories of each post in a source's digest feed, as read_items gives
+    them, each dated by its post and tagged with its section."""
+    reply = requests.get(source["digest"], timeout=READ_TIMEOUT,
+                         headers={"Accept": "application/rss+xml, application/xml"})
+    reply.raise_for_status()
+    try:
+        rss = ET.fromstring(reply.content)
+    except ET.ParseError as exc:
+        raise ValueError(f"the feed is not RSS: {exc}") from exc
+    if rss.tag != "rss":
+        raise ValueError("the feed is not RSS")
+    found = {}
+    for post in rss.findall("./channel/item"):
+        published = _published(post.findtext("pubDate"), parsedate_to_datetime)
+        html = post.findtext("{http://purl.org/rss/1.0/modules/content/}encoded", "")
+        for url, title, section in _stories(html):
+            url = url.strip()
+            if url:
+                found.setdefault(url, {"url": url, "title": title, "published": published,
+                                       "tags": _item_tags([section]) if source["item_tags"] else []})
     return list(found.values())
 
 

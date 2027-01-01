@@ -9,6 +9,7 @@ import unittest
 from unittest import mock
 
 import run_imap_collector
+from tests.test_newsletter_ingest import _redirect, _substack
 
 
 def _msg(subject: str, sender: str):
@@ -64,7 +65,7 @@ class AutoMode(unittest.TestCase):
 
     source = {"name": "ETDA", "parser": "ETDA CTI Robot", "mode": "auto"}
 
-    def ingest(self, counts, public=True, refused=None):
+    def ingest(self, counts, public=True, refused=None, text=NEWSLETTER):
         with mock.patch.object(run_imap_collector.newsletter_ingest, "is_safe_public_url",
                                return_value=public), \
              mock.patch.object(run_imap_collector.misp_store, "create_newsletter_event",
@@ -73,7 +74,7 @@ class AutoMode(unittest.TestCase):
                                side_effect=refused) as pending, \
              mock.patch.object(run_imap_collector.newsletter_ingest, "publish_articles",
                                return_value=counts) as publish:
-            run_imap_collector._ingest_message(self.source, NEWSLETTER)
+            run_imap_collector._ingest_message(self.source, text)
         self.archived_urls = archive.call_args.kwargs["article_urls"]
         return publish, pending
 
@@ -97,6 +98,16 @@ class AutoMode(unittest.TestCase):
                 {"published": 0, "failed": 1, "no_subscriber": 0, "refused": 1})
         pending.assert_called_once_with("event-uuid")
         self.assertIn("1 failed, 1 refused", captured.output[0])
+
+    def test_a_substack_story_is_archived_and_sent_as_the_article_it_leads_to(self):
+        """Otherwise its event is credited to substack.com, and an article a feed
+        brought in already is collected a second time."""
+        self.source = {"name": "Kraven", "parser": "Kraven Security", "mode": "auto"}
+        _substack(self, _redirect("https://www.example.org/news/a?utm_source=substack"))
+        text = "Theme 1: Ransomware\n\U0001F5DE A story [ https://substack.com/redirect/abc-123?j=eyJ ] (FBI) - What.\n"
+        publish, _pending = self.ingest({"published": 1, "failed": 0, "no_subscriber": 0, "refused": 0}, text=text)
+        self.assertEqual(self.archived_urls, ["https://www.example.org/news/a"])
+        self.assertEqual([a["url"] for a in publish.call_args.args[1]], ["https://www.example.org/news/a"])
 
     def test_a_refused_review_tag_does_not_send_the_mail_round_again(self):
         """The newsletter is archived by then, so another run would archive it

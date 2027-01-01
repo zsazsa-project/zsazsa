@@ -78,6 +78,8 @@ _HANDLED = ("known", "sent", "refused")
 # The same as the scraper's, so a URL is compared the way it stores it.
 _TRACKING_PARAMETERS = ("fbclid", "gclid", "msclkid", "mc_cid", "mc_eid", "_hsenc", "_hsmi")
 _IPV4 = re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$")
+# The scraper's default own_site_subdomains, which site() has to agree with.
+_OWN_SITE_SUBDOMAINS = ("substack.com", "blogspot.com", "github.io", "wordpress.com")
 
 _ANSWER_SCHEMA = {
     "type": "object",
@@ -275,10 +277,17 @@ def normalise_url(url: str) -> str:
 
 def site(url: str) -> str:
     """The site of a URL as the scraper tags it: the last two labels of its
-    host name, or direct-ip."""
+    host name, or direct-ip. On a blog platform each publication is a site of
+    its own, netaskari.substack.com rather than substack.com."""
     host = urlparse(url).hostname or ""
     if _IPV4.match(host):
         return "direct-ip"
+    name = host.rstrip(".").removeprefix("www.")
+    for platform in _OWN_SITE_SUBDOMAINS:
+        if name == platform:
+            return platform
+        if name.endswith("." + platform):
+            return name.removesuffix("." + platform).split(".")[-1] + "." + platform
     return ".".join(host.split(".")[-2:])
 
 

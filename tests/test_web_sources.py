@@ -12,8 +12,12 @@ the Settings page keeps what the card saved, as does the list of domains to
 leave out, kept as bare domains. The scraper's queue settings are a subcard of
 the scraper card, each with a form and a save of its own.
 
-A run reads the JSON Feed of each source switched on whose links go to the
-scraper, and sends each recent item it has not sent before, under the source's
+A source's JSON Feed gives its items with a link, each once. A digest feed
+gives a story for each heading followed by a paragraph that is only its link,
+and for each link in a list of links, under the section it is in, and leaves
+out what comes before the first section and the footnotes.
+
+A run reads each source switched on whose links go to the scraper, and sends each recent item it has not sent before, under the source's
 data collection source, with the tag of all web sources and the source's
 reliability, and for a source with item tags the tags of the item. An article
 the scraper's MISP already has is not sent: its event gets those tags from
@@ -70,9 +74,11 @@ class Defined(unittest.TestCase):
     def test_every_source_says_what_its_row_needs(self):
         for sid, source in web_sources.SOURCES.items():
             with self.subTest(sid):
-                self.assertEqual(set(source), {"title", "description", "url", "json", "feed", "scraper",
-                                               "reliability", "item_tags"})
-                self.assertTrue(source["url"].startswith("https://") and source["json"].startswith("https://"))
+                read = {"json", "digest"} & set(source)
+                self.assertEqual(len(read), 1)
+                self.assertEqual(set(source) - read, {"title", "description", "url", "feed", "scraper",
+                                                      "reliability", "item_tags"})
+                self.assertTrue(source["url"].startswith("https://") and source[read.pop()].startswith("https://"))
                 self.assertIn(source["reliability"], misp_store._ADMIRALTY_SOURCE_TAGS)
                 self.assertIsInstance(source["scraper"], bool)
                 self.assertIsInstance(source["item_tags"], bool)
@@ -81,6 +87,11 @@ class Defined(unittest.TestCase):
         source = web_sources.SOURCES["belgian-cyber-watch"]
         self.assertEqual((source["feed"], source["scraper"], source["reliability"], source["item_tags"]),
                          ("BelgianCyberWatch", True, "C", True))
+
+    def test_the_cto_at_ncsc_is_read_from_its_digest(self):
+        source = web_sources.SOURCES["cto-at-ncsc"]
+        self.assertEqual((source["digest"], source["feed"], source["scraper"], source["item_tags"]),
+                         ("https://ctoatncsc.substack.com/feed", "CTOatNCSC", True, True))
 
 
 class Listed(unittest.TestCase):
@@ -295,6 +306,80 @@ class ReadItems(unittest.TestCase):
 
     def test_a_feed_without_items_is_refused(self):
         for body in ({"title": "No items"}, {"items": "none"}, ["https://a.example/1"]):
+            with self.subTest(body=body), self.assertRaises(ValueError):
+                self.read(body)
+
+
+DIGEST = {"title": "A digest", "description": "A week of stories.", "url": "https://digest.example/",
+          "digest": "https://digest.example/feed", "feed": "A digest", "scraper": True, "reliability": "C",
+          "item_tags": True}
+
+POST = """
+<p>Welcome to the week. <a href="https://forum.example/">Join in</a>.</p>
+<ul><li><p><a href="https://gov.example/news">A minister speaks</a> - <strong>Gov</strong> announces</p></li></ul>
+<h1>Cyber threat intelligence</h1>
+<p>Who is doing what to whom.</p>
+<h2>Reporting on Russia</h2>
+<h3>A Russian campaign</h3>
+<p><strong>A vendor</strong> details this campaign.</p>
+<blockquote><p>It began <a href="https://cert.example/advisory">with an advisory</a>.</p></blockquote>
+<p><a href="https://vendor.example/campaign">https://vendor.example/campaign</a></p>
+<p><a href="https://vendor.example/second">vendor.example/second</a></p>
+<h3>Mass exploitation</h3>
+<p>It gets its own section.</p>
+<ul><li><p><a href="https://one.example/a">One writes about it</a></p></li>
+<li><p><a href="https://two.example/b">Two</a> and <a href="https://three.example/c">three</a></p></li></ul>
+<h1>Vulnerability</h1>
+<h2>A bug in a router</h2>
+<p><a href=" https://bug.example/router ">bug.example/router</a></p>
+<h2>A story whose link is empty</h2>
+<p><a href="">empty</a></p>
+<h2>A story whose link has no text</h2>
+<p><a href="https://image.example/"><img src="https://image.example/a.png"></a></p>
+<h1>Footnotes</h1>
+<ul><li><p><a href="https://podcast.example/1">A podcast</a></p></li></ul>
+"""
+
+
+def _rss(*posts):
+    items = "".join(f"<item><title>A week</title>{f'<pubDate>{date}</pubDate>' if date else ''}"
+                    f"<content:encoded><![CDATA[{html}]]></content:encoded></item>" for date, html in posts)
+    return ('<?xml version="1.0"?><rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">'
+            f"<channel><title>A digest</title>{items}</channel></rss>").encode()
+
+
+class ReadDigest(unittest.TestCase):
+    def read(self, body):
+        reply = mock.create_autospec(requests.Response, instance=True)
+        reply.content = body
+        with mock.patch.object(web_sources.requests, "get", return_value=reply) as get:
+            stories = web_sources.read_items(DIGEST)
+        self.assertEqual(get.call_args.args, ("https://digest.example/feed",))
+        self.assertEqual(get.call_args.kwargs["timeout"], web_sources.READ_TIMEOUT)
+        return stories
+
+    def test_each_story_under_its_heading_or_in_a_list_with_its_section(self):
+        stories = self.read(_rss(("Sat, 26 Dec 2026 08:43:13 GMT", POST)))
+        self.assertEqual([(s["url"], s["title"], s["tags"]) for s in stories], [
+            ("https://vendor.example/campaign", "A Russian campaign",
+             ['zsazsa:web-source-tag="cyber threat intelligence"']),
+            ("https://one.example/a", "One writes about it", ['zsazsa:web-source-tag="cyber threat intelligence"']),
+            ("https://bug.example/router", "A bug in a router", ['zsazsa:web-source-tag="vulnerability"']),
+        ])
+
+    def test_a_story_is_dated_by_its_post_and_read_once(self):
+        stories = self.read(_rss(("Sat, 26 Dec 2026 08:43:13 GMT", POST), ("Sat, 19 Dec 2026 08:27:29 -0000", POST),
+                                 ("", '<h1>Defence</h1><h2>Undated</h2><p><a href="https://x.example/">x.example</a></p>')))
+        self.assertEqual(len(stories), 4)
+        self.assertEqual({s["published"] for s in stories[:3]}, {datetime(2026, 12, 26, 8, 43, 13, tzinfo=timezone.utc)})
+        self.assertIsNone(stories[3]["published"])
+
+    def test_a_date_without_a_time_zone_is_utc(self):
+        stories = self.read(_rss(("Sat, 19 Dec 2026 08:27:29 -0000", POST)))
+        self.assertEqual(stories[0]["published"], datetime(2026, 12, 19, 8, 27, 29, tzinfo=timezone.utc))
+
+    def test_a_feed_that_is_not_rss_is_refused(self):
+        for body in (b"<rss><channel>", b'{"items": []}', b'<feed xmlns="http://www.w3.org/2005/Atom"/>'):
             with self.subTest(body=body), self.assertRaises(ValueError):
                 self.read(body)
 

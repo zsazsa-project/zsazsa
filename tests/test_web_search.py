@@ -252,6 +252,23 @@ class Urls(unittest.TestCase):
         self.assertEqual(web_search.site("https://therecord.media/story"), "therecord.media")
         self.assertEqual(web_search.site("http://192.0.2.10/report"), "direct-ip")
 
+    def test_on_a_blog_platform_each_publication_is_a_site_as_the_scraper_has_it(self):
+        """As the scraper's own_site_subdomains: otherwise an article on a blog
+        never matches the feed of that blog."""
+        for url, expected in (
+            ("https://netaskari.substack.com/p/chasing-the-flyfire", "netaskari.substack.com"),
+            ("https://www.netaskari.substack.com/p/a", "netaskari.substack.com"),
+            ("https://a.b.substack.com/p/a", "b.substack.com"),
+            ("https://substack.com/redirect/x", "substack.com"),
+            ("https://www.substack.com/", "substack.com"),
+            ("https://Someone.GitHub.io./post", "someone.github.io"),
+            ("https://news.blogspot.com/2026/12/a.html", "news.blogspot.com"),
+            ("https://blog.wordpress.com/a", "blog.wordpress.com"),
+            ("https://www.notsubstack.com/a", "notsubstack.com"),
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(web_search.site(url), expected)
+
 
 class SiteFeeds(unittest.TestCase):
     SITE = "scraper:primary-data-collection-source:"

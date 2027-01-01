@@ -7,12 +7,17 @@ newsletter itself stays in misp_store.create_newsletter_event.
 """
 
 import logging
+import urllib.parse
+
+import requests
 
 from core.net_safety import is_safe_public_url
-from webapp import misp_store, scraper_queue
+from webapp import misp_store, newsletter_parsers, scraper_queue
 from webapp.redis_client import RedisError
 
 logger = logging.getLogger(__name__)
+
+REDIRECT_TIMEOUT = 10
 
 
 def _message(source: str, article: dict) -> dict:
@@ -72,6 +77,39 @@ def publish_articles(source: str, articles: list[dict]) -> dict:
             if receivers == 0:
                 no_subscriber += 1
     return {"published": published, "failed": failed, "no_subscriber": no_subscriber, "refused": refused}
+
+
+def _redirect_target(session: requests.Session, url: str) -> str:
+    """Where a Substack redirect leads, without the utm_ parameters Substack
+    adds, or the redirect itself when it answers with something else. Raises
+    when Substack cannot be reached."""
+    reply = session.get(url, allow_redirects=False, timeout=REDIRECT_TIMEOUT)
+    if not reply.is_redirect:
+        logger.warning("Substack redirect %s answered %s", url, reply.status_code)
+        return url
+    parts = urllib.parse.urlsplit(urllib.parse.urljoin(url, reply.headers["Location"]))
+    query = "&".join(p for p in parts.query.split("&") if p and not p.lower().startswith("utm_"))
+    return urllib.parse.urlunsplit(parts._replace(query=query))
+
+
+def follow_substack_redirects(articles: list[dict]) -> list[dict]:
+    """The articles with each Substack redirect replaced by the address it leads
+    to. The scraper then stores the article's own link, credits the site it is
+    on, and can tell when a feed brought it in already. When Substack cannot be
+    reached, the redirects are sent as they are, and the scraper follows them;
+    one failure is enough, so a newsletter does not wait for each to time out."""
+    followed, reachable = [], True
+    with requests.Session() as session:
+        for article in articles:
+            url = newsletter_parsers.substack_redirect(article["url"])
+            if url and reachable and is_safe_public_url(url):
+                try:
+                    url = _redirect_target(session, url)
+                except requests.RequestException as exc:
+                    logger.warning("could not follow Substack redirects, sending them as they are: %s", exc)
+                    reachable = False
+            followed.append({**article, "url": url} if url else article)
+    return followed
 
 
 def articles_from_parsed(parsed: dict) -> list[dict]:

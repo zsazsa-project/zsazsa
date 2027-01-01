@@ -1,4 +1,5 @@
-"""Tests for the shared newsletter ingest helper.
+"""Tests for the shared newsletter ingest helper: what goes to the scraper, and
+a Substack redirect replaced by the article it leads to before it goes.
 
     python -m unittest tests.test_newsletter_ingest
 """
@@ -6,6 +7,8 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
+
+import requests
 
 from webapp import newsletter_ingest
 
@@ -112,6 +115,76 @@ class ArticlesFromParsed(unittest.TestCase):
         self.assertEqual(out, [
             {"url": "http://a", "title": "A", "section": "S", "priority": "critical"},
         ])
+
+
+def _redirect(location, status=302):
+    reply = requests.Response()
+    reply.status_code = status
+    if location:
+        reply.headers["Location"] = location
+    return reply
+
+
+def _substack(test, *replies):
+    """A stand-in for the requests session, answering each request in turn."""
+    session = mock.create_autospec(requests.Session, instance=True)
+    session.__enter__.return_value = session
+    session.get.side_effect = replies
+    for patcher in (mock.patch.object(newsletter_ingest.requests, "Session", return_value=session),
+                    mock.patch.object(newsletter_ingest, "is_safe_public_url", return_value=True)):
+        patcher.start()
+        test.addCleanup(patcher.stop)
+    return session
+
+
+class FollowSubstackRedirects(unittest.TestCase):
+    def test_a_redirect_becomes_the_article_without_what_substack_adds(self):
+        session = _substack(self, _redirect("https://www.example.org/news/a?id=7&utm_source=substack&utm_medium=email"))
+        article = {"url": "https://substack.com/redirect/abc-123?j=eyJ1IjoxMjN9", "title": "A", "section": "B"}
+        self.assertEqual(newsletter_ingest.follow_substack_redirects([article]),
+                         [{"url": "https://www.example.org/news/a?id=7", "title": "A", "section": "B"}])
+        # Asked without the token that names the reader, and not followed further.
+        self.assertEqual(session.get.call_args.args, ("https://substack.com/redirect/abc-123",))
+        self.assertEqual(session.get.call_args.kwargs,
+                         {"allow_redirects": False, "timeout": newsletter_ingest.REDIRECT_TIMEOUT})
+
+    def test_a_relative_location_is_on_substack(self):
+        _substack(self, _redirect("/p/a-post"))
+        self.assertEqual(newsletter_ingest.follow_substack_redirects([{"url": "https://substack.com/redirect/x"}]),
+                         [{"url": "https://substack.com/p/a-post"}])
+
+    def test_other_links_are_not_asked_for(self):
+        session = _substack(self)
+        articles = [{"url": "https://www.example.org/a?utm_source=x"}, {"url": "http://[abc/1"},
+                    {"url": "https://example.substack.com/redirect/x"}]
+        self.assertEqual(newsletter_ingest.follow_substack_redirects(articles), articles)
+        session.get.assert_not_called()
+
+    def test_a_redirect_that_answers_otherwise_is_kept_without_the_token(self):
+        _substack(self, _redirect(None, status=200), _redirect(None, status=404))
+        articles = [{"url": f"https://substack.com/redirect/{n}?j=eyJ"} for n in range(2)]
+        with self.assertLogs(newsletter_ingest.logger, "WARNING") as logs:
+            followed = newsletter_ingest.follow_substack_redirects(articles)
+        self.assertEqual([a["url"] for a in followed], ["https://substack.com/redirect/0", "https://substack.com/redirect/1"])
+        self.assertEqual(len(logs.records), 2)
+        self.assertNotIn("eyJ", "".join(logs.output))
+
+    def test_when_substack_cannot_be_reached_the_rest_is_not_asked_for(self):
+        """Each would wait out its timeout, with the review page waiting on them."""
+        session = _substack(self, requests.ConnectTimeout("no answer"))
+        articles = [{"url": f"https://substack.com/redirect/{n}"} for n in range(3)]
+        with self.assertLogs(newsletter_ingest.logger, "WARNING") as logs:
+            followed = newsletter_ingest.follow_substack_redirects(articles)
+        self.assertEqual(followed, articles)
+        self.assertEqual(session.get.call_count, 1)
+        self.assertEqual(len(logs.records), 1)
+
+    def test_a_redirect_that_is_not_public_is_not_asked_for(self):
+        session = _substack(self)
+        with mock.patch.object(newsletter_ingest, "is_safe_public_url", return_value=False):
+            followed = newsletter_ingest.follow_substack_redirects([{"url": "https://substack.com/redirect/x"}])
+        self.assertEqual(followed, [{"url": "https://substack.com/redirect/x"}])
+        session.get.assert_not_called()
 
 
 if __name__ == "__main__":

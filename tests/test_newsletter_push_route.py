@@ -14,6 +14,7 @@ from unittest import mock
 
 from flask import Flask
 
+from tests.test_newsletter_ingest import _redirect, _substack
 from webapp.routes import data_collection
 
 
@@ -53,6 +54,19 @@ class Push(unittest.TestCase):
         self.assertEqual(publish.call_args.args[1],
                          [{"url": "https://example.org/article", "title": "A story",
                            "section": "", "priority": ""}])
+
+    def test_a_substack_story_is_archived_and_pushed_as_the_article_it_leads_to(self):
+        _substack(self, _redirect("https://www.example.org/news/a?utm_medium=email"))
+        counts = {"published": 1, "failed": 0, "no_subscriber": 0, "refused": 0}
+        with mock.patch.object(data_collection.misp_store, "create_newsletter_event") as archive, \
+             mock.patch.object(data_collection.newsletter_ingest, "publish_articles",
+                               return_value=counts) as publish, \
+             mock.patch.object(data_collection.audit, "record"):
+            self.client.post("/collection/newsletter/new", data={
+                "action": "push", "source": "Kraven Security", "raw": "the e-mail",
+                "selected": "0", "url-0": "https://substack.com/redirect/abc-123", "title-0": "A story"})
+        self.assertEqual(archive.call_args.kwargs["article_urls"], ["https://www.example.org/news/a"])
+        self.assertEqual(publish.call_args.args[1][0]["url"], "https://www.example.org/news/a")
 
     def test_links_that_were_all_refused_are_not_blamed_on_redis(self):
         counts = {"published": 0, "failed": 0, "no_subscriber": 0, "refused": 1}
