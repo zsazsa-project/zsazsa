@@ -269,6 +269,28 @@ class StoryCorrelation(unittest.TestCase):
         self.assertEqual(posted[0]["correlation"], told)
 
 
+class EmptyStory(unittest.TestCase):
+    """Reading the posted stories stopped at the first without a title and a
+    source event, so a save dropped the ones after it and rejected their events."""
+
+    def parsed(self, **posted):
+        from werkzeug.datastructures import MultiDict
+        from webapp.routes import daily_briefing
+
+        return daily_briefing._parse_stories_from_form(MultiDict(posted))
+
+    def test_it_is_left_out_and_the_next_ones_are_kept(self):
+        source = "11111111-1111-4111-8111-111111111111"
+        stories = self.parsed(story_1_title="", story_1_source_event_uuid="", story_1_content=" ",
+                              story_2_title="B", story_2_source_event_uuid=source,
+                              story_3_title="", story_3_source_event_uuid="", story_4_title="D")
+        self.assertEqual([(s["title"], s["source_event_uuid"]) for s in stories], [("B", source), ("D", "")])
+
+    def test_text_without_a_title_is_kept(self):
+        (story,) = self.parsed(story_1_title="", story_1_source_event_uuid="", story_1_content="Typed")
+        self.assertEqual(story["content"], "Typed")
+
+
 class BriefingEmailDetectionRules(unittest.TestCase):
     """The detection rules picked from Rulezet are saved with the briefing; the
     stakeholders reading the email are the ones who would deploy them."""

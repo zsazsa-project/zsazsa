@@ -286,13 +286,15 @@ _STORY_ORIGINS = ("ai", "ai-edited")
 
 
 def _parse_stories_from_form(form):
-    """Extract story dicts from a POST form with indexed story fields."""
+    """Extract story dicts from a POST form with indexed story fields. An empty
+    one is left out, and does not hide the ones after it."""
     stories = []
-    i = 1
-    while True:
+    i = 0
+    while f"story_{i + 1}_title" in form or f"story_{i + 1}_source_event_uuid" in form:
+        i += 1
         title = form.get(f"story_{i}_title", "").strip()
-        if not title and not form.get(f"story_{i}_source_event_uuid", "").strip():
-            break
+        if not any(form.get(f"story_{i}_{field}", "").strip() for field in ("title", "source_event_uuid", "content")):
+            continue
         drafted_by = form.get(f"story_{i}_drafted_by", "").strip()
         cti_eval_raw = form.get(f"story_{i}_cti_evaluation", "").strip()
         try:
@@ -318,7 +320,6 @@ def _parse_stories_from_form(form):
             "drafted_by": drafted_by if drafted_by in _STORY_ORIGINS else "",
             "correlation": form.get(f"story_{i}_correlation", "").strip(),
         })
-        i += 1
     return stories
 
 

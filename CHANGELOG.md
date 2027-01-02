@@ -57,6 +57,7 @@
 - An approved detection engineering request stays published in MISP when its status or draft rule changes.
 - Briefings and advisories the analyser drafts name the analyser as their creator.
 - The Products and Statistics pages say when MISP could not be searched, instead of showing no products.
+- Saving a daily briefing with an empty story no longer drops the stories after it, nor rejects their events.
 - An indicator feed answers 503 when MISP cannot be read and there is no cached copy.
 - A pending newsletter that was reviewed stays in the queue when none of its articles reached the scraper.
 - A scope tag set on an event from another MISP server publishes that event again.
