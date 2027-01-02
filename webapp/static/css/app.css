@@ -563,7 +563,7 @@ body {
 .topbar-right > .topbar-user, .topnav-right > .topbar-user { flex-shrink: 1; }
 
 .topbar-user {
-  font-size: 0.95rem;
+  font-size: .875rem;
   font-weight: 500;
   color: var(--text-primary);
   white-space: nowrap;
@@ -575,6 +575,19 @@ body {
 .topbar-user i {
   color: var(--text-muted);
 }
+
+/* Sized like a top-nav menu item. Only keyboard focus keeps the background:
+   after a click the link keeps focus while MISP opens in the other tab. */
+a.topbar-user {
+  padding: .5rem .75rem;
+  border-radius: 6px;
+  text-decoration: none;
+  transition: background .12s;
+}
+a.topbar-user:hover,
+a.topbar-user:focus-visible { background: var(--surface-hover); color: var(--text-primary); }
+a.topbar-user:hover i,
+a.topbar-user:focus-visible i { color: var(--text-primary); }
 
 /* ─── Top navigation (UiBeta) ───────────────────────────────────────────── */
 #topnav {

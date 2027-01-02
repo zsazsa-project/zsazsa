@@ -1524,6 +1524,8 @@ def refresh_indicator_stats() -> None:
             misp = PyMISP(s["url"], s["api_key"], s.get("verify_tls", True), False,
                           timeout=misp_store.HTTP_TIMEOUT)
             raw = misp.attributes_statistics("type", percentage=False)
+            if isinstance(raw, list) and not raw:  # MISP 3 answers an empty list when it holds no attributes
+                raw = {}
             if isinstance(raw, dict):
                 error = str(raw["errors"]) if "errors" in raw else ""
             else:

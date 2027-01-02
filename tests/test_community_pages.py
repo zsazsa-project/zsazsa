@@ -5,7 +5,8 @@ zsazsa users belong to it, links to those stakeholders, and only offers Remove
 for one nobody belongs to. Its banner counts the stakeholders without an
 organisation. The users page groups the users by when they were last seen,
 marks a user recorded under more than one address with the other ones, and
-links to MISP only for a user with a MISP id.
+links to MISP only for a user with a MISP id. The name in the top bar links to
+the account of whoever the MISP session says is signed in.
 
 MISP is patched; the database and log are temporary.
 
@@ -23,7 +24,7 @@ from bs4 import BeautifulSoup
 
 import config
 from core.db import row_connection
-from webapp import collection_cache, create_app, misp_store, org_store, sso_users
+from webapp import collection_cache, create_app, misp_session, misp_store, org_store, sso_users
 from webapp.routes import community
 
 ORG = "5c1eb4f8-bae5-45f5-a772-06d4a3f64c3e"
@@ -102,6 +103,27 @@ class Organisations(Pages):
         form = self.organisations().select_one("section.record-hero form")
         self.assertEqual(form["action"], "/community/organisations/sync-all")
         self.assertEqual(form["data-submit-confirm"], "Sync all local organisation details from MISP?")
+
+
+class TopBar(Pages):
+    def user_links(self, user):
+        with mock.patch.object(config, "MISP_WEBAPP_URL", "https://misp.test"), \
+             mock.patch.object(misp_session, "get_misp_user", return_value=user), \
+             mock.patch.object(misp_session, "keep_misp_session_alive"):
+            self.client.set_cookie("MISP-test", "session-id")
+            page = self.page("/community/users")
+        self.assertEqual(len(page.select(".topbar-user")), 2)
+        return {a["href"] for a in page.select("a.topbar-user")}
+
+    def test_the_user_name_opens_the_account_on_misp(self):
+        admin = {"id": "1", "email": "admin@example.org", "Role": {"perm_site_admin": True}}
+        analyst = {"id": 7, "email": "analyst@example.org", "Role": {"perm_site_admin": False}}
+        self.assertEqual(self.user_links(admin), {"https://misp.test/admin/users/view/1"})
+        self.assertEqual(self.user_links(analyst), {"https://misp.test/users/view/7"})
+
+    def test_no_link_without_a_session_user(self):
+        """The name shown then is the fallback, which is nobody's account on MISP."""
+        self.assertEqual(self.user_links(None), set())
 
 
 class Users(Pages):

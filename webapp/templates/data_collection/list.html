@@ -991,6 +991,12 @@
     } catch(e) {}
   }
 
+  function detachPreset() {
+    activePreset = null;
+    persistActivePreset();
+    renderActivePresetIndicator();
+  }
+
   function renderDropdown() {
     var el = document.getElementById('preset-dropdown-content');
     if (!el) return;
@@ -1038,9 +1044,7 @@
         list.splice(idx, 1);
         savePresets(list);
         if (removed && activePreset && activePreset.name === removed.name && isSameState(activePreset.state, removed.state)) {
-          activePreset = null;
-          persistActivePreset();
-          renderActivePresetIndicator();
+          detachPreset();
         }
         renderDropdown();
       });
@@ -1073,13 +1077,18 @@
     presetClearBtn.addEventListener('click', function(e) {
       e.preventDefault();
       e.stopPropagation();
-      activePreset = null;
-      persistActivePreset();
-      renderActivePresetIndicator();
+      detachPreset();
       /* Detaching a preset also drops the filters it applied, so the user is
          back to a clean slate without a separate "Clear" click. */
       if (typeof window.zsazsaClearAllFilters === 'function') window.zsazsaClearAllFilters();
     });
+  }
+
+  /* Clear lets go of the preset too. Otherwise it shows as modified and its
+     filters come back on the next visit. */
+  var clearFiltersBtn = document.getElementById('clear-filters-btn');
+  if (clearFiltersBtn) {
+    clearFiltersBtn.addEventListener('click', detachPreset);
   }
 
   try {

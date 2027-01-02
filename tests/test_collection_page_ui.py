@@ -339,6 +339,19 @@ class InTheBrowser(Page):
         self.shown().first.wait_for()
         self.assertEqual(self.shown().evaluate_all("rows => rows.map(r => r.dataset.uuid)"), [_event(901)["uuid"]])
 
+    def test_clear_lets_go_of_the_preset_too(self):
+        """The preset stayed, marked modified, and brought its filters back on the next visit."""
+        self.open()
+        self.page.evaluate("""sessionStorage.setItem('zsazsa_collection_active_preset',
+                                JSON.stringify({name: 'Mine', state: {q: 'event 12'}}))""")
+        self.open()
+        self.page.locator("#preset-active-indicator").wait_for()
+        self.page.locator("#clear-filters-btn").click()
+        self.assertFalse(self.page.locator("#preset-active-indicator").is_visible())
+        self.open()
+        self.assertEqual(self.page.locator("#search-input").input_value(), "")
+        self.assertFalse(self.page.locator("#preset-active-indicator").is_visible())
+
     def test_an_empty_cache_says_so(self):
         self.events = []
         self.page.goto(self.url)
