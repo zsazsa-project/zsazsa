@@ -1794,7 +1794,7 @@ def bulk_reject_excluded():
     excl_patterns = analyser_pipeline.daily_briefing_title_exclusions()
     if not excl_patterns:
         return jsonify({"ok": True, "rejected": 0, "dismissed": 0, "already_rejected": 0,
-                        "already_dismissed": 0, "errors": 0,
+                        "already_dismissed": 0, "not_rejected": [], "errors": 0,
                         "message": "No exclusion patterns configured."})
 
     data, err = _json_object()
@@ -1827,6 +1827,7 @@ def bulk_reject_excluded():
 
     source_cache: dict[str, tuple] = {}
     rejected = dismissed = errors = 0
+    not_rejected = []
 
     for ev in to_set_aside:
         src_id = ev.get("source_id") or _SCRAPER_SOURCE_ID
@@ -1853,13 +1854,15 @@ def bulk_reject_excluded():
                 elif changed:
                     dismissed += 1
                 continue
-            tagger.set_workflow_state(misp, event, "rejected")
+            if not tagger.set_workflow_state(misp, event, "rejected"):
+                raise RuntimeError("MISP refused the workflow state")
             rejected += 1
             audit.record("tag", "misp-event", entity_id=uuid, details=collection_cache.WORKFLOW_REJECTED_TAG)
             _refresh_cached_event(uuid, src_id, misp, context="bulk_reject_excluded")
         except Exception as exc:
             logger.warning("bulk_reject_excluded: failed to tag %s: %s", uuid, exc)
             errors += 1
+            not_rejected.append(uuid)
 
     parts = []
     if rejected:
@@ -1874,7 +1877,8 @@ def bulk_reject_excluded():
         parts.append(f"{errors} error(s)")
     return jsonify({"ok": True, "rejected": rejected, "dismissed": dismissed,
                     "already_rejected": already_rejected, "already_dismissed": already_dismissed,
-                    "errors": errors, "message": ", ".join(parts) or "No events changed"})
+                    "not_rejected": not_rejected, "errors": errors,
+                    "message": ", ".join(parts) or "No events changed"})
 
 
 _BULK_SUMMARISE_LIMIT = 10
@@ -1965,6 +1969,7 @@ def bulk_reject():
     # once per source rather than once per event.
     source_cache: dict[str, tuple] = {}
     rejected = already_rejected = dismissed = already_dismissed = errors = 0
+    set_aside = set()
 
     for ev in events:
         uuid = (ev.get("uuid") or "").strip()
@@ -1999,10 +2004,10 @@ def bulk_reject():
             changed, error = _apply_dismiss_tag(misp, event, source_id)
             if error:
                 errors += 1
-            elif changed:
-                dismissed += 1
             else:
-                already_dismissed += 1
+                set_aside.add(uuid)
+                dismissed += bool(changed)
+                already_dismissed += not changed
             continue
 
         currently_rejected = any(
@@ -2011,10 +2016,12 @@ def bulk_reject():
         )
         if currently_rejected:
             already_rejected += 1
+            set_aside.add(uuid)
             continue
 
         try:
-            tagger.set_workflow_state(misp, event, "rejected")
+            if not tagger.set_workflow_state(misp, event, "rejected"):
+                raise RuntimeError("MISP refused the workflow state")
             audit.record(
                 "reject", "misp-event", entity_id=uuid, entity_label=event.info or uuid,
                 details=f"applied {collection_cache.WORKFLOW_REJECTED_TAG}",
@@ -2024,6 +2031,7 @@ def bulk_reject():
                 row_mutator=lambda row: _force_workflow_tag(row, collection_cache.WORKFLOW_REJECTED_TAG),
             )
             rejected += 1
+            set_aside.add(uuid)
         except Exception as exc:
             logger.warning("bulk_reject: failed to reject %s: %s", uuid, exc)
             errors += 1
@@ -2041,6 +2049,8 @@ def bulk_reject():
         parts.append(f"{errors} error(s)")
     return jsonify({"ok": True, "rejected": rejected, "already_rejected": already_rejected,
                     "dismissed": dismissed, "already_dismissed": already_dismissed,
+                    "not_rejected": [ev["uuid"] for ev in events
+                                     if ev.get("uuid") and ev["uuid"].strip() not in set_aside],
                     "errors": errors, "message": ", ".join(parts) or "No events changed"})
 
 
@@ -2265,7 +2275,8 @@ def reject_event(uuid):
         })
 
     try:
-        tagger.set_workflow_state(misp, event, "rejected")
+        if not tagger.set_workflow_state(misp, event, "rejected"):
+            raise RuntimeError("MISP refused the workflow state")
         logger.info("reject_event: marked %s rejected (%s)", uuid, event_title)
         audit.record(
             "reject", "misp-event", entity_id=uuid, entity_label=event_title,

@@ -54,6 +54,12 @@ def _event(*tags):
     return event
 
 
+def _event_as(uuid):
+    event = _event(misp_store.TAG_MANUAL_ENTRY)
+    event.uuid = uuid
+    return event
+
+
 class _Page(unittest.TestCase):
     """The collection blueprint over a webapp MISP and a cache holding `cached`."""
 
@@ -271,6 +277,30 @@ class AnEventTheCollectionLists(_Page):
              mock.patch.object(data_collection.event_state, "reopen") as reopened:
             self.client.post(f"/collection/{UUID}/review-by-hand", json={"source": PARTNER["id"]})
         reopened.assert_called_once_with("partner", UUID)
+
+    def test_a_rejection_misp_refuses_is_an_error(self):
+        self.misp.tag.return_value = {"errors": (403, "refused")}
+        with self.assertLogs("analyser.tagger", "ERROR"):
+            reply = self.post("reject")
+        self.assertEqual(reply.status_code, 502)
+        data_collection.audit.record.assert_not_called()
+
+    def test_a_bulk_reject_names_what_misp_refused(self):
+        other = "0" + UUID[1:]
+        cached = [{"uuid": u, "source_id": MANUAL["id"], "info": "An event", "tags": []} for u in (UUID, other)]
+        self.misp.get_event.side_effect = lambda uuid, **_: _event_as(uuid)
+        self.misp.tag.side_effect = lambda event, *_a, **_k: {} if event.uuid == UUID else {"errors": (403, "no")}
+        for path, body in (("bulk-reject", {"events": [{"uuid": r["uuid"], "sourceId": r["source_id"]} for r in cached]}),
+                           ("bulk-reject-excluded", {})):
+            with self.subTest(path), \
+                 mock.patch.object(type(self), "cached", cached), \
+                 mock.patch.object(data_collection.collection_cache, "get_events", return_value=cached), \
+                 mock.patch.object(data_collection.analyser_pipeline, "daily_briefing_title_exclusions",
+                                   return_value=["An event"]), \
+                 mock.patch.object(data_collection.analyser_pipeline, "title_excluded", return_value=True), \
+                 self.assertLogs("analyser.tagger", "ERROR"):
+                data = self.client.post(f"/collection/{path}", json=body).get_json()
+                self.assertEqual((data["rejected"], data["errors"], data["not_rejected"]), (1, 1, [other]))
 
     def test_a_partner_event_is_dismissed_not_rejected(self):
         """Its workflow state belongs to the other server, as a bulk reject has it."""

@@ -49,14 +49,19 @@
 ### Fixed
 
 - A threat landscape report could be approved and published without a target audience.
+- Saving a daily briefing or threat actor profile from a form that was opened before someone else saved it no longer puts the older text and TLP back. The save is refused, and the form keeps what was typed, with a link to the newer version.
+- Drafting the stories of a briefing with AI, and changing a threat actor profile through the API, no longer undo what someone saved in the meantime, such as text that was removed or a stricter TLP. A story that was changed or removed while the AI wrote stays as it is, and a summary written from the earlier stories is not saved. The analyser does the same when it adds stories to today's briefing.
 - A Kraven Security story went to the scraper as a Substack redirect, so its event was credited to `substack.com` instead of the site of the article, and an article a feed had brought in already was collected again. zsazsa now follows the redirect and sends the article's own address.
 - The web search credited an article on a Substack, Blogspot, GitHub Pages or WordPress blog to the feed of the whole platform, if it had one. Each blog is now a site of its own, as in the scraper.
 - An alert, advisory or detection engineering request submitted for review when it is written, or from its edit page, is ongoing in MISP instead of staying a draft.
 - A published threat landscape report is marked complete in MISP, like the other products.
+- Saving an advisory with a feedback date ended in a server error when the save was refused, so the reason was never shown. The form comes back with the message and what you typed.
+- A campaign profile whose new title or analysis MISP refused, as it does for an event set to a sharing group in MISP, was left half changed. Its MISP event is now changed first, and when a later step fails the message says what was saved and what was not. Saving a profile that was left with two titles repairs it.
 - An approved detection engineering request stays published in MISP when its status or draft rule changes.
 - Briefings and advisories the analyser drafts name the analyser as their creator.
 - The Products and Statistics pages say when MISP could not be searched, instead of showing no products.
 - Two installations served under one address, each behind its own proxy prefix, keep separate sessions. Posting a form in one no longer fails with a 403 after visiting the other.
+- Saving a daily briefing with an empty story no longer drops the stories after it, nor rejects their events.
 - MISP 3 answers an empty list for the indicator statistics of an instance with no attributes, which is now read as no counts without a warning on every refresh.
 - An indicator feed answers 503 when MISP cannot be read and there is no cached copy.
 - A pending newsletter that was reviewed stays in the queue when none of its articles reached the scraper.
@@ -76,6 +81,7 @@
 - Installs on one Redis, such as MISP's own, no longer see and clear each other's background jobs. The Docker setup already kept a second install on the same host apart. Now installs on different hosts, and those without Docker, are too.
 - A misp-scraper the Docker setup configures gets a Redis channel of its own, so installs on one Redis do not fetch each other's articles.
 - On Data collection, "From threat report" on an event opens the report again.
+- Rejecting an event on Data collection, one or several together, no longer reports it as rejected when MISP refused the change.
 - A threat report whose PDF has a creation date that is no real day can be imported.
 - "Continue with AI" on a threat report no longer reads the stories already made into events.
 - An indicator lookup asked with a kind that is not text is refused as a bad request instead of failing with a server error.

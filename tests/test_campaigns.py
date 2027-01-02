@@ -101,7 +101,14 @@ def fake_misp():
         return {}
 
     def update_event(changed, event_id=None, **_):
-        find(event_id).info, find(event_id).analysis = changed.info, changed.analysis
+        """As MISP: what is sent is stored, and a sharing group needs its id with it."""
+        sent = changed["Event"] if isinstance(changed, dict) else changed.to_dict()
+        if str(sent.get("distribution")) == "4" and not int(sent.get("sharing_group_id") or 0):
+            return {"errors": (403, {"message": "Sharing group chosen as distribution, but none given."})}
+        stored = find(event_id or sent["id"])
+        for field in ("info", "analysis", "distribution", "sharing_group_id"):
+            if sent.get(field) is not None:
+                setattr(stored, field, sent[field] if field == "info" else int(sent[field]))
         return {}
 
     def add_attribute(ref, rows, **_):
@@ -852,6 +859,65 @@ class PageCase(CampaignCase):
             {"what": "element", "kind": "actor", "value": "Storm-0940", "tag": "", "source": 1, "quote": "by Storm-0940"},
             {"what": "moment", "start": "2026-09-01", "end": "", "text": "First seen", "source": 2, "quote": "on 1 September"}])
         return campaigns.change(uuid, {"executive_summary": "**Bold** <script>x</script>", "ai_sections": ["executive_summary"]}).uuid
+
+
+class TheTitle(PageCase):
+    """Changing the title of a campaign, shared with a sharing group or not."""
+
+    def setUp(self):
+        super().setUp()
+        self.uuid = self.campaign().uuid
+        self.stored = self.misp.events[self.uuid]
+        self.stored.distribution, self.stored.sharing_group_id = 4, 7
+
+    def record(self):
+        return next(o for o in self.stored.objects if o.name == campaigns.OBJECT)
+
+    def titles(self):
+        """The title of the MISP event and that of the profile in it."""
+        return self.stored.info, self.record().get_attributes_by_relation("title")[0].value
+
+    def save(self, **changes):
+        """The page after posting the profile form."""
+        reply = self.post(f"{self.uuid}/profile", {
+            "title": "ARTEX", "status": campaigns.STATUSES[0], "tlp": "green", "analysis": campaigns.ANALYSIS[0],
+            **changes}, follow_redirects=True)
+        self.assertEqual(reply.status_code, 200)
+        return " ".join(BeautifulSoup(reply.data, "html.parser").get_text(" ").split())
+
+    def test_a_shared_campaign_gets_a_new_title_and_stays_shared_as_it_was(self):
+        self.assertIn("CP-00041 saved.", self.save(title="Renamed", analysis=campaigns.ANALYSIS[1]))
+        self.assertEqual(self.titles(), ("[zsazsa:campaign] Renamed", "Renamed"))
+        self.assertEqual((self.stored.distribution, self.stored.sharing_group_id, self.stored.analysis), (4, 7, 1))
+
+    def test_a_change_of_title_does_not_say_who_it_is_shared_with(self):
+        """What was read may have been narrowed in MISP since: sending it back would undo that."""
+        for distribution in (1, 4):
+            self.stored.distribution = distribution
+            campaigns.change(self.uuid, {"title": f"Renamed {distribution}"})
+            sent = self.misp.update_event.call_args.args[0].to_dict()
+            self.assertFalse({"distribution", "sharing_group_id"} & set(sent), sent)
+
+    def test_a_title_misp_refuses_leaves_the_campaign_as_it_was(self):
+        self.misp.update_event.side_effect = lambda *_a, **_k: {"errors": (403, {"message": "no"})}
+        with self.assertLogs(routes.logger, "ERROR"):
+            page = self.save(title="Renamed", tlp="amber")
+        self.assertIn("Could not save the campaign: update the campaign profile", page)
+        self.assertEqual(self.titles(), ("[zsazsa:campaign] ARTEX", "ARTEX"))
+        self.assertIn("tlp:green", {t.name for t in self.stored.tags})
+
+    def test_a_later_step_misp_refuses_says_what_was_saved(self):
+        self.misp.update_object.side_effect = lambda *_a, **_k: {"errors": (403, {"message": "no"})}
+        with self.assertLogs(routes.logger, "ERROR"):
+            page = self.save(title="Renamed")
+        self.assertIn("Saved: the title and analysis of its MISP event. Not saved, or only in part: the fields of the "
+                      "profile, the TLP tag, the review state, the context tags, the report.", page)
+        self.assertEqual(self.titles(), ("[zsazsa:campaign] Renamed", "ARTEX"))
+
+    def test_saving_repairs_a_campaign_that_was_left_half_renamed(self):
+        self.record().get_attributes_by_relation("title")[0].value = "Renamed"
+        self.save(title="Renamed")
+        self.assertEqual(self.titles(), ("[zsazsa:campaign] Renamed", "Renamed"))
 
 
 class ThePages(PageCase):

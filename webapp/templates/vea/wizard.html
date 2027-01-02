@@ -456,7 +456,7 @@
         <div class="mb-3">
           <label class="form-label">Feedback deadline</label>
           <input type="date" name="feedback_deadline" class="form-control"
-            value="{{ vea.feedback_deadline.isoformat() if vea and vea.feedback_deadline else '' }}">
+            value="{{ vea.feedback_deadline if vea and vea.feedback_deadline else '' }}">
           <div class="form-text">If set, recipients are asked to return findings by this date.</div>
         </div>
 

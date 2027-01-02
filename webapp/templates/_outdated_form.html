@@ -1,0 +1,17 @@
+{# Shown on an edit form that was opened before someone else saved. It still
+   holds what the analyst typed, which would put the older text back. #}
+{% if outdated_url %}
+<div class="alert alert-warning" id="outdated-form" role="alert">
+  <i class="fas fa-triangle-exclamation me-1"></i>
+  <strong>Your changes were not saved.</strong>
+  {% if half_saved %}
+  What is stored is not what you opened. An earlier save from this form failed and may be stored in part,
+  or someone else saved in the meantime, and saving this one could undo that.
+  {% else %}
+  Someone saved a newer version after you opened this form, and saving this one would undo that.
+  {% endif %}
+  What you typed is still below.
+  <a href="{{ outdated_url }}" target="_blank" rel="noopener" class="alert-link">Open {{ "what is stored" if half_saved else "the newer version" }}</a>
+  in a new tab and make your changes there.
+</div>
+{% endif %}

@@ -2088,7 +2088,7 @@
         return;
       }
       showFeedback(data.message || 'Done.', 'success');
-      if (onDone) onDone(selected);
+      if (onDone) onDone(selected, data);
     })
     .catch(function(err) {
       btn.disabled = false;
@@ -2131,10 +2131,11 @@
         selectionRejectBtn,
         SCRIPT_ROOT + '/collection/bulk-reject',
         'Set the selected events aside?\n\nEvents on your own MISP get ' + REJECTED_TAG + ', which keeps them out of the analyser pipeline. Events from another MISP server get the local tag ' + DISMISSED_TAG + ' and stay hidden while "Ignore dismissed events" is on. To bring them back, change the workflow state or remove the tag directly in MISP.',
-        function(selected) {
+        function(selected, data) {
+          var left = data.not_rejected || [];
           selected.forEach(function(s) {
             var row = findEventRow(s.uuid, s.sourceId);
-            if (!row) return;
+            if (!row || left.indexOf(s.uuid) !== -1) return;
             if (row.dataset.sourceKind === 'misp') {
               markRowDismissed(row);
             } else {
