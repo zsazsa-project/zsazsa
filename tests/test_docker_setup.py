@@ -252,6 +252,44 @@ class SetupScript(unittest.TestCase):
         self.assertEqual(arguments[-2:], ['zsazsa:source="misp scraper"', "urls"])
         self.assertIn("misp-scraper is configured", (self.root / "done.txt").read_text())
 
+    def scraper_channel(self, config="", keep="no", copied="no"):
+        """The channel zsazsa is told to use, if any, and the one misp-scraper gets."""
+        scraper = self.root / "misp-scraper"
+        (scraper / "docker").mkdir(parents=True, exist_ok=True)
+        (scraper / "docker" / "Dockerfile").touch()
+        (scraper / "feedlist.json").write_text("[]")
+        (self.root / "docker" / ".env").write_text(f"SCRAPER_DIR={scraper}\n")
+        self.run_bash('source docker/setup.sh\ninit_answers\n'
+                      f'KEEP={keep} COPIED={copied} CFG_SCRAPER_REDIS_CHANNEL={config}\n'
+                      'SCRAPER_USED=yes SCR_URL=https://misp.example.org SCR_KEY=k\nask_scraper\n'
+                      "printf '%s\\0' ${SETTINGS[@]+\"${SETTINGS[@]}\"} > settings.bin\n"
+                      'copy_scraper_files() { cp "$1/scraper.py" written.py; }\ncheck_scraper_config() { :; }\n'
+                      'write_scraper_config\n', ["y", "", ""])
+        written = [line for line in (self.root / "written.py").read_text().splitlines() if line.startswith("redis_channel")]
+        self.assertEqual(len(written), 1)
+        return self.settings(), written[0].split('"')[1]
+
+    def test_a_scraper_set_up_here_listens_on_a_channel_of_its_own(self):
+        """On one channel, each install's scraper also fetched the articles of the other."""
+        channels = set()
+        for config, keep, copied in (("", "no", "no"), ("urls", "yes", "no"), ("urls:first", "no", "no"),
+                                     ("urls:first", "yes", "yes")):
+            with self.subTest(config=config, keep=keep, copied=copied):
+                settings, channel = self.scraper_channel(config, keep, copied)
+                self.assertRegex(channel, r"^urls:[0-9a-f]{16}$")
+                self.assertEqual(settings, [f"SCRAPER_REDIS_CHANNEL={channel}"])
+                channels.add(channel)
+        self.assertEqual(len(channels), 4)
+
+    def test_a_channel_already_chosen_is_given_to_the_scraper(self):
+        self.assertEqual(self.scraper_channel("team-a", keep="yes"), ([], "team-a"))
+
+    def test_a_kept_scraper_on_the_shared_channel_is_pointed_out(self):
+        output = self.run_bash('source docker/setup.sh\ninit_answers\n'
+                               'zpy() { printf "marker\\nurls\\n"; }\ndc() { echo True; }\n'
+                               'check_scraper_config\nprintf "%s\\n" "${NEXT[@]}"\n')
+        self.assertIn("shared channel 'urls'", output)
+
     def test_the_scraper_config_follows_the_tls_answer(self):
         scraper = self.root / "misp-scraper"
         scraper.mkdir()
@@ -511,6 +549,7 @@ class ComposeYaml(unittest.TestCase):
         for path in sorted((ROOT / "docker").glob("docker-compose*.yml")):
             with self.subTest(path=path.name):
                 self.assertIn("webapp", yaml.load(path.read_text(), Loader)["services"])
+
 
 
 def _compose_available():

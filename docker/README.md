@@ -34,6 +34,13 @@ The containers are described in `docker-compose.yml`. For a Redis on this host's
 
 You can also write `.env` yourself from `env.example` and start zsazsa with `docker compose up -d`, from the `docker` folder.
 
+Installs that use the same MISP share its Redis, so each has names of its own there:
+
+- The background jobs, with the titles of the reports they work on, are under `JOB_REDIS_KEY` followed by a code made from the install's own `SECRET_KEY`. A configuration copied from another install has the same `SECRET_KEY`: give it one of its own.
+- `SCRAPER_REDIS_CHANNEL` carries the articles for misp-scraper. A misp-scraper configuration the setup writes gets its own channel. A kept or imported one, or a scraper elsewhere, stays on the channel it has, `urls` by default, and then fetches the articles of every install that uses that channel. Give the scraper (`redis_channel`) and zsazsa the same new name to separate them.
+
+These names keep installs apart, they do not protect them: whoever has the Redis password can read everything in it.
+
 ## Reaching zsazsa
 
 Analysts open zsazsa under MISP's own address, as `https://your-misp/zsazsa/`. That needs a proxy rule on MISP's web server, and single sign-on only works that way, because the browser sends MISP's session cookie only to MISP's address. The setup offers to add the rule for you: to MISP's Apache virtual host (after making a backup, with sudo if the file needs it), or to misp-docker's nginx. For misp-docker the rule is in `docker/misp-docker/`, and MISP's nginx applies it again on every start. When the rule could not be added, the setup says why under "Not done" and ends with an error (exit code 1). If MISP runs on another host, add it there yourself; [Serving zsazsa under MISP's address](../INSTALL.md#serving-zsazsa-under-misps-address) in INSTALL.md has the lines.

@@ -72,6 +72,7 @@
 - Resend on a daily briefing is disabled for users without publish rights, as on the other products.
 - Running the Docker setup again applies a changed answer at once. The containers kept running with the old configuration until they were restarted.
 - Installs on one Redis, such as MISP's own, no longer see and clear each other's background jobs. The Docker setup already kept a second install on the same host apart. Now installs on different hosts, and those without Docker, are too.
+- A misp-scraper the Docker setup configures gets a Redis channel of its own, so installs on one Redis do not fetch each other's articles.
 - On Data collection, "From threat report" on an event opens the report again.
 - A threat report whose PDF has a creation date that is no real day can be imported.
 - "Continue with AI" on a threat report no longer reads the stories already made into events.

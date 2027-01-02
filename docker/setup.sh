@@ -210,7 +210,7 @@ read_config() {
     for key in MISP_WEBAPP_URL MISP_WEBAPP_KEY MISP_WEBAPP_VERIFYCERT MISP_URL MISP_KEY MISP_VERIFYCERT \
                MISP_SCRAPER_ENABLED MISP_SESSION_REDIS_HOST MISP_SESSION_REDIS_PORT MISP_SESSION_REDIS_PASSWORD \
                MISP_SESSION_REDIRECT_TO_LOGIN MISP_SESSION_COOKIE_NAME SCRAPER_REDIS_HOST SCRAPER_REDIS_PORT \
-               SCRAPER_REDIS_PASSWORD JOB_REDIS_HOST JOB_REDIS_PORT; do
+               SCRAPER_REDIS_PASSWORD SCRAPER_REDIS_CHANNEL JOB_REDIS_HOST JOB_REDIS_PORT; do
         printf -v "CFG_$key" '%s' "$(config_value "$key" "$f")"
     done
     # The example has placeholders where a real install has its own values.
@@ -267,7 +267,7 @@ derive_network() {
 }
 
 init_answers() {
-    PROJECT="" SETTINGS=()
+    PROJECT="" COPIED=no SETTINGS=()
     CONFIG_SRC="" IMPORT="" KEEP=no
     MISP_WHERE=1 MISP_URL="" MISP_KEY="" VERIFY="" ASKED_MISP=no
     NETWORK=bridge MISP_NETWORK="" MISP_DOCKER_DIR=""
@@ -276,7 +276,8 @@ init_answers() {
     SCRAPER_USED="" SCR_URL="" SCR_KEY="" SCR_VERIFY=""
     SCR_REDIS_HOST="" SCR_REDIS_PORT="" SCR_REDIS_PASSWORD=""
     SCHEDULE=no SCRAPER=no SCRAPER_DIR="" SCRAPER_CLONE=no SCRAPER_CONFIG=""
-    SCRAPER_MISP_URL="" SCRAPER_MISP_KEY="" SCRAPER_MISP_VERIFY=""
+    SCRAPER_MISP_URL="" SCRAPER_MISP_KEY="" SCRAPER_MISP_VERIFY="" SCRAPER_CHANNEL=""
+    CFG_SCRAPER_REDIS_CHANNEL=""
     PROXY=no VHOST="" BIND=127.0.0.1 PORT=5000 TARGET=""
 }
 
@@ -306,6 +307,7 @@ ask_project() {
         other=$(docker ps -a --filter "label=com.docker.compose.project=$PROJECT" \
             --format '{{.Label "com.docker.compose.project.working_dir"}}' 2> /dev/null | awk 'NR == 1' || true)
         [[ -d "$other" && ! "$other" -ef "$DIR" ]] || break
+        COPIED=yes
         warn "The project name $PROJECT is already used in $other."
         PROJECT=$(ask_project_name) || exit 1
     done
@@ -581,6 +583,12 @@ ask_scraper() {
         SCRAPER_MISP_VERIFY="${SCR_VERIFY:-True}"
         [[ -n "$SCRAPER_MISP_URL" ]] || SCRAPER_MISP_URL=$(ask_required "MISP URL for the scraper")
         [[ -n "$SCRAPER_MISP_KEY" ]] || SCRAPER_MISP_KEY=$(ask_secret_required "API key for the scraper")
+        # On a shared channel, the scraper of every install on this Redis fetches the articles of all.
+        SCRAPER_CHANNEL="$CFG_SCRAPER_REDIS_CHANNEL"
+        if [[ "$KEEP" == no || "$COPIED" == yes || -z "$SCRAPER_CHANNEL" || "$SCRAPER_CHANNEL" == urls ]]; then
+            SCRAPER_CHANNEL="urls:$(random_hex 8)"
+            SETTINGS+=("SCRAPER_REDIS_CHANNEL=$SCRAPER_CHANNEL")
+        fi
     fi
 }
 
@@ -811,6 +819,8 @@ write_docker_config() {
     fi
 }
 
+random_hex() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
+
 # misp-scraper's configuration: kept, imported, or scraper.py.zsazsa with its MISP and a Flask secret filled in.
 write_scraper_config() {
     local staging
@@ -820,9 +830,10 @@ write_scraper_config() {
             cp "$SCRAPER_CONFIG" "$staging/scraper.py"
         else
             # Each install its own Flask secret, never one from a template.
-            S=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n') \
+            S=$(random_hex 32) C="$SCRAPER_CHANNEL" \
             U="$SCRAPER_MISP_URL" K="$SCRAPER_MISP_KEY" V="$SCRAPER_MISP_VERIFY" awk '
                 /^flask_secret_key = / { print "flask_secret_key = \"" ENVIRON["S"] "\""; next }
+                /^redis_channel = / { print "redis_channel = \"" ENVIRON["C"] "\""; next }
                 /^misp_url = / { print "misp_url = \"" ENVIRON["U"] "\""; next }
                 /^misp_key = / { print "misp_key = \"" ENVIRON["K"] "\""; next }
                 /^misp_verifycert = / { print "misp_verifycert = " ENVIRON["V"]; next }
@@ -853,6 +864,9 @@ check_scraper_config() {
         "$marker" "$channel" < /dev/null 2> /dev/null | tail -1)
     if [[ "$matches" == True ]]; then
         did "misp-scraper is configured: events tagged $marker, channel '$channel'."
+        if [[ "$channel" == urls ]]; then
+            next "misp-scraper listens on the shared channel 'urls': another zsazsa on this Redis has its articles fetched here too. For a channel of its own, run setup again without keeping the scraper config."
+        fi
     else
         next "Make misp-scraper tag its events $marker (misp_scraper_tags_local) and listen on '$channel' (redis_channel), in docker/volumes/scraper-config/scraper.py."
     fi
