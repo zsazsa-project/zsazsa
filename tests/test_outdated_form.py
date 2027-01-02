@@ -126,6 +126,33 @@ class ABriefing(Forms, Briefings):
         self.assertEqual(form["title"], ["Mine"])
         self.assertEqual(self.post(uuid, form).status_code, 302)
 
+    def test_a_save_that_may_be_half_stored_does_not_blame_someone_else(self):
+        """MISP went away while it was saving, and was still gone when the error
+        was shown: what is stored can be the analyst's own, or someone else's."""
+        uuid = self.briefing(story("One", "Text"), notes="Named source")
+        form = self.open(uuid)
+        stored = misp_store.get_briefing(uuid)
+        with mock.patch.object(misp_store, "_replace_reports", side_effect=ConnectionError("gone")), \
+             mock.patch.object(misp_store, "get_briefing", side_effect=[stored, ConnectionError("gone")]):
+            form = self.fields_of(self.post(uuid, form, title="Mine"))
+        for meanwhile in (lambda: None, lambda: self.save(uuid, notes="")):
+            meanwhile()
+            reply = self.post(uuid, form)
+            form = self.assertRefused(reply, title="Mine")
+            alert = BeautifulSoup(reply.get_data(as_text=True), "html.parser").select_one("#outdated-form").text
+            self.assertIn("earlier save from this form", alert)
+            self.assertIn("or someone else", alert)
+        self.assertEqual(misp_store.get_briefing(uuid).notes, "")
+
+    def test_a_save_misp_took_nothing_of_can_be_done_again(self):
+        uuid = self.briefing(story("One", "Text"))
+        form = self.open(uuid)
+        stored = misp_store.get_briefing(uuid)
+        with mock.patch.object(misp_store, "_sync_object_attributes", side_effect=ConnectionError("gone")), \
+             mock.patch.object(misp_store, "get_briefing", side_effect=[stored, ConnectionError("gone")]):
+            form = self.fields_of(self.post(uuid, form, title="Mine"))
+        self.assertEqual(self.post(uuid, form).status_code, 302)
+
 
 class AThreatActorProfile(Forms, Products):
     path = "/products/threat-actor-profile"
@@ -158,6 +185,17 @@ class AThreatActorProfile(Forms, Products):
         self.assertEqual(reply.status_code, 200)
         self.assertEqual(self.post(self.uuid, self.fields_of(reply)).status_code, 302)
         self.assertEqual(misp_store.get_threat_actor_profile(self.uuid).title, "Mine")
+
+    def test_a_save_that_may_be_half_stored_does_not_blame_someone_else(self):
+        form = self.open(self.uuid)
+        stored = misp_store.get_threat_actor_profile(self.uuid)
+        with mock.patch.object(misp_store, "_sync_tlp_tag", side_effect=ConnectionError("gone")), \
+             mock.patch.object(misp_store, "get_threat_actor_profile", side_effect=[stored, ConnectionError("gone")]):
+            form = self.fields_of(self.post(self.uuid, form, title="Mine"))
+        form = self.fields_of(self.post(self.uuid, form, title=""))
+        reply = self.post(self.uuid, form, title="Mine")
+        self.assertRefused(reply, title="Mine")
+        self.assertIn("earlier save from this form", reply.get_data(as_text=True))
 
 
 if __name__ == "__main__":

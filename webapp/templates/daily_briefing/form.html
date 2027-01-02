@@ -84,6 +84,7 @@
 <form method="post" action="{{ form_action }}" id="compose-form"
       {% if not ai_job %}data-unsaved-warning{% endif %}{% if starts_unsaved %} data-unsaved-initially{% endif %}>
 <input type="hidden" name="opened" value="{{ opened }}">
+{% if half_saved %}<input type="hidden" name="half_saved" value="true">{% endif %}
 
 {% if ai_job %}
   {# The job writes to the stored briefing, so the boxes below are read-only

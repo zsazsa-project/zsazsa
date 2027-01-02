@@ -2827,18 +2827,19 @@ def _form_digest(values) -> str:
     return hashlib.sha256(json.dumps(values, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def digest_to_retry(opened, product, read, digest):
-    """The digest for a form whose save failed. MISP may have stored a part of
-    it, which is not someone else's change, so the form can be saved again. A
-    form that was out of date already, as ``product`` was read before, stays so."""
+def digest_to_retry(opened, half_saved, product, read, digest):
+    """The digest for a form whose save failed, and whether MISP may hold a part
+    of that save that could not be read. That part is not someone else's change,
+    so with the digest of it the form can be saved again. A form that was out of
+    date already, as ``product`` was read before, stays so, and ``half_saved``."""
     if digest(product) != opened:
-        return opened
+        return opened, half_saved
     try:
         now = read(product.uuid)
     except Exception:
         logger.warning("Could not read %s again after a failed save", product.uuid, exc_info=True)
-        return opened
-    return digest(now) if now else opened
+        now = None
+    return (digest(now), False) if now else (opened, True)
 
 
 # A profile is read and written back in several MISP calls, as a briefing is.

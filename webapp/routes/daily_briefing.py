@@ -56,6 +56,7 @@ def _render_briefing_form(
     starts_unsaved=False,
     briefing_uuid: str = "",
     opened: str = "",
+    half_saved: bool = False,
     outdated_url: str = "",
 ):
     is_edit = mode == "edit"
@@ -146,6 +147,7 @@ def _render_briefing_form(
         briefing_created_at=created_at,
         starts_unsaved=starts_unsaved,
         opened=opened,
+        half_saved=half_saved,
         outdated_url=outdated_url,
     )
 
@@ -702,7 +704,7 @@ def edit(id):
             "stories": stories,
             **_parse_briefing_scope_from_form(request.form),
         }
-        opened = request.form.get("opened", "")
+        opened, half_saved = request.form.get("opened", ""), request.form.get("half_saved") == "true"
         try:
             misp_store.update_briefing(id, data, expected_state=briefing.review_state, opened=opened)
             audit.record("update", "daily-briefing", entity_id=id,
@@ -713,13 +715,14 @@ def edit(id):
                 return redirect(url_for("daily_briefing.edit", id=id))
             return redirect(url_for("daily_briefing.detail", id=id))
         except misp_store.ProductChanged:
-            return _render_edit_form(briefing, data, opened, starts_unsaved=True,
+            return _render_edit_form(briefing, data, opened, starts_unsaved=True, half_saved=half_saved,
                                      outdated_url=url_for("daily_briefing.edit", id=id)), 409
         except Exception as exc:
             logger.exception("Could not update briefing %s", id)
             flash(f"Could not update briefing: {exc}", "warning")
-            opened = misp_store.digest_to_retry(opened, briefing, misp_store.get_briefing, misp_store.briefing_digest)
-            return _render_edit_form(briefing, data, opened, starts_unsaved=True)
+            opened, half_saved = misp_store.digest_to_retry(
+                opened, half_saved, briefing, misp_store.get_briefing, misp_store.briefing_digest)
+            return _render_edit_form(briefing, data, opened, starts_unsaved=True, half_saved=half_saved)
     return _render_edit_form(briefing, vars(briefing), misp_store.briefing_digest(briefing))
 
 

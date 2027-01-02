@@ -71,12 +71,14 @@ def _linked_feeds(tap):
     return [f for f in (misp_store.get_indicator_feed(u) for u in tap.indicator_feeds) if f]
 
 
-def _form_context(tap=None, opened="", outdated_url=""):
+def _form_context(tap=None, opened="", half_saved=False, outdated_url=""):
     """What the form page needs. ``opened`` is the digest of the profile the
-    values on the form were based on, ``outdated_url`` where the newer one is."""
+    values on the form were based on, ``half_saved`` whether MISP may hold a part
+    of an earlier save, ``outdated_url`` where the newer one is."""
     return {
         "tap": tap,
         "opened": opened,
+        "half_saved": half_saved,
         "outdated_url": outdated_url,
         "audiences": misp_store.FIA_AUDIENCES,
         "tlp_levels": TLP_LEVELS,
@@ -275,26 +277,26 @@ def edit(id):
         return redirect(url_for("threat_actor_profile.detail", id=id))
     if request.method == "POST":
         data = _form_data(request.form, tap_id=tap.tap_id)
-        opened = request.form.get("opened", "")
+        opened, half_saved = request.form.get("opened", ""), request.form.get("half_saved") == "true"
         errors = misp_store.tap_field_errors(data)
         if errors:
             for e in errors:
                 flash(e, "warning")
             return render_template("threat_actor_profile/form.html",
-                                   **_form_context(tap, opened), form_values=data)
+                                   **_form_context(tap, opened, half_saved), form_values=data)
         try:
             misp_store.update_threat_actor_profile(id, data, opened=opened)
         except misp_store.ProductChanged:
             newer = url_for("threat_actor_profile.edit", id=id)
             return render_template("threat_actor_profile/form.html",
-                                   **_form_context(tap, opened, newer), form_values=data), 409
+                                   **_form_context(tap, opened, half_saved, newer), form_values=data), 409
         except Exception as exc:
             logger.exception("Could not update threat actor profile %s", id)
             flash(f"Could not update the profile: {exc}", "warning")
-            opened = misp_store.digest_to_retry(opened, tap, misp_store.get_threat_actor_profile,
-                                                misp_store.threat_actor_profile_digest)
+            opened, half_saved = misp_store.digest_to_retry(
+                opened, half_saved, tap, misp_store.get_threat_actor_profile, misp_store.threat_actor_profile_digest)
             return render_template("threat_actor_profile/form.html",
-                                   **_form_context(tap, opened), form_values=data)
+                                   **_form_context(tap, opened, half_saved), form_values=data)
         audit.record("update", "threat-actor-profile", entity_id=id, entity_label=tap.tap_id)
         flash(f"{tap.tap_id} updated.", "success")
         return redirect(url_for("threat_actor_profile.detail", id=id))
