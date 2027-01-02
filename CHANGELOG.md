@@ -31,6 +31,7 @@
 - A web search collection source: Claude searches the web for recent articles about your focus points and requirements that the scraper's feeds missed, and sends them to the scraper. It is under Collection sources and needs an Anthropic API key.
 - Web sources under Collection sources: sites zsazsa reads in a format of their own, each switched on and given a reliability on its own row. The first is Belgian Cyber Watch, whose JSON feed `run_web_sources.py` reads to send each new article to the scraper, with the tags of each item. An article the scraper already has gets the web source tags from zsazsa, and a list of domains to leave out applies to all web sources.
 - A second web source, CTO at NCSC, the weekly summary of the NCSC's CTO. Each story in a post goes to the scraper on its own, tagged with its section (#97).
+- The user name at the top right opens your account on MISP.
 
 ### Changed
 
@@ -93,6 +94,7 @@
 - Raising a stakeholder's TLP clearance requires MISP's publish right, on the stakeholder form, through the API and through the MCP server, as setting automated delivery already did.
 - The MCP server refuses a host name in `ZSAZSA_BIND`. It does not check the certificate of the web application on its own host, so the analyst's key must not go to a name that could resolve to another machine.
 - The response to an RFI goes only to an owner cleared for the strictest TLP of its output formats. It used to be the TLP of the first one.
+- Pillow is updated to 13.1.0, for the ImageMath advisory against 13.0.0 (GHSA-rr9w-vmjp-9cg9). zsazsa does not use ImageMath.
 
 ### Upgrading
 
