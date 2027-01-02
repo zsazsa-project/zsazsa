@@ -6,6 +6,7 @@ import secrets
 from pathlib import Path
 
 from flask import Flask, abort, g, redirect, request, session, jsonify, render_template, url_for
+from flask.sessions import SecureCookieSessionInterface
 from markupsafe import Markup
 from pymisp.exceptions import PyMISPError
 from requests.exceptions import RequestException
@@ -45,8 +46,19 @@ def _setup_file_logging():
     logging.getLogger("werkzeug").setLevel(logging.WARNING)
 
 
+class _PrefixSessionInterface(SecureCookieSessionInterface):
+    """Scope the session cookie to the path the installation is served under.
+
+    Two installations behind one address would otherwise share one cookie
+    with Path=/ and overwrite each other's CSRF token."""
+
+    def get_cookie_path(self, app):
+        return request.script_root or super().get_cookie_path(app)
+
+
 def create_app():
     app = Flask(__name__)
+    app.session_interface = _PrefixSessionInterface()
 
     secret_key = os.environ.get("SECRET_KEY") or getattr(config, "SECRET_KEY", None)
     if not secret_key:

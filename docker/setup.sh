@@ -59,6 +59,9 @@ DONE=()
 NEXT=()
 did() { DONE+=("$1"); }
 next() { NEXT+=("$1"); }
+# What was asked for and did not work: the script then ends with an error.
+PROBLEMS=()
+problem() { PROBLEMS+=("$1"); fail "$1"; }
 
 TMP_CONFIG=""
 # The arguments for configure.py, keys included, readable by this user only.
@@ -207,7 +210,7 @@ read_config() {
     for key in MISP_WEBAPP_URL MISP_WEBAPP_KEY MISP_WEBAPP_VERIFYCERT MISP_URL MISP_KEY MISP_VERIFYCERT \
                MISP_SCRAPER_ENABLED MISP_SESSION_REDIS_HOST MISP_SESSION_REDIS_PORT MISP_SESSION_REDIS_PASSWORD \
                MISP_SESSION_REDIRECT_TO_LOGIN MISP_SESSION_COOKIE_NAME SCRAPER_REDIS_HOST SCRAPER_REDIS_PORT \
-               SCRAPER_REDIS_PASSWORD JOB_REDIS_HOST JOB_REDIS_PORT; do
+               SCRAPER_REDIS_PASSWORD SCRAPER_REDIS_CHANNEL JOB_REDIS_HOST JOB_REDIS_PORT; do
         printf -v "CFG_$key" '%s' "$(config_value "$key" "$f")"
     done
     # The example has placeholders where a real install has its own values.
@@ -264,7 +267,7 @@ derive_network() {
 }
 
 init_answers() {
-    PROJECT="" SETTINGS=()
+    PROJECT="" COPIED=no SETTINGS=()
     CONFIG_SRC="" IMPORT="" KEEP=no
     MISP_WHERE=1 MISP_URL="" MISP_KEY="" VERIFY="" ASKED_MISP=no
     NETWORK=bridge MISP_NETWORK="" MISP_DOCKER_DIR=""
@@ -273,27 +276,40 @@ init_answers() {
     SCRAPER_USED="" SCR_URL="" SCR_KEY="" SCR_VERIFY=""
     SCR_REDIS_HOST="" SCR_REDIS_PORT="" SCR_REDIS_PASSWORD=""
     SCHEDULE=no SCRAPER=no SCRAPER_DIR="" SCRAPER_CLONE=no SCRAPER_CONFIG=""
-    SCRAPER_MISP_URL="" SCRAPER_MISP_KEY="" SCRAPER_MISP_VERIFY=""
+    SCRAPER_MISP_URL="" SCRAPER_MISP_KEY="" SCRAPER_MISP_VERIFY="" SCRAPER_CHANNEL=""
+    CFG_SCRAPER_REDIS_CHANNEL=""
     PROXY=no VHOST="" BIND=127.0.0.1 PORT=5000 TARGET=""
 }
 
 # ── Questions: a second zsazsa on this host ───────────────────────────────────
+
+ask_project_name() {
+    local name
+    while true; do
+        name=$(ask_required "Project name for this zsazsa") || exit 1
+        [[ "$name" =~ ^[a-z0-9][a-z0-9_-]*$ ]] && break
+        warn "Use lower case letters, digits, - and _." >&2
+    done
+    echo "$name"
+}
 
 # Compose would replace the containers of another checkout with the same project name.
 ask_project() {
     local other
     PROJECT=$(config_value COMPOSE_PROJECT_NAME "$ENV_FILE")
     PROJECT="${PROJECT:-zsazsa}"
+    # It becomes a path, a network name and a file name below: only safe characters.
+    if [[ ! "$PROJECT" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
+        warn "The project name '$PROJECT' is not usable."
+        PROJECT=$(ask_project_name) || exit 1
+    fi
     while true; do
         other=$(docker ps -a --filter "label=com.docker.compose.project=$PROJECT" \
             --format '{{.Label "com.docker.compose.project.working_dir"}}' 2> /dev/null | awk 'NR == 1' || true)
         [[ -d "$other" && ! "$other" -ef "$DIR" ]] || break
+        COPIED=yes
         warn "The project name $PROJECT is already used in $other."
-        while true; do
-            PROJECT=$(ask_required "Project name for this zsazsa") || exit 1
-            [[ "$PROJECT" =~ ^[a-z0-9][a-z0-9_-]*$ ]] && break
-            warn "Use lower case letters, digits, - and _."
-        done
+        PROJECT=$(ask_project_name) || exit 1
     done
     # Both can use one Redis, and each lists only its own background jobs.
     [[ "$PROJECT" == zsazsa ]] || SETTINGS+=("JOB_REDIS_KEY=$PROJECT:jobs")
@@ -472,7 +488,7 @@ ask_listen() {
     TARGET="$target_host:$PORT"
 
     echo
-    hint "MISP's web server has to proxy /zsazsa to zsazsa ($TARGET). That is how analysts"
+    hint "MISP's web server has to proxy /$(proxy_path) to zsazsa ($TARGET). That is how analysts"
     hint "reach it under MISP's address, and single sign-on needs it."
     # misp-core's nginx can only proxy to a zsazsa on its network.
     local can_proxy=no
@@ -484,7 +500,11 @@ ask_listen() {
     fi
     local proxy_default=N
     [[ "$SSO" == True ]] && proxy_default=Y
-    yes_no "Set up the /zsazsa proxy now?" "$proxy_default" && PROXY=yes
+    if [[ "$MISP_WHERE" == 3 ]]; then
+        hint "In misp-docker with a misp-nginx container, this adds zsazsa-nginx/ and docker-compose.override.yml"
+        hint "to misp-docker's folder and recreates misp-nginx once: MISP is briefly unavailable."
+    fi
+    yes_no "Set up the /$(proxy_path) proxy now?" "$proxy_default" && PROXY=yes
     if [[ "$PROXY" == yes && "$MISP_WHERE" == 1 ]]; then
         VHOST=$(ask "Apache config file of MISP (empty to skip)" \
             "$(grep -lE '<VirtualHost[^>]*:443>' /etc/apache2/sites-enabled/* 2> /dev/null | head -1 || true)")
@@ -563,6 +583,12 @@ ask_scraper() {
         SCRAPER_MISP_VERIFY="${SCR_VERIFY:-True}"
         [[ -n "$SCRAPER_MISP_URL" ]] || SCRAPER_MISP_URL=$(ask_required "MISP URL for the scraper")
         [[ -n "$SCRAPER_MISP_KEY" ]] || SCRAPER_MISP_KEY=$(ask_secret_required "API key for the scraper")
+        # On a shared channel, the scraper of every install on this Redis fetches the articles of all.
+        SCRAPER_CHANNEL="$CFG_SCRAPER_REDIS_CHANNEL"
+        if [[ "$KEEP" == no || "$COPIED" == yes || -z "$SCRAPER_CHANNEL" || "$SCRAPER_CHANNEL" == urls ]]; then
+            SCRAPER_CHANNEL="urls:$(random_hex 8)"
+            SETTINGS+=("SCRAPER_REDIS_CHANNEL=$SCRAPER_CHANNEL")
+        fi
     fi
 }
 
@@ -585,7 +611,7 @@ confirm_plan() {
         proxy="by hand, in Apache"
         [[ -z "$VHOST" ]] || proxy="added to $VHOST"
     elif [[ "$PROXY" == yes ]]; then
-        proxy="added to misp-core's nginx"
+        proxy="added to misp-docker's nginx"
     fi
     [[ "$SCHEDULE" == yes ]] && services+=", analyser, imap-collector, web-search, web-sources"
     [[ "$SCRAPER" == yes ]] && services+=", misp-scraper"
@@ -679,8 +705,8 @@ overview() {
     local line
     for line in "${DONE[@]}"; do printf '  %s✓%s %s\n' "$G" "$N" "$line"; done
     echo
-    if [[ "$PROXY" == yes ]]; then
-        say "Open zsazsa at ${MISP_URL%/}/zsazsa/, or at http://$TARGET/ on this host."
+    if [[ "$PROXY" == yes && ${#PROBLEMS[@]} == 0 ]]; then
+        say "Open zsazsa at ${MISP_URL%/}/$(proxy_path)/, or at http://$TARGET/ on this host."
     else
         say "zsazsa answers at http://$TARGET/ on this host."
     fi
@@ -692,6 +718,10 @@ overview() {
     next "Finish the setup in zsazsa's setup wizard (Settings, Setup wizard, or /config/setup)."
     printf '\n  %sStill to do%s\n' "$B" "$N"
     for line in "${NEXT[@]}"; do printf '  %s!%s %s\n' "$Y" "$N" "$line"; done
+    if (( ${#PROBLEMS[@]} )); then
+        printf '\n  %sNot done%s\n' "$B" "$N"
+        for line in "${PROBLEMS[@]}"; do printf '  %s✗%s %s\n' "$R" "$N" "$line"; done
+    fi
     echo
 }
 
@@ -760,7 +790,8 @@ docker_apply() {
             -c 'chown -R 1000:1000 /app/config /app/data /app/zsazsaprompts /app/zsazsatemplates' < /dev/null
     if [[ "$SCRAPER" == yes ]]; then write_scraper_config; fi
 
-    step "Starting the containers" dc up -d < /dev/null
+    # Recreated, because they read the configuration only when they start.
+    step "Starting the containers" dc up -d --force-recreate < /dev/null
     did "Started: $(dc ps --format '{{.Service}}' | tr '\n' ',' | sed 's/,$//; s/,/, /g')."
 }
 
@@ -788,6 +819,8 @@ write_docker_config() {
     fi
 }
 
+random_hex() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
+
 # misp-scraper's configuration: kept, imported, or scraper.py.zsazsa with its MISP and a Flask secret filled in.
 write_scraper_config() {
     local staging
@@ -797,9 +830,10 @@ write_scraper_config() {
             cp "$SCRAPER_CONFIG" "$staging/scraper.py"
         else
             # Each install its own Flask secret, never one from a template.
-            S=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n') \
+            S=$(random_hex 32) C="$SCRAPER_CHANNEL" \
             U="$SCRAPER_MISP_URL" K="$SCRAPER_MISP_KEY" V="$SCRAPER_MISP_VERIFY" awk '
                 /^flask_secret_key = / { print "flask_secret_key = \"" ENVIRON["S"] "\""; next }
+                /^redis_channel = / { print "redis_channel = \"" ENVIRON["C"] "\""; next }
                 /^misp_url = / { print "misp_url = \"" ENVIRON["U"] "\""; next }
                 /^misp_key = / { print "misp_key = \"" ENVIRON["K"] "\""; next }
                 /^misp_verifycert = / { print "misp_verifycert = " ENVIRON["V"]; next }
@@ -830,31 +864,160 @@ check_scraper_config() {
         "$marker" "$channel" < /dev/null 2> /dev/null | tail -1)
     if [[ "$matches" == True ]]; then
         did "misp-scraper is configured: events tagged $marker, channel '$channel'."
+        if [[ "$channel" == urls ]]; then
+            next "misp-scraper listens on the shared channel 'urls': another zsazsa on this Redis has its articles fetched here too. For a channel of its own, run setup again without keeping the scraper config."
+        fi
     else
         next "Make misp-scraper tag its events $marker (misp_scraper_tags_local) and listen on '$channel' (redis_channel), in docker/volumes/scraper-config/scraper.py."
     fi
 }
 
-# The /zsazsa proxy in misp-core's nginx, installed through the container (its data folder is root's).
+# The path under MISP's address. In misp-docker it is the project name, so a second
+# zsazsa on the same MISP gets a path and a network name of its own.
+proxy_path() {
+    if [[ "$MISP_WHERE" == 3 ]]; then echo "$PROJECT"; else echo zsazsa; fi
+}
+
+# The /zsazsa proxy in misp-docker's nginx. Current misp-docker runs nginx in its own container,
+# misp-nginx, which runs every script under /docker-entrypoint.d at start. Older misp-docker runs
+# it in misp-core, which runs /custom/files/customize_misp.sh at start.
 apply_nginx() {
-    local core
-    core=$(docker ps --filter "network=$MISP_NETWORK" --format '{{.Names}}' | grep -m1 misp-core || true)
-    if [[ -z "$core" ]]; then
-        next "No misp-core container on $MISP_NETWORK. Start MISP and run setup again, or copy docker/misp-docker/ to misp-docker's custom/files."
+    local name upstream web
+    name=$(proxy_path)
+    upstream="$name:5000"
+    web=$(docker ps --filter "network=$MISP_NETWORK" --format '{{.Names}}' | grep -m1 'misp-nginx' || true)
+    if [[ -n "$web" ]]; then
+        apply_nginx_container "$web" "$name" "$upstream"
+        return
+    fi
+    apply_nginx_core "$name" "$upstream"
+}
+
+# Where misp-nginx finds the start scripts of zsazsa, one for each install.
+NGINX_HOOKS=/docker-entrypoint.d/05-zsazsa
+NGINX_MOUNT="./zsazsa-nginx:$NGINX_HOOKS:ro,z"
+
+container_label() { docker inspect -f "{{index .Config.Labels \"$2\"}}" "$1" 2> /dev/null || true; }
+
+hooks_mounted() {
+    [[ " $(docker inspect -f '{{range .Mounts}}{{.Destination}} {{end}}' "$1" 2> /dev/null) " == *" $NGINX_HOOKS "* ]]
+}
+
+# The start scripts, readable by nginx's user in the container.
+write_nginx_hooks() {
+    local hooks=$1 name=$2 upstream=$3
+    mkdir -p "$hooks" \
+        && cp "$DIR/misp-docker/zsazsa-nginx.sh" "$hooks/zsazsa-nginx" \
+        && printf '%s\n' '#!/bin/sh' \
+            "# Written by zsazsa's docker/setup.sh. To take the rule out: remove this file, restart misp-nginx." \
+            "# A rule that cannot be added must not keep MISP's nginx from starting." \
+            "ZSAZSA_NGINX_AT_START=1 bash $NGINX_HOOKS/zsazsa-nginx $name $upstream || echo 'zsazsa: no /$name proxy' >&2" \
+            > "$hooks/$name.sh" \
+        && chmod 755 "$hooks" "$hooks/zsazsa-nginx" "$hooks/$name.sh"
+}
+
+# Recreates misp-nginx in the folder of misp-docker, with the project name and .env it has there.
+# Compose's output is shown only when it fails.
+recreate_nginx() {
+    local output
+    output=$(cd "$1" && shift && docker compose "$@" up -d --no-deps --wait --wait-timeout 90 misp-nginx 2>&1 < /dev/null) \
+        || { sed 's/^/      /' <<< "$output" >&2; return 1; }
+}
+
+# misp-nginx is read-only and has no rights to regain, so nothing is copied into it: Compose mounts
+# a folder with the start scripts, in every container it creates.
+apply_nginx_container() {
+    local web=$1 name=$2 upstream=$3 misp_dir override wrote=no failed file files compose
+    failed="misp-nginx ($web) does not proxy /$name to zsazsa"
+    misp_dir=$(container_label "$web" com.docker.compose.project.working_dir)
+    if [[ -z "$misp_dir" || ! -d "$misp_dir" ]]; then
+        problem "$failed: misp-docker's folder was not found on this host. See docker/README.md to add it by hand."
         return 0
     fi
-    docker exec "$core" mkdir -p /custom/files
-    docker cp -q "$DIR/misp-docker/zsazsa-nginx.sh" "$core:/custom/files/zsazsa-nginx.sh"
+    if ! write_nginx_hooks "$misp_dir/zsazsa-nginx" "$name" "$upstream"; then
+        problem "$failed: $misp_dir/zsazsa-nginx cannot be written. Run setup as a user who can write there."
+        return 0
+    fi
+
+    if hooks_mounted "$web"; then
+        # As nginx's own user, who owns the file; root has no rights to it here.
+        if ! docker exec "$web" bash "$NGINX_HOOKS/zsazsa-nginx" "$name" "$upstream"; then
+            rm -f "$misp_dir/zsazsa-nginx/$name.sh"
+            problem "$failed: it rejected the rule (see above)."
+            return 0
+        fi
+    else
+        override="$misp_dir/docker-compose.override.yml"
+        if [[ -f "$override" ]] && grep -q "Written by zsazsa" "$override"; then
+            :
+        elif [[ -e "$override" || -e "$misp_dir/docker-compose.override.yaml" \
+            || "$(container_label "$web" com.docker.compose.project.config_files)" != "$misp_dir/docker-compose.yml" ]]; then
+            problem "$failed: misp-docker in $misp_dir has compose files of its own, which setup does not change. Add this volume to the misp-nginx service there and recreate misp-nginx, which then adds the rule at every start: - $NGINX_MOUNT"
+            return 0
+        elif printf '%s\n' "# Written by zsazsa's docker/setup.sh: the start scripts that proxy zsazsa." \
+            "services:" "  misp-nginx:" "    volumes:" "      - $NGINX_MOUNT" > "$override"; then
+            wrote=yes
+        else
+            problem "$failed: $override cannot be written. Run setup as a user who can write there."
+            return 0
+        fi
+        say "Recreating misp-nginx, which takes a moment."
+        # Read before the container that has them is replaced.
+        compose=(-p "$(container_label "$web" com.docker.compose.project)")
+        IFS=, read -r -a files <<< "$(container_label "$web" com.docker.compose.project.environment_file)"
+        for file in ${files[@]+"${files[@]}"}; do compose+=(--env-file "$file"); done
+        if ! recreate_nginx "$misp_dir" "${compose[@]}" || ! hooks_mounted "$web"; then
+            if [[ "$wrote" == yes ]]; then
+                rm -f "$override"
+                recreate_nginx "$misp_dir" "${compose[@]}" || true
+            fi
+            problem "$failed: it did not come back with the folder $misp_dir/zsazsa-nginx (see above). Check that MISP answers."
+            return 0
+        fi
+    fi
+
+    # shellcheck disable=SC2016  # expanded in the container
+    if docker exec "$web" sh -c 'grep -q "location ^~ /$1/ " "$NGINX_INCLUDE_DIR/conditional-headers.conf"' sh "$name"; then
+        ok "misp-nginx proxies /$name to zsazsa"
+        did "misp-nginx ($web) proxies /$name to zsazsa, also after it is restarted or recreated ($misp_dir/zsazsa-nginx)."
+    else
+        problem "$failed: the rule is not in its configuration. See: docker logs $web"
+    fi
+}
+
+# The older layout: nginx inside misp-core, where customize_misp.sh runs the script at every start.
+apply_nginx_core() {
+    local name=$1 upstream=$2 core
+    core=$(docker ps --filter "network=$MISP_NETWORK" --format '{{.Names}}' | grep -m1 misp-core || true)
+    if [[ -z "$core" ]]; then
+        problem "No misp-nginx or misp-core container on $MISP_NETWORK, so nothing proxies /$name. Start MISP and run setup again, or copy docker/misp-docker/ to misp-docker's custom/files."
+        return 0
+    fi
+    if ! docker exec "$core" mkdir -p /custom/files \
+        || ! docker cp -q "$DIR/misp-docker/zsazsa-nginx.sh" "$core:/custom/files/zsazsa-nginx.sh"; then
+        problem "misp-core ($core) does not proxy /$name to zsazsa: /custom/files in it cannot be written."
+        return 0
+    fi
+    local call="/custom/files/zsazsa-nginx.sh $name $upstream"
     if ! docker exec "$core" test -f /custom/files/customize_misp.sh; then
         docker cp -q "$DIR/misp-docker/customize_misp.sh" "$core:/custom/files/customize_misp.sh"
-    elif ! docker exec "$core" grep -q zsazsa-nginx.sh /custom/files/customize_misp.sh; then
-        next "misp-docker has its own customize_misp.sh; add this line to it: /custom/files/zsazsa-nginx.sh"
     fi
-    if docker exec "$core" /custom/files/zsazsa-nginx.sh > /dev/null 2>&1; then
-        ok "misp-core proxies /zsazsa to zsazsa"
-        did "misp-core ($core) proxies /zsazsa to zsazsa, now and on every start."
+    # One line per zsazsa, so a second installation does not replace the first.
+    if ! docker exec "$core" grep -qF "$call" /custom/files/customize_misp.sh; then
+        if docker exec "$core" grep -q "zsazsa-nginx.sh" /custom/files/customize_misp.sh \
+            && [[ "$name" == zsazsa ]]; then
+            : # A line of an earlier setup: the same rule.
+        elif docker exec "$core" grep -q 'Written by zsazsa' /custom/files/customize_misp.sh; then
+            docker exec "$core" sh -c "printf '%s\n' '$call' >> /custom/files/customize_misp.sh"
+        else
+            next "misp-docker has its own customize_misp.sh; add this line to it: $call"
+        fi
+    fi
+    if docker exec "$core" "${call%% *}" "$name" "$upstream" > /dev/null; then
+        ok "misp-core proxies /$name to zsazsa"
+        did "misp-core ($core) proxies /$name to zsazsa, now and on every start."
     else
-        next "misp-core ($core) rejected the /zsazsa proxy; check its nginx configuration."
+        problem "misp-core ($core) rejected the /$name proxy; check its nginx configuration."
     fi
 }
 
@@ -876,6 +1039,7 @@ main() {
     fi
     proxy_notes
     overview
+    if (( ${#PROBLEMS[@]} )); then exit 1; fi
 }
 
 # Sourced by the tests, which call the functions one by one.

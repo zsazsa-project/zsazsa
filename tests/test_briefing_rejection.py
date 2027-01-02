@@ -155,16 +155,16 @@ class BriefingRejectionRoutes(unittest.TestCase):
         app = create_app()
         app.testing = True
         self.client = app.test_client()
-        with self.client.session_transaction() as session:
+        self.prefixed = {"base_url": "http://localhost/zsazsa/"}
+        with self.client.session_transaction(**self.prefixed) as session:
             session["_csrf_token"] = "test-token"
-        self.headers = {"X-Forwarded-Prefix": "/zsazsa"}
 
     def post(self, path, **data):
-        return self.client.post("/briefing" + path, headers=self.headers,
+        return self.client.post("/briefing" + path, **self.prefixed,
                                 data={"csrf_token": "test-token", **data})
 
     def messages(self):
-        with self.client.session_transaction() as session:
+        with self.client.session_transaction(**self.prefixed) as session:
             return " ".join(text for _category, text in session.pop("_flashes", []))
 
     def test_the_list_filters_and_counts_rejected_briefings_and_offers_matching_controls(self):
@@ -172,7 +172,7 @@ class BriefingRejectionRoutes(unittest.TestCase):
         rejected = misp_store._briefing_ns(_event("rejected", "No"))
         rejected.uuid = "rejected-briefing"
         with mock.patch.object(misp_store, "list_briefings", return_value=[draft, rejected]):
-            page = BeautifulSoup(self.client.get("/briefing/", headers=self.headers).data, "html.parser")
+            page = BeautifulSoup(self.client.get("/briefing/", **self.prefixed).data, "html.parser")
             self.assertIsNotNone(page.select_one('select[name=state] option[value=rejected]'))
             self.assertIsNotNone(page.select_one('a[href*="state=rejected"]'))
             form = page.select_one('form[action="/zsazsa/briefing/rejected/delete"]')
@@ -189,7 +189,7 @@ class BriefingRejectionRoutes(unittest.TestCase):
             self.assertIsNone(preview.select_one(".qa-review-btn"))
             self.assertIsNone(page.select_one("#briefing-preview-rejected-briefing .inline-approval-form"))
             page = BeautifulSoup(
-                self.client.get("/briefing/?state=rejected", headers=self.headers).data, "html.parser")
+                self.client.get("/briefing/?state=rejected", **self.prefixed).data, "html.parser")
             self.assertIsNone(page.select_one(f"#briefing-row-{UUID}"))
             self.assertEqual(page.select_one("#briefing-row-rejected-briefing .bg-danger").text, "rejected")
 
@@ -214,7 +214,7 @@ class BriefingRejectionRoutes(unittest.TestCase):
                 response = self.post(f"/{UUID}/reject", return_to="review")
                 self.assertEqual(response.status_code, 302 if event else 404)
                 reject.assert_not_called()
-        self.assertEqual(self.client.post(f"/briefing/{UUID}/reject").status_code, 403)
+        self.assertEqual(self.client.post(f"/briefing/{UUID}/reject", **self.prefixed).status_code, 403)
 
     def test_rejection_reports_a_failed_write(self):
         with mock.patch.object(misp_store, "get_briefing", return_value=misp_store._briefing_ns(_event())), \
@@ -242,7 +242,7 @@ class BriefingRejectionRoutes(unittest.TestCase):
                 briefing = misp_store._briefing_ns(_event())
                 briefing.summary_stale = stale
                 with mock.patch.object(misp_store, "list_briefings", return_value=[briefing]):
-                    page = BeautifulSoup(self.client.get("/briefing/").data, "html.parser")
+                    page = BeautifulSoup(self.client.get("/briefing/", **self.prefixed).data, "html.parser")
                 form = page.select_one(".inline-approval-form")
                 self.assertEqual(form.has_attr("data-submit-confirm"), stale)
                 if stale:
@@ -256,13 +256,13 @@ class BriefingRejectionRoutes(unittest.TestCase):
                  mock.patch.object(misp_store, "list_product_feedback", return_value=[]), \
                  mock.patch.object(misp_store, "list_stakeholders", return_value=[]), \
                  mock.patch.object(audit, "latest_notify_status", return_value=None):
-                page = BeautifulSoup(self.client.get(f"/briefing/{UUID}").data, "html.parser")
-                form = page.select_one(f'form[action="/briefing/{UUID}/reject"]')
+                page = BeautifulSoup(self.client.get(f"/briefing/{UUID}", **self.prefixed).data, "html.parser")
+                form = page.select_one(f'form[action="/zsazsa/briefing/{UUID}/reject"]')
                 self.assertEqual(form is not None, state == "draft")
         # Nothing rejected: the button is on the table, and off.
         with mock.patch.object(misp_store, "list_briefings", return_value=[misp_store._briefing_ns(_event("draft"))]):
-            page = BeautifulSoup(self.client.get("/briefing/").data, "html.parser")
-        self.assertTrue(page.select_one('th form[action="/briefing/rejected/delete"] button').has_attr("disabled"))
+            page = BeautifulSoup(self.client.get("/briefing/", **self.prefixed).data, "html.parser")
+        self.assertTrue(page.select_one('th form[action="/zsazsa/briefing/rejected/delete"] button').has_attr("disabled"))
 
     def test_the_page_displays_the_saved_reason_as_text(self):
         reason = '<script>alert("no")</script>'
@@ -271,7 +271,7 @@ class BriefingRejectionRoutes(unittest.TestCase):
              mock.patch.object(misp_store, "list_product_feedback", return_value=[]), \
              mock.patch.object(misp_store, "list_stakeholders", return_value=[]), \
              mock.patch.object(audit, "latest_notify_status", return_value=None):
-            page = BeautifulSoup(self.client.get(f"/briefing/{UUID}", headers=self.headers).data,
+            page = BeautifulSoup(self.client.get(f"/briefing/{UUID}", **self.prefixed).data,
                                  "html.parser")
         card = page.select_one("#rejection-card")
         self.assertIn(reason, card.get_text())
@@ -314,8 +314,8 @@ class BriefingRejectionRoutes(unittest.TestCase):
         with mock.patch.object(misp_store, "list_briefings", side_effect=RuntimeError("MISP unavailable")):
             self.post("/rejected/delete")
         self.assertIn("MISP unavailable", self.messages())
-        self.assertEqual(self.client.post("/briefing/rejected/delete").status_code, 403)
-        self.assertEqual(self.client.get("/briefing/rejected/delete").status_code, 405)
+        self.assertEqual(self.client.post("/briefing/rejected/delete", **self.prefixed).status_code, 403)
+        self.assertEqual(self.client.get("/briefing/rejected/delete", **self.prefixed).status_code, 405)
 
 
 if __name__ == "__main__":

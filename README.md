@@ -948,7 +948,7 @@ Where the background job state is kept, in Redis.
 | `JOB_REDIS_DB` | Redis database number (default `0`) |
 | `JOB_REDIS_USERNAME` | Username, when the instance uses ACLs |
 | `JOB_REDIS_PASSWORD` | Password, if the instance requires one |
-| `JOB_REDIS_KEY` | Hash the jobs are stored under (default `zsazsa:jobs`) |
+| `JOB_REDIS_KEY` | Start of the name of the hash the jobs are stored under (default `zsazsa:jobs`). zsazsa adds a code made from `SECRET_KEY`, so installs on one Redis do not see or clear each other's jobs. An install whose configuration was copied from another has the same `SECRET_KEY`: give it one of its own. Where `SECRET_KEY` is set in the environment only, give each install its own `JOB_REDIS_KEY` |
 
 ### Data collection sources
 

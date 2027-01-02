@@ -140,6 +140,11 @@ class SetupScript(unittest.TestCase):
         self.assertEqual(env["MISP_NETWORK"], "misp-docker_default")
         self.assertIn("Set up the /zsazsa proxy now?", output)
 
+    def test_the_containers_are_recreated_so_they_read_the_changed_configuration(self):
+        self.run_bash('source docker/setup.sh\ninit_answers\nVOL=$PWD/volumes\n'
+                      'dc() { echo "$*" >> dc.txt; }\nwrite_docker_config() { :; }\ndocker_apply\n')
+        self.assertIn("up -d --force-recreate", (self.root / "dc.txt").read_text())
+
     def test_a_second_zsazsa_gets_a_project_name_of_its_own(self):
         """Under the name of the first, Compose replaced its containers."""
         first = self.root.parent / "first"
@@ -247,6 +252,44 @@ class SetupScript(unittest.TestCase):
         self.assertEqual(arguments[-2:], ['zsazsa:source="misp scraper"', "urls"])
         self.assertIn("misp-scraper is configured", (self.root / "done.txt").read_text())
 
+    def scraper_channel(self, config="", keep="no", copied="no"):
+        """The channel zsazsa is told to use, if any, and the one misp-scraper gets."""
+        scraper = self.root / "misp-scraper"
+        (scraper / "docker").mkdir(parents=True, exist_ok=True)
+        (scraper / "docker" / "Dockerfile").touch()
+        (scraper / "feedlist.json").write_text("[]")
+        (self.root / "docker" / ".env").write_text(f"SCRAPER_DIR={scraper}\n")
+        self.run_bash('source docker/setup.sh\ninit_answers\n'
+                      f'KEEP={keep} COPIED={copied} CFG_SCRAPER_REDIS_CHANNEL={config}\n'
+                      'SCRAPER_USED=yes SCR_URL=https://misp.example.org SCR_KEY=k\nask_scraper\n'
+                      "printf '%s\\0' ${SETTINGS[@]+\"${SETTINGS[@]}\"} > settings.bin\n"
+                      'copy_scraper_files() { cp "$1/scraper.py" written.py; }\ncheck_scraper_config() { :; }\n'
+                      'write_scraper_config\n', ["y", "", ""])
+        written = [line for line in (self.root / "written.py").read_text().splitlines() if line.startswith("redis_channel")]
+        self.assertEqual(len(written), 1)
+        return self.settings(), written[0].split('"')[1]
+
+    def test_a_scraper_set_up_here_listens_on_a_channel_of_its_own(self):
+        """On one channel, each install's scraper also fetched the articles of the other."""
+        channels = set()
+        for config, keep, copied in (("", "no", "no"), ("urls", "yes", "no"), ("urls:first", "no", "no"),
+                                     ("urls:first", "yes", "yes")):
+            with self.subTest(config=config, keep=keep, copied=copied):
+                settings, channel = self.scraper_channel(config, keep, copied)
+                self.assertRegex(channel, r"^urls:[0-9a-f]{16}$")
+                self.assertEqual(settings, [f"SCRAPER_REDIS_CHANNEL={channel}"])
+                channels.add(channel)
+        self.assertEqual(len(channels), 4)
+
+    def test_a_channel_already_chosen_is_given_to_the_scraper(self):
+        self.assertEqual(self.scraper_channel("team-a", keep="yes"), ([], "team-a"))
+
+    def test_a_kept_scraper_on_the_shared_channel_is_pointed_out(self):
+        output = self.run_bash('source docker/setup.sh\ninit_answers\n'
+                               'zpy() { printf "marker\\nurls\\n"; }\ndc() { echo True; }\n'
+                               'check_scraper_config\nprintf "%s\\n" "${NEXT[@]}"\n')
+        self.assertIn("shared channel 'urls'", output)
+
     def test_the_scraper_config_follows_the_tls_answer(self):
         scraper = self.root / "misp-scraper"
         scraper.mkdir()
@@ -284,6 +327,230 @@ class SetupScript(unittest.TestCase):
         for key in keys:
             self.assertRegex(key, r"^[0-9a-f]{64}$")
 
+    def apply_nginx(self, containers, project="zsazsa", exec_fails="", mounted=False, up="mounts", files=None):
+        """Runs apply_nginx against a docker stand-in that lists containers and logs what is done.
+
+        misp-nginx is a read-only container, as in misp-docker: docker cp into it fails. It has the
+        folder with the rule when ``mounted``, or once Compose has recreated it with that mount."""
+        log, state = self.root / "docker.log", self.root / "mounted"
+        self.misp = self.root.parent / "misp-docker"
+        self.misp.mkdir(exist_ok=True)
+        (self.misp / "docker-compose.yml").touch()
+        state.unlink(missing_ok=True)
+        if mounted:
+            state.touch()
+        files = files or f"{self.misp}/docker-compose.yml"
+        recreate = {"mounts": f"touch {state}", "ignores": ":", "fails": "exit 1"}[up]
+        self.fake("docker", f"""echo "$*" >> {log}
+case "$*" in
+ps\\ *) printf "%s\\n" {containers} ;;
+inspect*working_dir*) echo "{self.misp}" ;;
+inspect*config_files*) echo "{files}" ;;
+inspect*environment_file*) echo "" ;;
+inspect*compose.project*) echo misp ;;
+inspect*Mounts*) [ ! -e {state} ] || echo "/etc/nginx/certs /docker-entrypoint.d/05-zsazsa " ;;
+cp*misp-nginx:*) echo "container rootfs is marked read-only" >&2; exit 1 ;;
+compose*" up "*) {recreate} ;;
+esac
+case "$*" in *"{exec_fails}"*) [ -n "{exec_fails}" ] && exit 1;; esac
+exit 0""")
+        output = self.run_bash(f"source docker/setup.sh\ninit_answers\nMISP_WHERE=3 MISP_NETWORK=misp-docker_default "
+                               f"PROJECT={project} DIR=$PWD/docker\napply_nginx\n"
+                               "printf '%s\\n' ${DONE[@]+\"${DONE[@]}\"} ${NEXT[@]+\"${NEXT[@]}\"}\n"
+                               "printf 'PROBLEM %s\\n' ${PROBLEMS[@]+\"${PROBLEMS[@]}\"}\n")
+        return output, log.read_text()
+
+    def test_misp_nginx_gets_the_rule_from_a_folder_compose_mounts_in_every_new_container(self):
+        output, calls = self.apply_nginx("misp-core misp-nginx")
+        self.assertIn("misp-nginx (misp-nginx) proxies /zsazsa", output)
+        self.assertNotIn("PROBLEM misp", output)
+        self.assertNotIn("cp ", calls)
+        self.assertNotIn("-u 0", calls)
+        self.assertRegex(calls, r"compose .*-p misp up -d --no-deps .*misp-nginx")
+        self.assertIn("./zsazsa-nginx:/docker-entrypoint.d/05-zsazsa:ro",
+                      (self.misp / "docker-compose.override.yml").read_text())
+        hook, script = self.misp / "zsazsa-nginx" / "zsazsa.sh", self.misp / "zsazsa-nginx" / "zsazsa-nginx"
+        self.assertIn("zsazsa-nginx zsazsa zsazsa:5000", hook.read_text())
+        # nginx's user reads them in the container, and its entrypoint runs what is executable.
+        self.assertEqual([f.stat().st_mode & 0o777 for f in (hook, script, hook.parent)], [0o755] * 3)
+
+    def test_a_second_zsazsa_in_misp_nginx_only_adds_its_own_start_script(self):
+        self.apply_nginx("misp-core misp-nginx")
+        (self.root / "docker.log").unlink()
+        output, calls = self.apply_nginx("misp-core misp-nginx", project="zsazsa-second", mounted=True)
+        self.assertIn("proxies /zsazsa-second", output)
+        self.assertNotIn(" up ", calls)
+        self.assertIn("exec misp-nginx bash /docker-entrypoint.d/05-zsazsa/zsazsa-nginx zsazsa-second zsazsa-second:5000", calls)
+        self.assertEqual({f.name for f in (self.misp / "zsazsa-nginx").iterdir()},
+                         {"zsazsa-nginx", "zsazsa.sh", "zsazsa-second.sh"})
+
+    def test_a_compose_setup_of_one_s_own_is_left_alone_and_the_lines_to_add_are_shown(self):
+        misp = self.root.parent / "misp-docker"
+        misp.mkdir()
+        override = misp / "docker-compose.override.yml"
+        for text, files in (("services: {}\n", None), (None, f"{misp}/docker-compose.yml,{misp}/mine.yml")):
+            with self.subTest(files=files):
+                override.unlink(missing_ok=True)
+                if text:
+                    override.write_text(text)
+                output, calls = self.apply_nginx("misp-core misp-nginx", files=files)
+                self.assertIn("PROBLEM misp-nginx (misp-nginx) does not proxy /zsazsa", output)
+                self.assertIn("./zsazsa-nginx:/docker-entrypoint.d/05-zsazsa:ro", output)
+                self.assertNotIn(" up ", calls)
+                self.assertEqual(override.read_text() if override.exists() else None, text)
+
+    def test_a_recreated_misp_nginx_that_fails_or_misses_the_folder_is_put_back(self):
+        for up in ("fails", "ignores"):
+            with self.subTest(up=up):
+                (self.root / "docker.log").unlink(missing_ok=True)
+                output, calls = self.apply_nginx("misp-core misp-nginx", up=up)
+                self.assertIn("PROBLEM misp-nginx (misp-nginx) does not proxy /zsazsa", output)
+                self.assertFalse((self.misp / "docker-compose.override.yml").exists())
+                self.assertEqual(calls.count(" up "), 2)
+
+    def test_a_rule_that_did_not_get_into_nginx_is_a_problem(self):
+        output, _ = self.apply_nginx("misp-core misp-nginx", exec_fails="location ^~")
+        self.assertIn("PROBLEM misp-nginx (misp-nginx) does not proxy /zsazsa", output)
+        self.assertNotIn("proxies /zsazsa", output)
+
+    def test_setup_ends_with_an_error_when_the_proxy_was_not_added(self):
+        self.fake("docker", "exit 0")
+        script = ("source docker/setup.sh\ninterview() { init_answers; PROXY=yes MISP_WHERE=3 MISP_URL=https://m; }\n"
+                  "confirm_plan() { :; }\ndocker_apply() { did Started; }\n%s\nmain\n")
+        output = self.run_bash(script % "", expect_success=False)
+        self.assertIn("Not done", output)
+        self.assertIn("No misp-nginx or misp-core container", output)
+        self.run_bash(script % "apply_nginx() { :; }")
+
+    def test_older_misp_docker_keeps_the_rule_in_misp_core_through_customize_misp(self):
+        output, calls = self.apply_nginx("misp-core", exec_fails="test -f")
+        self.assertIn("misp-core:/custom/files/customize_misp.sh", calls)
+        self.assertIn("exec misp-core /custom/files/zsazsa-nginx.sh zsazsa zsazsa:5000", calls)
+        self.assertIn("misp-core (misp-core) proxies /zsazsa", output)
+
+    def test_a_customised_customize_misp_is_not_changed_and_the_line_to_add_is_shown(self):
+        output, calls = self.apply_nginx("misp-core", exec_fails="grep")
+        self.assertIn("add this line to it: /custom/files/zsazsa-nginx.sh zsazsa zsazsa:5000", output)
+        self.assertNotIn("printf", calls)
+
+    def test_a_project_name_that_is_not_safe_is_asked_again_before_it_becomes_a_path(self):
+        (self.root / "docker" / ".env").write_text("COMPOSE_PROJECT_NAME=$(touch pwned)\n")
+        output = self.run_bash("source docker/setup.sh\ninit_answers\nask_project\necho \"[$PROJECT]\"\n", ["fine-name"])
+        self.assertIn("not usable", output)
+        self.assertIn("[fine-name]", output)
+        self.assertFalse((self.root / "pwned").exists())
+
+
+@unittest.skipUnless(shutil.which("bash"), "needs bash")
+class NginxRule(unittest.TestCase):
+    """docker/misp-docker/zsazsa-nginx.sh adds the proxy rule where nginx runs, once per path."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        (self.bin / "nginx").write_text(f'#!/bin/sh\necho "$*" >> {self.tmp}/nginx.log\n')
+        (self.bin / "nginx").chmod(0o755)
+        self.include = self.tmp / "include"
+        self.include.mkdir()
+
+    def run_script(self, *args, core=None, include_dir=None, at_start=False):
+        env = dict(os.environ, PATH=f"{self.bin}:/usr/bin:/bin")
+        env.pop("NGINX_INCLUDE_DIR", None)
+        env["ZSAZSA_CORE_INCLUDE"] = str(core or self.tmp / "no-such-file")
+        if include_dir:
+            env["NGINX_INCLUDE_DIR"] = str(include_dir)
+        if at_start:
+            env["ZSAZSA_NGINX_AT_START"] = "1"
+        return subprocess.run(["bash", str(ROOT / "docker/misp-docker/zsazsa-nginx.sh"), *args],
+                              env=env, text=True, capture_output=True, timeout=20)
+
+    def rules(self):
+        return (self.include / "conditional-headers.conf").read_text()
+
+    def test_in_misp_core_the_rule_goes_into_its_include_file_as_before(self):
+        core = self.tmp / "misp"
+        core.write_text("# MISP\n")
+        self.assertEqual(self.run_script(core=core).returncode, 0)
+        self.run_script(core=core)
+        text = core.read_text()
+        self.assertEqual(text.count("location ^~ /zsazsa/ {"), 1)
+        self.assertIn("set $zsazsa http://zsazsa:5000;", text)
+        self.assertIn("proxy_set_header X-Forwarded-Prefix /zsazsa;", text)
+        self.assertEqual((self.tmp / "nginx.log").read_text().splitlines(), ["-t -q", "-s reload", "-s reload"])
+
+    def test_in_misp_nginx_the_rule_goes_into_the_generated_include_the_server_block_loads(self):
+        self.assertEqual(self.run_script(include_dir=self.include).returncode, 0)
+        self.run_script(include_dir=self.include)
+        self.assertEqual(self.rules().count("location ^~ /zsazsa/ {"), 1)
+
+    def test_at_start_the_rule_is_written_and_nginx_is_left_alone(self):
+        self.assertEqual(self.run_script(include_dir=self.include, at_start=True).returncode, 0)
+        self.assertIn("location ^~ /zsazsa/ {", self.rules())
+        self.assertFalse((self.tmp / "nginx.log").exists())
+
+    def test_a_second_zsazsa_gets_a_rule_of_its_own_and_the_first_stays(self):
+        self.run_script(include_dir=self.include)
+        for _ in range(2):
+            self.run_script("zsazsa-second", "zsazsa-second:5000", include_dir=self.include)
+        text = self.rules()
+        self.assertEqual(text.count("location ^~ /zsazsa/ {"), 1)
+        self.assertIn("set $zsazsa http://zsazsa:5000;", text)
+        self.assertEqual(text.count("location ^~ /zsazsa-second/ {"), 1)
+        self.assertIn("set $zsazsa http://zsazsa-second:5000;", text)
+        self.assertIn("rewrite ^/zsazsa-second/(.*)$ /$1 break;", text)
+        self.assertIn("proxy_set_header X-Forwarded-Prefix /zsazsa-second;", text)
+
+    def test_misp_nginx_wins_when_it_also_has_misp_core_s_include_file(self):
+        core = self.tmp / "misp"
+        core.write_text("# MISP\n")
+        self.run_script(core=core, include_dir=self.include)
+        self.assertIn("location ^~ /zsazsa/ {", self.rules())
+        self.assertNotIn("zsazsa", core.read_text())
+
+    def test_at_start_without_nginx_include_dir_it_fails_loudly(self):
+        core = self.tmp / "misp"
+        core.write_text("# MISP\n")
+        result = self.run_script(core=core, at_start=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("NGINX_INCLUDE_DIR is not set", result.stderr)
+        self.assertEqual(core.read_text(), "# MISP\n")
+
+    def test_a_rule_nginx_rejects_is_taken_out_again(self):
+        (self.include / "conditional-headers.conf").write_text("add_header X 1;\n")
+        (self.bin / "nginx").write_text("#!/bin/sh\n[ \"$1\" = -t ] && exit 1\nexit 0\n")
+        result = self.run_script(include_dir=self.include)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("rejected", result.stderr)
+        self.assertEqual(self.rules(), "add_header X 1;\n")
+
+    def test_without_nginx_configuration_or_with_odd_arguments_it_stops(self):
+        self.assertNotEqual(self.run_script().returncode, 0)
+        for args in (("a b",), ("../x",), ("ok", "host")):
+            self.assertEqual(self.run_script(*args, include_dir=self.include).returncode, 2)
+        self.assertFalse((self.include / "conditional-headers.conf").exists())
+
+
+class ComposeYaml(unittest.TestCase):
+    """The compose files are read as YAML, also on a machine without docker."""
+
+    def test_each_compose_file_is_valid_yaml(self):
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest("needs PyYAML; ComposeFiles reads them with docker compose")
+
+        class Loader(yaml.SafeLoader):
+            """Knows Compose's own !reset."""
+
+        Loader.add_constructor("!reset", lambda loader, node: None)
+        for path in sorted((ROOT / "docker").glob("docker-compose*.yml")):
+            with self.subTest(path=path.name):
+                self.assertIn("webapp", yaml.load(path.read_text(), Loader)["services"])
+
+
 
 def _compose_available():
     try:
@@ -295,6 +562,19 @@ def _compose_available():
 @unittest.skipUnless(_compose_available(), "needs docker compose")
 class ComposeFiles(unittest.TestCase):
     """Every combination the setup can write is a valid compose project."""
+
+    def test_misp_docker_s_network_knows_the_container_by_its_project_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("docker-compose.yml", "docker-compose.misp-docker.yml"):
+                shutil.copy(ROOT / "docker" / name, tmp)
+            for project, alias in ((None, "zsazsa"), ("zsazsa-second", "zsazsa-second")):
+                env = {k: v for k, v in os.environ.items() if not k.startswith("COMPOSE_")}
+                if project:
+                    env["COMPOSE_PROJECT_NAME"] = project
+                result = subprocess.run(["docker", "compose", "-f", "docker-compose.yml", "-f", "docker-compose.misp-docker.yml",
+                                         "config", "--format", "json"], cwd=tmp, env=env, capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout)["services"]["webapp"]["networks"]["default"]["aliases"], [alias])
 
     def test_each_network_and_profile_combination_is_valid(self):
         with tempfile.TemporaryDirectory() as tmp:

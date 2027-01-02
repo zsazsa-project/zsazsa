@@ -51,11 +51,11 @@ class InlineApproval(unittest.TestCase):
         self.app = create_app()
         self.app.testing = True
         self.client = self.app.test_client()
-        with self.client.session_transaction() as session:
+        with self.client.session_transaction(base_url="http://localhost/zsazsa/") as session:
             session["_csrf_token"] = "test-token"
 
     def page(self):
-        response = self.client.get(BASE + "/", headers={"X-Forwarded-Prefix": "/zsazsa"})
+        response = self.client.get(BASE + "/", base_url="http://localhost/zsazsa/")
         self.assertEqual(response.status_code, 200)
         return BeautifulSoup(response.data, "html.parser")
 
@@ -66,7 +66,7 @@ class InlineApproval(unittest.TestCase):
 
     def approve(self, **data):
         return self.client.post(
-            f"{BASE}/{UUID}/approve", headers={"X-Forwarded-Prefix": "/zsazsa"},
+            f"{BASE}/{UUID}/approve", base_url="http://localhost/zsazsa/",
             data={"csrf_token": "test-token", "return_to": "review", **data},
         )
 
@@ -148,7 +148,7 @@ class InlineApproval(unittest.TestCase):
         self.publish.side_effect = RuntimeError("MISP unavailable")
         self.assertEqual(self.approve().location, "/zsazsa" + BASE + "/")
         self.deliver.assert_not_called()
-        with self.client.session_transaction() as session:
+        with self.client.session_transaction(base_url="http://localhost/zsazsa/") as session:
             self.assertTrue(any("MISP unavailable" in text for _category, text in session["_flashes"]))
 
     def test_detail_approval_still_returns_to_detail_and_ignores_untrusted_return_urls(self):
@@ -156,7 +156,7 @@ class InlineApproval(unittest.TestCase):
         self.assertEqual(response.location, f"/zsazsa{BASE}/{UUID}")
 
     def test_approval_still_requires_csrf(self):
-        response = self.client.post(f"{BASE}/{UUID}/approve", data={"return_to": "review"})
+        response = self.client.post(f"{BASE}/{UUID}/approve", data={"return_to": "review"}, base_url="http://localhost/zsazsa/")
         self.assertEqual(response.status_code, 403)
         self.publish.assert_not_called()
 

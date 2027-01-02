@@ -10,14 +10,19 @@ running does not block the next job on its record.
     python -m unittest tests.test_job_store
 """
 
+import contextlib
 import json
+import os
+import re
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from flask import Flask
 
+import config
 from webapp import job_store
 from webapp.routes import dashboard
 
@@ -168,6 +173,63 @@ class ForgetFinished(unittest.TestCase):
             reply = app.test_client().post("/pipeline/jobs/clear", json={"scope": "all"})
         self.assertEqual(reply.get_json(), {"ok": True, "removed": 3})
         self.assertEqual(self._statuses(), ["queued"])
+
+
+class InstallsOnOneRedis(unittest.TestCase):
+    """Installs on one MISP use its Redis, and most have the default key. Under
+    one key each showed and cleared the jobs of the others."""
+
+    def setUp(self):
+        self.hashes = {}
+        patcher = mock.patch.object(job_store, "_command", side_effect=self.command)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def command(self, name, key, *args):
+        jobs = self.hashes.setdefault(key, {})
+        if name == "HSET":
+            jobs[args[0]] = args[1]
+            return 1
+        if name == "HGETALL":
+            return [part for item in jobs.items() for part in item]
+        if name == "HDEL":
+            return int(jobs.pop(args[0], None) is not None)
+        return jobs.get(args[0]) if name == "HGET" else 1
+
+    @contextlib.contextmanager
+    def install(self, secret, key="zsazsa:jobs"):
+        with mock.patch.object(config, "SECRET_KEY", secret, create=True), \
+             mock.patch.object(config, "JOB_REDIS_KEY", key, create=True):
+            yield
+
+    def test_each_sees_and_clears_only_its_own_jobs(self):
+        for key in ("zsazsa:jobs", "team:jobs"):
+            with self.subTest(key=key):
+                with self.install("first", key):
+                    job = job_store.create_job("import", label="A TLP:RED title")
+                    job_store.update_job(job["id"], status="completed")
+                with self.install("second", key):
+                    self.assertEqual(job_store.list_jobs(), [])
+                    self.assertEqual(job_store.forget_finished(), 0)
+                with self.install("first", key):
+                    self.assertEqual([j["id"] for j in job_store.list_jobs()], [job["id"]])
+
+    def test_the_name_starts_with_the_configured_key_and_does_not_hold_the_secret(self):
+        with self.install("first", "team:jobs"):
+            self.assertRegex(job_store._hash_key(), r"^team:jobs:[0-9a-f]{16}$")
+
+    def test_the_web_app_and_the_scheduled_runs_agree_whatever_their_environment(self):
+        with self.install("first"):
+            here = job_store._hash_key()
+            with mock.patch.dict(os.environ, SECRET_KEY="only the web app has this"):
+                self.assertEqual(job_store._hash_key(), here)
+
+    def test_the_secret_of_the_example_tells_no_installs_apart(self):
+        example = (Path(__file__).resolve().parent.parent / "config" / "__init__.py.example").read_text()
+        secret = re.search(r"^SECRET_KEY = '(.*)'", example, re.M)[1]
+        for value in (secret, "", None):
+            with self.subTest(value=value), self.install(value):
+                self.assertEqual(job_store._hash_key(), "zsazsa:jobs")
 
 
 if __name__ == "__main__":
