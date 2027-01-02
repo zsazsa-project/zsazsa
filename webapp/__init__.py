@@ -143,6 +143,7 @@ def create_app():
             "brand_company": getattr(config, "BRAND_COMPANY", ""),
             "ui_theme": getattr(config, "THEME", "overmind"),
             "current_user_email": misp_session.current_user_email(),
+            "current_user_misp_id": (g.get("misp_user") or {}).get("id"),
             "is_site_admin": misp_session.current_user_is_admin(),
             # Read per request, not at startup: the configuration page can
             # switch Rulezet off or clear RULEZET_URL without a restart. The

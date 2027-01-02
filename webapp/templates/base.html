@@ -79,6 +79,13 @@
 {% set products_section_active = request.blueprint in ('data_collection', 'daily_briefing', 'threat_landscape', 'flash_intel', 'vea', 'products', 'indicator_feed', 'threat_actor_profile', 'detection_eng', 'campaigns') %}
 {% set reporting_section_active = request.blueprint == 'pipeline' or request.endpoint in ('stats.index', 'stats.scope', 'stats.pewpew_map', 'stats.collection_plan_page', 'logs.index', 'stakeholders.matrix') %}
 {% set settings_section_active = request.endpoint == 'config_page.index' or request.blueprint in ('collection_sources', 'setup_wizard') %}
+{% macro user_name(extra_class="") -%}
+{% if current_user_misp_id %}
+<a class="topbar-user{{ ' ' ~ extra_class if extra_class }}" href="{{ misp_webapp_url }}{{ '/admin' if is_site_admin }}/users/view/{{ current_user_misp_id }}" target="_blank" rel="noopener" title="{{ current_user_email }} on MISP"><i class="fas fa-circle-user fa-fw"></i> {{ current_user_email }}</a>
+{% else %}
+<span class="topbar-user{{ ' ' ~ extra_class if extra_class }}" title="{{ current_user_email }}"><i class="fas fa-circle-user fa-fw"></i> {{ current_user_email }}</span>
+{% endif %}
+{%- endmacro %}
 
 <!-- Top navigation (UiBeta theme) -->
 <nav id="topnav" class="navbar navbar-expand-lg">
@@ -197,7 +204,7 @@
             title="Intelligence Reference">
       <i class="fas fa-star-half-stroke"></i>
     </button>
-    <span class="topbar-user" title="{{ current_user_email }}"><i class="fas fa-circle-user fa-fw"></i> {{ current_user_email }}</span>
+    {{ user_name() }}
   </div>
 </nav>
 
@@ -426,7 +433,7 @@
                 title="Intelligence Reference">
           <i class="fas fa-star-half-stroke"></i>
         </button>
-        <span class="topbar-user me-2" title="{{ current_user_email }}"><i class="fas fa-circle-user fa-fw"></i> {{ current_user_email }}</span>
+        {{ user_name("me-2") }}
         {% block topbar_actions %}{% endblock %}
       </div>
     </div>
